@@ -129,6 +129,18 @@ function markerText(plan: Plan | null, created: boolean): string {
   return `${created ? "Plan created" : "Plan updated"} · ${n} ${n === 1 ? "step" : "steps"}`;
 }
 
+/** A streamed JSON object cut off mid-way, closed just enough to parse; undefined when it can't be. */
+export function partialJson(text: string): unknown {
+  if (!text.startsWith("{")) return undefined;
+  for (const tail of ["", '"}', "}", '"]}', "]}"]) {
+    try {
+      const v = JSON.parse(text + tail);
+      if (v && typeof v === "object") return v;
+    } catch {}
+  }
+  return undefined;
+}
+
 export class Timeline {
   items: Item[] = [];
   byId = new Map<string, Item>();
@@ -340,6 +352,9 @@ export class Timeline {
     return item;
   }
 
+  /** Tool items whose args are still streaming (tool_call_delta), not yet the call's own. */
+  private partialArgs = new Set<string>();
+
   private setToolArgs(item: ToolItem, args: unknown): void {
     if (args === undefined) return;
     const p = presentTool(this.tools, item.name, args, this.cwd);
@@ -440,15 +455,21 @@ export class Timeline {
         if (prev.length < LIMITS.args) c.toolArgsText.set(ev.index, prev + ev.delta);
         const tid = c.blocks.get(ev.index);
         const t = tid ? this.byId.get(tid) : undefined;
-        if (t && t.kind === "tool" && !t.args) {
-          // Show the partial JSON until the call is complete.
-          t.args = (c.toolArgsText.get(ev.index) ?? "").slice(0, LIMITS.args);
+        if (t && t.kind === "tool" && (!t.args || this.partialArgs.has(t.id))) {
+          // Until the call is complete, the card shows what the agent has written so far, so a
+          // long command (a heredoc can take a minute) isn't an empty "$" meanwhile.
+          const text = (c.toolArgsText.get(ev.index) ?? "").slice(0, LIMITS.args);
+          const parsed = partialJson(text);
+          if (parsed !== undefined) this.setToolArgs(t, parsed);
+          else t.args = text;
+          this.partialArgs.add(t.id);
           this.dirty.add(t.id);
         }
         return true;
       }
       case "tool_call": {
         const t = this.toolItem(ev.callId, ev.name, ev.args, now);
+        this.partialArgs.delete(t.id);
         if (ev.index !== undefined) this.ctx().blocks.set(ev.index, t.id);
         this.setToolArgs(t, ev.args);
         return true;
