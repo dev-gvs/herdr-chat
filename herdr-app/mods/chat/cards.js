@@ -219,6 +219,16 @@ function chevron(open, c, key) {
 const hoverRow = (el, key, c) => el.on_hover((h, cx) => c.setHover(key, h, cx));
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 
+// The latest paragraph of a streaming thought as plain text, at most about 4
+// lines at this width (no line clamp in GPUI: a height cap cuts a line in half).
+function thoughtPreview(text, c) {
+  const paras = String(text).split(/\n\s*\n/).map((p) => p.replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim()).filter(Boolean);
+  const last = paras.at(-1) ?? "";
+  const perLine = Math.max(20, Math.floor(((c.colW ?? 700) - 30) / 7.2));
+  const max = perLine * 4;
+  return last.length > max ? last.slice(0, max - 1).replace(/\s+\S*$/, "") + "…" : last;
+}
+
 // A finished run's work, folded into one line (rows.js): "Worked for 22s".
 function fold(r, c) {
   const t = c.t;
@@ -250,7 +260,7 @@ export function thinking(it, c) {
     return v_flex()
       .child(h_flex().items_start().gap(6).text_size(14).line_height("22.75px")
         .child(div().pt(0).child(workIcon("sparkles", c)))
-        .child(div().flex_1().min_w(0).max_h(91).overflow_hidden().text_color(t.muted).child(prose(`th-${it.id}`, it.text))))
+        .child(div().flex_1().min_w(0).text_color(t.muted).child(thoughtPreview(it.text, c))))
       .child(h_flex().h(WORK_H).pl(30).items_center().text_size(14)
         .child(shine(div().flex_none().text_color(t.muted).child("Thinking"), true)));
   }
