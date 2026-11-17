@@ -6,7 +6,7 @@
 // to them, and they don't clash with Herdr's keys or the person's keys.json.
 // Every agent gets the same actions; one the agent can't do says so (main.js).
 
-import { appHome, readTextFile } from "herdr";
+import { appHome, readTextFile, window as appWindow } from "herdr";
 import { MOD } from "./util.js";
 
 // action → what it does (menus, tooltips, KEYS.md)
@@ -114,15 +114,22 @@ export function keyHint(a) {
 const GLYPH = { cmd: "⌘", ctrl: "⌃", alt: "⌥", shift: "⇧" };
 const ORDER = ["ctrl", "alt", "shift", "cmd"];
 const NAMES = { tab: "⇥", enter: "↩", escape: "Esc", up: "↑", down: "↓", left: "←", right: "→", space: "Space", backspace: "⌫" };
+// Elsewhere the glyphs mean nothing to people: words joined with "+", as Linux and Windows apps write them.
+// GPUI's "cmd" is the Super key there.
+const WORDS = { cmd: "Super", ctrl: "Ctrl", alt: "Alt", shift: "Shift" };
+const TEXT_NAMES = { ...NAMES, tab: "Tab", enter: "Enter", backspace: "Backspace" };
+
+export const isMac = () => appWindow()?.platform === "macos";
 
 export function keyLabel(chord) {
+  const mac = isMac();
   return chord.split(" ").map((step) => {
     const parts = step.split("-");
     // "cmd--" (minus) splits into an empty last part
     const key = parts[parts.length - 1] === "" ? "-" : parts.pop();
-    const mods = parts.filter(Boolean);
-    const m = ORDER.filter((x) => mods.includes(x)).map((x) => GLYPH[x]).join("");
-    return m + (NAMES[key] ?? (key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1)));
+    const mods = ORDER.filter((x) => parts.includes(x));
+    const name = (mac ? NAMES : TEXT_NAMES)[key] ?? (key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1));
+    return mac ? mods.map((x) => GLYPH[x]).join("") + name : [...mods.map((x) => WORDS[x]), name].join("+");
   }).join(" ");
 }
 
