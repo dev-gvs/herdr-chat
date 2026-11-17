@@ -40,7 +40,7 @@ import { Timeline } from "./timeline.js";
 import { lineOf, planProgress, row, samePlan } from "./cards.js";
 import { buildRows, cardLive, defaultOpen, groupCards } from "./rows.js";
 import { space } from "./space.js";
-import { branchChip, emptyState, footerControls, planStrip, queueChips, queueLabels, widgetTray } from "./chrome.js";
+import { branchChip, emptyState, folderChip, footerControls, planStrip, queueChips, queueLabels, widgetTray } from "./chrome.js";
 import { openFile } from "./files.js";
 import { Composer } from "./composer.js";
 import { Picker, menuView, slashItems, wheel as wheelMenu } from "./menus.js";
@@ -131,7 +131,7 @@ export default class HerdrChat extends View {
       cx.notify();
     });
     this.composer = new Composer(cx, {
-      placeholder: `Message ${PROVIDER_NAMES[this.provider ?? DEFAULT_PROVIDER] ?? "the agent"}…`,
+      placeholder: "Ask anything. @ files, / commands",
       onChange: (cx) => { this.updateMenu(cx); this.debug.mark(); cx.notify(); },
       onPasteOther: (cx) => this.pasteImage(cx),
       // req logs a failure. An older host has no detach_image: its chips aren't the chat's copies.
@@ -2229,7 +2229,7 @@ export default class HerdrChat extends View {
     const followKey = keyName("followUp", null);
     const hintText = this.flashText?.text ?? (s.dialog ? (s.dialog.method === "permission" ? "Answer above · Esc denies" : "Answer above · Esc cancels") : working
       ? [sendKey && `${sendKey} ${s.capabilities?.steer === false ? "queues" : "steers"}`, followKey && `${followKey} after this run`, "Esc stops"].filter(Boolean).join(" · ")
-      : this.composer.focused && !this.composer.value ? [sendKey && `${sendKey} sends`, "Shift+Enter new line", "/ commands", "@ files", this.peekMode && "Esc closes"].filter(Boolean).join(" · ") : null);
+      : this.peekMode && this.composer.focused && !this.composer.value ? "Esc closes" : null);
     const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, action: (a, cx) => this.action(a, cx) }))
       .anchor("bottom_left").w_full()
       .when(Boolean(menu), (e) => e.content(div().w(this.colW()).pb(8).child(menu)));
@@ -2242,7 +2242,7 @@ export default class HerdrChat extends View {
       .children([widgetTray(this, below, t)].filter(Boolean))
       // The hint line, and the branch at its right end.
       .child(h_flex().h(16).px(6).gap(10).items_center()
-        .child(div().flex_1().min_w(0).text_size(11).truncate().text_color(this.flashText ? t.blocked : t.dim).child(hintText ?? ""))
+        .child(empty && !hintText ? folderChip(this, t) : div().flex_1().min_w(0).text_size(11).truncate().text_color(this.flashText ? t.blocked : t.dim).child(hintText ?? ""))
         .children([branchChip(this, t, { width: this.colW() })].filter(Boolean)));
     let root = this.corners(v_flex().id("herdr-chat").key_context("HerdrChat").size_full().min_h(0).bg(t.background)).text_color(t.foreground).text_size(13)
       .on_size_change((sz, cx) => { if (Math.abs(sz.width - this.width) > 0.5) { this.width = sz.width; this.sized(sz.width); cx.notify(); } })
@@ -2255,7 +2255,7 @@ export default class HerdrChat extends View {
       // Startup notices (an extension's warning) don't end the empty state: they show under it.
       const notes = rows.filter((r) => r.kind === "item" && r.item.kind === "notice").slice(-3);
       return this.hud(root.child(v_flex().flex_1().min_h(0).justify_center().pb(40)
-        .child(this.column(v_flex().gap(18).child(emptyState(this, t)).child(bottom)
+        .child(this.column(v_flex().child(emptyState(this, t)).child(bottom)
           .when(notes.length > 0, (e) => e.child(v_flex().gap(2).children(notes.map((r) => row(r, c)))))))));
     }
     const timeline = this.timeline.view(rows, (r) => this.column(row(r, c)), {

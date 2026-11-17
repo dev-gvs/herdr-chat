@@ -55,18 +55,21 @@ export function footerControls(v, t, { width }) {
   const small = tiny || tier === "sm";
   const chevron = () => (small ? div() : icon("chevron-down", 11).text_color(t.dim));
   const modelTip = withKey(`${v.providerName()}${s.model ? ` · ${name} (${s.model.provider}/${s.model.id})` : ""} · /model`, "model");
-  left.push(chipEl("chip-model", t, { tip: modelTip, onClick: (_e, cx) => v.control("chip:model", cx) }).when(tiny, (e) => e.px(6))
-    .child(providerIcon(provider, 13))
-    .when(!tiny, (e) => e.child(div().max_w(tier === "sm" ? 72 : tier === "md" ? 120 : 180).truncate().child(tier === "sm" ? shortModel(name) : name)))
-    .child(chevron()));
-  drawn.push("model");
   const thinkingChip = caps?.thinkingLevels?.length > 0;
   const level = s.thinking ?? "default";
+  const modelChip = chipEl("chip-model", t, { tip: modelTip, onClick: (_e, cx) => v.control("chip:model", cx) }).when(tiny, (e) => e.px(6))
+    .when(thinkingChip, (e) => e.pr(3).rounded_r(0))
+    .child(providerIcon(provider, 13))
+    .when(!tiny, (e) => e.child(div().max_w(tier === "sm" ? 72 : tier === "md" ? 120 : 180).truncate().child(tier === "sm" ? shortModel(name) : name)));
+  drawn.push("model");
   if (thinkingChip) {
-    left.push(chipEl("chip-thinking", t, { tip: withKey(withKey(`Thinking level: ${level} · /thinking`, "effort"), "cycleEffort"), onClick: (_e, cx) => v.control("chip:thinking", cx) }).when(tiny, (e) => e.px(6))
-      .child(icon("sparkles", 12.5)).when(!tiny, (e) => e.child(level)).child(chevron()));
+    const effortChip = chipEl("chip-thinking", t, { tip: withKey(withKey(`Thinking level: ${level} · /thinking`, "effort"), "cycleEffort"), onClick: (_e, cx) => v.control("chip:thinking", cx) })
+      .pl(3).rounded_l(0).text_color(t.dim)
+      .when(tiny, (e) => e.child(icon("sparkles", 12.5))).when(!tiny, (e) => e.child(level === "default" ? "Default" : level[0].toUpperCase() + level.slice(1)))
+      .child(chevron());
+    left.push(h_flex().flex_none().items_center().child(modelChip).child(effortChip));
     drawn.push("thinking");
-  }
+  } else left.push(modelChip.child(chevron()));
   const modes = caps?.permissionModes ?? [];
   if (modes.length) {
     const m = modes.find((x) => x.id === s.permissionMode);
@@ -276,13 +279,20 @@ export function branchChip(v, t, { width }) {
     .child(div().min_w(0).truncate().child(name));
 }
 
-// A new chat: the agent's name and the folder it runs in.
+// A new chat: a question about the folder it runs in, right above the composer (T3 Code's draft hero).
 export function emptyState(v, t) {
   const s = v.store.state;
-  const cwd = (s.cwd || v.cwd || "").replace(v.homeDir, "~");
-  return v_flex().items_center().gap(6).pb(20)
-    .child(h_flex().gap(10).items_center().text_color(t.foreground)
-      .child(providerIcon(v.providerId(), 26))
-      .child(div().text_size(28).font_semibold().child(v.providerName())))
-    .child(div().text_size(12.5).text_color(t.dim).child(cwd));
+  const cwd = (s.cwd || v.cwd || "").replace(/\/+$/, "");
+  const name = cwd === v.homeDir || !cwd ? null : cwd.slice(cwd.lastIndexOf("/") + 1);
+  return h_flex().w_full().justify_center().flex_wrap().pb(16).text_size(26).text_color(t.foreground)
+    .child(div().child(name ? "What should we build in\u00a0" : "What should we work on?"))
+    .when(Boolean(name), (e) => e.child(div().font_medium().child(`${name}?`)));
+}
+
+// Under the composer of a new chat: the folder, as T3 Code's context strip shows the project's.
+export function folderChip(v, t) {
+  const cwd = (v.store.state.cwd || v.cwd || "").replace(v.homeDir, "~");
+  if (!cwd) return null;
+  return h_flex().flex_1().min_w(0).gap(4).items_center().text_size(11).text_color(t.dim).tooltip(cwd)
+    .child(icon("folder", 11)).child(div().min_w(0).truncate().child(cwd));
 }

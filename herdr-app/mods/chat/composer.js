@@ -274,23 +274,22 @@ export class Composer {
     });
     let wrap = div().id("composer-box").w_full().min_w(0).key_context(this.context());
     for (const a of ACTIONS) wrap = wrap.on_action(a, (_e, cx) => c.action(a, cx));
-    wrap = wrap.child(Textarea.new(this.ta).w_full().px(14).pt(12).pb(4).text_size(14).text_color(t.foreground).bg(alpha(t.background, 0))
+    wrap = wrap.child(Textarea.new(this.ta).w_full().px(16).pt(14).pb(4).text_size(14).text_color(t.foreground).bg(alpha(t.background, 0))
       .token((tok, _cx) => skillPillEl(tok, t)));
     const working = c.working;
     const typed = Boolean(this.value.trim() || this.chips.length);
     const stop = working && !typed;
-    const btn = h_flex().id(stop ? "stop" : "send").flex_none().w(30).h(30).rounded(10).items_center().justify_center().cursor_pointer()
-      .bg(stop ? t.foreground : typed ? t.solid : t.raised)
-      .text_color(stop ? t.background : typed ? t.solid_foreground : t.dim)
+    const btn = h_flex().id(stop ? "stop" : "send").flex_none().w(32).h(32).rounded(16).items_center().justify_center().cursor_pointer()
+      .bg(stop ? t.foreground : typed ? t.accent : alpha(t.foreground, 0.12))
+      .text_color(stop ? t.background : typed ? t.background : t.dim)
       .hover((s) => s.opacity(0.85))
       .tooltip(stop ? `Stop (Esc${keyHint("stop") ? ` · ${keyHint("stop")}` : ""})` : working ? "Steer (Enter)" : "Send (Enter)")
       .on_click((_e, cx) => c.action(stop ? "herdrchat_stop" : "herdrchat_enter", cx))
       .child(icon(stop ? "square" : "arrow-up", stop ? 11 : 15));
-    return v_flex().w_full().rounded(14).border_1().border_color(this.focused ? alpha(t.accent, 0.55) : t.input).bg(t.surface)
-      .when(this.focused, (e) => e.shadow_sm())
+    return v_flex().w_full().rounded(16).border_1().border_color(alpha(t.foreground, this.focused ? 0.14 : 0.07)).bg(t.surface)
       .child(wrap)
       .when(chips.length > 0, (e) => e.child(h_flex().px(12).pb(6).gap(6).flex_wrap().children(chips)))
-      .child(h_flex().h(42).pl(8).pr(6).gap(4).items_center()
+      .child(h_flex().h(44).pl(8).pr(8).gap(4).items_center()
         .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden().child(c.footer ?? div())) // clips, never under the button
         .child(btn));
   }
