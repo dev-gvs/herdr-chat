@@ -1575,6 +1575,7 @@ export default class HerdrChat extends View {
       case "handoff:cancel": this.confirmClose = null; break;
       case "conflict:go": return this.goToConflict(cx);
       case "conflict:take": return this.fire("take_over", {}, cx);
+      case "conflict:new": return this.fire("new_session", {}, cx);
       case "statuses": return this.setStatusesOpen(!this.statusesOpen, cx);
       case "update:restart": this.updater.want(); break;
       case "branch": {
@@ -2069,9 +2070,9 @@ export default class HerdrChat extends View {
       const k = s.conflict ?? {};
       const where = k.chat ? "another chat" : `another ${this.providerName()}${k.pid ? ` (pid ${k.pid})` : ""}`;
       if (!k.chat) return row(t.blocked, icon("alert", 13), `This session is open in ${where}. Quit it there, then check again.`,
-        [["conflict-again", "Check again", "restart"]]);
+        [["conflict-new", "New session", "conflict:new"], ["conflict-again", "Check again", "restart"]]);
       return row(t.blocked, icon("alert", 13), `This session is open in ${where}. Two writers would corrupt it.`,
-        [["conflict-go", "Go to that chat", "conflict:go"], ["conflict-take", "Take over", "conflict:take"]]);
+        [["conflict-new", "New session", "conflict:new"], ["conflict-go", "Go to that chat", "conflict:go"], ["conflict-take", "Take over", "conflict:take"]]);
     }
     const u = this.updater.bar(c.welcome, this.providerName());
     if (u) return row(t.muted, icon("rotate", 13), u.text, u.button ? [["update-restart", "Restart", "update:restart"]] : []);
