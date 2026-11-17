@@ -1404,7 +1404,7 @@ export default class HerdrChat extends View {
 
   toggle(id, cx) {
     if (id.startsWith("g-")) {
-      const r = buildRows(this.store.items, this.store.state).find((x) => x.id === id);
+      const r = buildRows(this.store.items, this.store.state, (id) => this.expanded.has(id)).find((x) => x.id === id);
       const now = this.groups.get(id) ?? (r ? defaultOpen(r) : false);
       this.groups.set(id, !now);
       this.animateGroup(id, now ? "close" : "open", cx);
@@ -1985,7 +1985,7 @@ export default class HerdrChat extends View {
     const me = this.myPane();
     const m = this.composer.menu;
     // Built here too, not taken from the last render: a window that isn't drawn (locked screen) doesn't render.
-    const rows = buildRows(this.store.items, s);
+    const rows = buildRows(this.store.items, s, (id) => this.expanded.has(id));
     const group = (r) => {
       const open = this.groups.get(r.id) ?? defaultOpen(r);
       return { items: r.items.map((x) => x.id), open, cards: groupCards(r, open, rows.children).map((x) => x.id) };
@@ -2104,17 +2104,19 @@ export default class HerdrChat extends View {
     if (s.dialog) return { text: "Waiting for you", waiting: true, since: null };
     if (s.phase === "compacting") return { text: "Compacting…", since: null };
     if (s.phase !== "working") return null;
+    // As t3code: one live line at the tail, only while nothing above shows the
+    // work (a running tool or a thought shimmers on its own row, streaming text is visible).
     const items = this.store.items;
+    let since = null;
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === "user") { since = items[i].ts ?? null; break; }
     for (let i = items.length - 1; i >= 0 && i >= items.length - 40; i--) {
       const it = items[i];
-      // A running tool's card already spins and counts its seconds.
       if (it.kind === "tool" && (it.status === "running" || it.status === "pending")) return null;
-      // Its row counts the seconds, or the live row of the folded card it's in (rows.js liveSteps).
-      if (it.kind === "thinking" && it.streaming) return { text: "Working", since: null };
-      if (it.kind === "assistant" && it.streaming) return { text: it.text ? "Writing" : "Working", since: null };
+      if (it.kind === "thinking" && it.streaming) return null;
+      if (it.kind === "assistant" && it.streaming) return it.text ? null : { text: "Working", since };
       if (it.kind === "user") break;
     }
-    return { text: "Working", since: null };
+    return { text: "Working", since };
   }
 
   // The one column everything shares: ≤ 800 px, centered, 24 px padding (12 below 600 px).
@@ -2207,7 +2209,7 @@ export default class HerdrChat extends View {
     this.renders = (this.renders ?? 0) + 1;
     const t = theme();
     const s = this.store.state;
-    const rows = (this.rows = space(buildRows(this.store.items, s)));
+    const rows = (this.rows = space(buildRows(this.store.items, s, (id) => this.expanded.has(id))));
     this.children = rows.children;
     const c = this.ctx(t);
     const empty = this.isEmpty();

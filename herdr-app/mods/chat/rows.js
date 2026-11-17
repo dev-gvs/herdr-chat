@@ -59,9 +59,28 @@ export function cardLive(card, children) {
   return kids.filter((k) => k.kind === "tool").slice(-1);
 }
 
-// state: ChatState. Returns rows: {id, kind: "item"|"group"|"footer"|"activity", ...},
-// with `rows.children` (childrenOf) for the agent cards.
-export function buildRows(items, state) {
+const isWorkRow = (r) => r.kind === "group" || (r.kind === "item" && WORK.has(r.item.kind) && r.item.detail?.type !== "agent");
+
+// A finished run's work rows fold into one "Worked for …" row (t3code), placed
+// where the first was; open (`isOpen(id)`), the rows follow it where they were.
+// A run whose work failed stays unfolded, so what failed is on screen.
+function foldRun(rows, from, ms, isOpen) {
+  const work = [];
+  for (let i = from; i < rows.length; i++) if (isWorkRow(rows[i])) work.push(i);
+  if (!work.length) return;
+  const failed = work.some((i) => (rows[i].items ?? [rows[i].item]).some((x) => x.status === "error"));
+  if (failed) return;
+  const id = `w-${rows[work[0]].id}`;
+  const open = isOpen(id);
+  const foldRow = { id, kind: "fold", ms, open };
+  if (open) { rows.splice(work[0], 0, foldRow); return; }
+  for (let k = work.length - 1; k >= 0; k--) rows.splice(work[k], 1);
+  rows.splice(work[0], 0, foldRow);
+}
+
+// state: ChatState. Returns rows: {id, kind: "item"|"group"|"footer"|"fold"|"activity", ...},
+// with `rows.children` (childrenOf) for the agent cards. `isOpen(id)`: a fold the person opened.
+export function buildRows(items, state, isOpen = () => false) {
   const rows = [];
   rows.children = childrenOf(items);
   let group = null;
@@ -80,6 +99,7 @@ export function buildRows(items, state) {
     run = null;
     if (!done || !r.assistants.length) return;
     const foot = footerOf(r.assistants);
+    foldRun(rows, r.from, foot?.ms ?? null, isOpen);
     if (!foot) return;
     const last = rows[rows.length - 1];
     if (last?.kind === "item" && last.item.kind === "assistant") last.footer = foot;
@@ -89,7 +109,7 @@ export function buildRows(items, state) {
     if (it.kind === "user") {
       flush();
       endRun(true);
-      run = { assistants: [] };
+      run = { assistants: [], from: rows.length };
     }
     if (it.parent) continue; // nested under its agent card
     // An extension's notify that repeats an earlier one word for word (a startup
@@ -99,7 +119,7 @@ export function buildRows(items, state) {
       if (notified.has(key)) continue;
       notified.add(key);
     }
-    if (it.kind === "assistant") (run ??= { assistants: [] }).assistants.push(it);
+    if (it.kind === "assistant") (run ??= { assistants: [], from: rows.length }).assistants.push(it);
     if (!visible(it)) continue;
     if (WORK.has(it.kind)) {
       (group ??= []).push(it);
