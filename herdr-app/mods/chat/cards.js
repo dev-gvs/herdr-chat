@@ -38,6 +38,7 @@ function rowBody(r, c) {
   if (r.kind === "footer") return actions(null, r.footer, c);
   if (r.kind === "activity") return activity(c);
   if (r.kind === "fold") return fold(r, c);
+  if (r.kind === "working") return workingRow(r, c);
   return item(r.item, c, r.footer, r.slot);
 }
 
@@ -201,6 +202,7 @@ function assistant(it, c, footer, slot) {
 // 24 px slot, one truncated 14 px label, no success mark, and no spinner: the
 // step at work shimmers its label instead.
 const WORK_H = 24;
+const ROW_H = 28; // a standalone work row: 24 px plus 2 px above and below
 function workIcon(name, c, color) {
   return h_flex().size(24).flex_none().items_center().justify_center()
     .child(icon(name, 16).text_color(color ?? c.t.dim).opacity(color ? 1 : 0.7));
@@ -221,10 +223,19 @@ const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 function fold(r, c) {
   const t = c.t;
   const label = r.ms != null && r.ms >= 1000 ? `Worked for ${duration(r.ms).replace(/\.\d+s$/, "s")}` : "Worked";
-  return h_flex().id(r.id).h(WORK_H).gap(6).items_center().cursor_pointer().text_size(14).text_color(t.dim)
-    .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => c.toggle(r.id, cx))
-    .child(div().flex_none().child(label))
-    .child(icon(r.open ? "chevron-down" : "chevron-right", 12).flex_none().opacity(0.7));
+  return div().pt(4).pb(8).border_b_1().border_color(alpha(t.border, 0.6))
+    .child(h_flex().id(r.id).h(WORK_H).px(4).gap(4).items_center().cursor_pointer().text_size(14).text_color(t.muted)
+      .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => c.toggle(r.id, cx))
+      .child(div().flex_none().child(label))
+      .child(icon(r.open ? "chevron-down" : "chevron-right", 14).flex_none()));
+}
+
+// The active turn's timer, under its message (t3code): no icon, no animation.
+function workingRow(r, c) {
+  const t = c.t;
+  const text = r.compacting ? "Compacting…" : r.since != null ? `Working for ${secsSince(r.since, c)}s` : "Working…";
+  return div().pt(4).pb(8).border_b_1().border_color(alpha(t.border, 0.6))
+    .child(h_flex().h(WORK_H).px(4).items_center().text_size(14).text_color(t.muted).child(text));
 }
 
 // "Thinking… 4s" (pulsing) while it streams; "Thought for 6s" after,
@@ -234,12 +245,20 @@ export function thinking(it, c) {
   const open = c.expanded.has(it.id);
   const text = oneLine(it.text);
   const label = it.streaming ? "Thinking" : text || (it.durationMs != null ? `Thought for ${duration(Math.max(1000, it.durationMs)).replace(/\.\d+s$/, "s")}` : "Thought");
+  // While it streams: the latest thought, up to 4 lines, over a shimmering "Thinking" (t3code).
+  if (it.streaming && it.text?.trim()) {
+    return v_flex()
+      .child(h_flex().items_start().gap(6).text_size(14).line_height("22.75px")
+        .child(div().pt(0).child(workIcon("sparkles", c)))
+        .child(div().flex_1().min_w(0).max_h(91).overflow_hidden().text_color(t.muted).child(prose(`th-${it.id}`, it.text))))
+      .child(h_flex().h(WORK_H).pl(30).items_center().text_size(14)
+        .child(shine(div().flex_none().text_color(t.muted).child("Thinking"), true)));
+  }
   return v_flex()
-    .child(hoverRow(h_flex().id(`think-${it.id}`).min_h(WORK_H).gap(6).items_center().cursor_pointer().text_size(14)
+    .child(hoverRow(h_flex().id(`think-${it.id}`).min_h(ROW_H).gap(6).items_center().cursor_pointer().text_size(14)
       .on_click((_e, cx) => c.toggle(it.id, cx))
       .child(workIcon("sparkles", c))
       .child(shine(div().min_w(0).truncate().text_color(t.muted).child(label), it.streaming))
-      .when(Boolean(it.streaming), (e) => e.child(div().flex_none().text_size(12).text_color(t.dim).child(`${secsSince(it.ts, c)}s`)))
       .child(chevron(open, c, Boolean(text) ? `w:${it.id}` : null)), `w:${it.id}`, c))
     .when(open && Boolean(text), (e) => e.child(div().ml(28).mb(6).text_size(13).line_height("20px")
       .text_color(t.muted).child(prose(`th-${it.id}`, it.text || " "))));
@@ -296,26 +315,22 @@ export function tool(it, c) {
   const added = d.added ?? null, removed = d.removed ?? null;
   const running = it.status === "running" || it.status === "pending";
   const failed = it.status === "error";
-  const label = d.type === "bash" ? oneLine(d.command ?? String(it.title ?? "").replace(/^\$\s*/, "")) || it.name
+  const program = (cmd) => (oneLine(cmd).split(" ").find((w) => w && !/^\w+=/.test(w)) ?? "").split("/").pop();
+  const label = running && d.type === "bash" && program(d.command) ? `Running ${program(d.command)}`
+    : d.type === "bash" ? oneLine(d.command ?? String(it.title ?? "").replace(/^\$\s*/, "")) || it.name
     : VERB[d.type] && d.path ? `${VERB[d.type]} ${shortPath(d.path, c.cwd)}` : oneLine(it.title) || it.name;
-  const head = hoverRow(h_flex().id(`tool-${it.id}`).min_h(WORK_H).gap(6).items_center().cursor_pointer().text_size(14), `w:${it.id}`, c)
+  const head = hoverRow(h_flex().id(`tool-${it.id}`).min_h(ROW_H).gap(6).items_center().cursor_pointer().text_size(14), `w:${it.id}`, c)
     .on_click((_e, cx) => c.toggle(it.id, cx))
     .child(workIcon(TOOL_ICON[d.type] ?? "wrench", c, failed ? alpha(t.ansi1, 0.6) : it.status === "declined" ? alpha(t.blocked, 0.7) : null))
     .child(shine(div().min_w(0).truncate().text_color(failed ? t.ansi1 : t.muted)
-      .when(d.type === "bash", (e) => e.font_family(c.mono).text_size(13)).child(label), running))
+      .when(d.type === "bash" && !running, (e) => e.font_family(c.mono).text_size(13)).child(label), running))
     .when(d.type === "edit" && (added != null || removed != null), (e) => e.child(h_flex().flex_none().gap(6).font_family(c.mono).text_size(12)
       .child(div().text_color(t.ansi2).child(`+${added ?? 0}`)).child(div().text_color(t.ansi1).child(`−${removed ?? 0}`))))
     .when(d.type === "bash" && d.exitCode != null && d.exitCode !== 0, (e) => e.child(div().flex_none().text_size(12).text_color(t.ansi1).child(`exit ${d.exitCode}`)))
     .when(it.status === "declined", (e) => e.child(div().flex_none().text_size(12).text_color(t.blocked).child("Declined")))
-    .when(running && it.ts != null, (e) => e.child(div().flex_none().text_size(12).text_color(t.dim).child(`${secsSince(it.ts, c)}s`)))
     .child(chevron(open, c, `w:${it.id}`));
   let body = null;
   if (open) body = toolBody(it, d, c);
-  else if (running && it.output) {
-    // Running: the output's last lines, so a long command shows life.
-    const lines = it.outputLines?.length ? it.outputLines.slice(-4) : asLines(it.output).slice(-4);
-    body = div().px(10).py(6).child(outputBox(`${it.id}-tail`, lines, c, { color: t.dim }));
-  }
   return v_flex()
     .child(head).children(body ? [div().ml(28).mt(2).mb(6).rounded(8).border_1().border_color(t.border).bg(t.surface).child(body)] : [])
     .children(it.images?.length ? [div().ml(28).pb(6).child(images(it.images, it.imageSizes, it.id, c))] : []);
@@ -365,7 +380,7 @@ function group(r, c) {
   // step at work (shown while closed) shimmers on its own row.
   const kinds = new Set(r.items.map((x) => (x.kind === "thinking" ? "thinking" : x.detail?.type ?? "generic")));
   const kindIcon = kinds.size === 1 ? ([...kinds][0] === "thinking" ? "sparkles" : TOOL_ICON[[...kinds][0]] ?? "wrench") : "wrench";
-  const head = h_flex().id(`grp-${r.id}`).h(WORK_H).gap(6).items_center().cursor_pointer()
+  const head = h_flex().id(`grp-${r.id}`).h(ROW_H).gap(6).items_center().cursor_pointer()
     .text_size(14).text_color(t.muted).hover((x) => x.text_color(t.foreground))
     .on_click((_e, cx) => c.toggle(r.id, cx))
     .child(workIcon(kindIcon, c, s.failed ? alpha(t.ansi1, 0.6) : null))
@@ -393,10 +408,9 @@ function activity(c) {
   const t = c.t;
   const a = c.activity;
   if (!a) return div();
-  return h_flex().h(WORK_H).gap(6).items_center().text_size(14).text_color(t.muted)
+  return h_flex().h(ROW_H).gap(6).items_center().text_size(14).text_color(t.muted)
     .child(a.waiting ? workIcon("alert", c, t.blocked) : workIcon("sparkles", c))
-    .child(shine(div().flex_none().child(a.text), !a.waiting))
-    .when(a.since != null, (e) => e.child(div().flex_none().text_size(12).text_color(t.dim).child(`for ${secsSince(a.since, c)}s`)));
+    .child(shine(div().flex_none().child(a.text), !a.waiting));
 }
 
 function notice(it, c) {

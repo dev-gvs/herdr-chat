@@ -24,6 +24,8 @@ const trail = (r) => (r?.slot ? SPACE.slotGap + SPACE.slot : 0);
 const kindOf = (r) => (r.kind === "item" ? r.item.kind : r.kind);
 const isUser = (r) => kindOf(r) === "user";
 const PROSE = new Set(["assistant"]);
+// t3code's work log: consecutive work rows touch; each row carries its own height.
+const WORKISH = new Set(["tool", "thinking", "group", "fold", "working", "activity"]);
 
 // rows (rows.js) → each row's `gap` (px above it) and `slot` (an answer that
 // ends its turn carries the actions/footer row in flow; one mid-run shows
@@ -43,6 +45,7 @@ export function space(rows) {
     if (k === "footer") { r.gap = SPACE.slotGap; continue; } // the slot itself
     let want;
     if (isUser(r)) want = SPACE.turn;
+    else if (WORKISH.has(k) && WORKISH.has(pk)) want = 0;
     else if (pk === "user") want = SPACE.reply;
     else if (PROSE.has(k) && PROSE.has(pk)) want = SPACE.block;
     else want = SPACE.work;

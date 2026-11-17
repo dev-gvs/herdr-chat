@@ -2102,7 +2102,7 @@ export default class HerdrChat extends View {
   activity() {
     const s = this.store.state;
     if (s.dialog) return { text: "Waiting for you", waiting: true, since: null };
-    if (s.phase === "compacting") return { text: "Compacting…", since: null };
+    if (s.phase === "compacting") return null; // the timer row says it
     if (s.phase !== "working") return null;
     // As t3code: one live line at the tail, only while nothing above shows the
     // work (a running tool or a thought shimmers on its own row, streaming text is visible).
@@ -2113,10 +2113,10 @@ export default class HerdrChat extends View {
       const it = items[i];
       if (it.kind === "tool" && (it.status === "running" || it.status === "pending")) return null;
       if (it.kind === "thinking" && it.streaming) return null;
-      if (it.kind === "assistant" && it.streaming) return it.text ? null : { text: "Working", since };
+      if (it.kind === "assistant" && it.streaming) return it.text ? null : { text: "Thinking", since };
       if (it.kind === "user") break;
     }
-    return { text: "Working", since };
+    return { text: "Thinking", since };
   }
 
   // The one column everything shares: ≤ 800 px, centered, 24 px padding (12 below 600 px).

@@ -131,6 +131,12 @@ export function buildRows(items, state, isOpen = () => false) {
   flush();
   const working = state.phase === "working" || state.phase === "compacting";
   endRun(!working);
+  // As t3code: "Working for Ns" under the active turn's message, the live tail at the end.
+  if (working) {
+    let u = -1;
+    for (let i = rows.length - 1; i >= 0; i--) if (rows[i].kind === "item" && rows[i].item.kind === "user") { u = i; break; }
+    rows.splice(u + 1, 0, { id: "working", kind: "working", since: u >= 0 ? rows[u].item.ts ?? null : null, compacting: state.phase === "compacting" });
+  }
   if (working || state.dialog) rows.push({ id: "activity", kind: "activity" });
   return rows;
 }
