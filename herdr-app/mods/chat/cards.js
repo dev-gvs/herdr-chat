@@ -208,9 +208,13 @@ function workIcon(name, c, color) {
 function shine(el, on) {
   return on ? el.loop("opacity", { from: 0.45, to: 1, period: 1100 }) : el;
 }
-function chevron(open, c) {
-  return icon(open ? "chevron-down" : "chevron-right", 12).flex_none().text_color(c.t.dim).opacity(0.7);
+// After the label, its seconds; at the row's end, the chevron, only while
+// pointed at or open (t3code keeps rows to icon and label).
+function chevron(open, c, key) {
+  const shown = open || (key != null && c.hover === key);
+  return h_flex().flex_1().justify_end().child(icon(open ? "chevron-down" : "chevron-right", 12).text_color(c.t.dim).opacity(shown ? 0.7 : 0));
 }
+const hoverRow = (el, key, c) => el.on_hover((h, cx) => c.setHover(key, h, cx));
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 
 // A finished run's work, folded into one line (rows.js): "Worked for 22s".
@@ -220,7 +224,7 @@ function fold(r, c) {
   return h_flex().id(r.id).h(WORK_H).gap(6).items_center().cursor_pointer().text_size(14).text_color(t.dim)
     .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => c.toggle(r.id, cx))
     .child(div().flex_none().child(label))
-    .child(chevron(r.open, c));
+    .child(icon(r.open ? "chevron-down" : "chevron-right", 12).flex_none().opacity(0.7));
 }
 
 // "Thinking… 4s" (pulsing) while it streams; "Thought for 6s" after,
@@ -231,12 +235,12 @@ export function thinking(it, c) {
   const text = oneLine(it.text);
   const label = it.streaming ? "Thinking" : text || (it.durationMs != null ? `Thought for ${duration(Math.max(1000, it.durationMs)).replace(/\.\d+s$/, "s")}` : "Thought");
   return v_flex()
-    .child(h_flex().id(`think-${it.id}`).min_h(WORK_H).gap(6).items_center().cursor_pointer().text_size(14)
+    .child(hoverRow(h_flex().id(`think-${it.id}`).min_h(WORK_H).gap(6).items_center().cursor_pointer().text_size(14)
       .on_click((_e, cx) => c.toggle(it.id, cx))
       .child(workIcon("sparkles", c))
-      .child(shine(div().flex_1().min_w(0).truncate().text_color(t.muted).child(label), it.streaming))
+      .child(shine(div().min_w(0).truncate().text_color(t.muted).child(label), it.streaming))
       .when(Boolean(it.streaming), (e) => e.child(div().flex_none().text_size(12).text_color(t.dim).child(`${secsSince(it.ts, c)}s`)))
-      .when(Boolean(text), (e) => e.child(chevron(open, c))))
+      .child(chevron(open, c, Boolean(text) ? `w:${it.id}` : null)), `w:${it.id}`, c))
     .when(open && Boolean(text), (e) => e.child(div().ml(28).mb(6).text_size(13).line_height("20px")
       .text_color(t.muted).child(prose(`th-${it.id}`, it.text || " "))));
 }
@@ -294,17 +298,17 @@ export function tool(it, c) {
   const failed = it.status === "error";
   const label = d.type === "bash" ? oneLine(d.command ?? String(it.title ?? "").replace(/^\$\s*/, "")) || it.name
     : VERB[d.type] && d.path ? `${VERB[d.type]} ${shortPath(d.path, c.cwd)}` : oneLine(it.title) || it.name;
-  const head = h_flex().id(`tool-${it.id}`).min_h(WORK_H).gap(6).items_center().cursor_pointer().text_size(14)
+  const head = hoverRow(h_flex().id(`tool-${it.id}`).min_h(WORK_H).gap(6).items_center().cursor_pointer().text_size(14), `w:${it.id}`, c)
     .on_click((_e, cx) => c.toggle(it.id, cx))
     .child(workIcon(TOOL_ICON[d.type] ?? "wrench", c, failed ? alpha(t.ansi1, 0.6) : it.status === "declined" ? alpha(t.blocked, 0.7) : null))
-    .child(shine(div().flex_1().min_w(0).truncate().text_color(failed ? t.ansi1 : t.muted)
+    .child(shine(div().min_w(0).truncate().text_color(failed ? t.ansi1 : t.muted)
       .when(d.type === "bash", (e) => e.font_family(c.mono).text_size(13)).child(label), running))
     .when(d.type === "edit" && (added != null || removed != null), (e) => e.child(h_flex().flex_none().gap(6).font_family(c.mono).text_size(12)
       .child(div().text_color(t.ansi2).child(`+${added ?? 0}`)).child(div().text_color(t.ansi1).child(`−${removed ?? 0}`))))
     .when(d.type === "bash" && d.exitCode != null && d.exitCode !== 0, (e) => e.child(div().flex_none().text_size(12).text_color(t.ansi1).child(`exit ${d.exitCode}`)))
     .when(it.status === "declined", (e) => e.child(div().flex_none().text_size(12).text_color(t.blocked).child("Declined")))
     .when(running && it.ts != null, (e) => e.child(div().flex_none().text_size(12).text_color(t.dim).child(`${secsSince(it.ts, c)}s`)))
-    .child(chevron(open, c));
+    .child(chevron(open, c, `w:${it.id}`));
   let body = null;
   if (open) body = toolBody(it, d, c);
   else if (running && it.output) {
