@@ -2107,7 +2107,8 @@ export default class HerdrChat extends View {
     const items = this.store.items;
     for (let i = items.length - 1; i >= 0 && i >= items.length - 40; i--) {
       const it = items[i];
-      if (it.kind === "tool" && (it.status === "running" || it.status === "pending")) return { text: `Running ${it.name}`, since: it.ts };
+      // A running tool's card already spins and counts its seconds.
+      if (it.kind === "tool" && (it.status === "running" || it.status === "pending")) return null;
       // Its row counts the seconds, or the live row of the folded card it's in (rows.js liveSteps).
       if (it.kind === "thinking" && it.streaming) return { text: "Working", since: null };
       if (it.kind === "assistant" && it.streaming) return { text: it.text ? "Writing" : "Working", since: null };

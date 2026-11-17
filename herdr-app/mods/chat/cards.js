@@ -272,6 +272,7 @@ export function tool(it, c) {
       .child(div().text_color(t.ansi2).child(`+${added ?? 0}`)).child(div().text_color(t.ansi1).child(`−${removed ?? 0}`))))
     .when(d.type === "bash" && d.exitCode != null && d.exitCode !== 0, (e) => e.child(chip(`exit ${d.exitCode}`, t.ansi1, t)))
     .when(it.durationMs != null && it.durationMs >= 100, (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(it.durationMs))))
+    .when(it.status === "running" && it.ts != null, (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(`${secsSince(it.ts, c)}s`)))
     .child(statusIcon(it.status, t));
   let body = null;
   if (open) body = toolBody(it, d, c);
@@ -333,7 +334,8 @@ function group(r, c) {
     .child(icon(open ? "chevron-down" : "chevron-right", 12).text_color(t.dim))
     .child(div().flex_none().max_w_full().truncate().child(s.text))
     .when(s.ms != null && s.ms >= 1000 && !s.running, (e) => e.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration(s.ms))))
-    .child(statusIcon(s.failed ? "error" : s.declined ? "declined" : s.running ? "running" : "done", t, 12));
+    // While it runs, its running card carries the one spinner.
+    .when(!s.running, (e) => e.child(statusIcon(s.failed ? "error" : s.declined ? "declined" : "done", t, 12)));
   // Opening and closing animate the cards' height (main.js `groupAnim`):
   // an explicit height that changes once, with a native transition.
   const anim = c.groupAnim(r.id);
