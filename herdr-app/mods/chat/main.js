@@ -338,6 +338,7 @@ export default class HerdrChat extends View {
       if (this.redirectFocus(cx)) changed = true;
     }
     if (shown) this.markSeen(me, cx);
+    this.syncWatched(shown && Boolean(appWindow()?.active) && !this.sub, cx);
     if (this.sub && this.subKey() !== this.lastSubKey) { this.lastSubKey = this.subKey(); changed = true; } // the header bar
     // The hand-off's terminal (in its dialog): finished, back to the chat (the
     // host resumes the agent by itself).
@@ -646,6 +647,19 @@ export default class HerdrChat extends View {
     cx.spawn(async () => {
       const r = await hc(["label", term.address, `herdr.seen=${term.turn}`]);
       if (r.code !== 0) { this.seenSent = null; this.log(`hc label herdr.seen: ${(r.stderr || r.stdout).trim()}`); }
+    });
+  }
+
+  // Herdr toasts a "done" it thinks nobody saw, and it never counts the hidden
+  // host as seen, so the host ends a run watched from here as "idle" instead.
+  // Sent again every 15 s: a restarted host starts unwatched.
+  syncWatched(on, cx) {
+    if (on === this.watchedSent && Date.now() - (this.watchedAt ?? 0) < 15_000) return;
+    if (this.conn?.status !== "connected") return;
+    this.watchedSent = on;
+    this.watchedAt = Date.now();
+    cx.spawn(async (cx) => {
+      try { await this.req("set_watched", { on }, cx); } catch { this.watchedSent = null; }
     });
   }
 

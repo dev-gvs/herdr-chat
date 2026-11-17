@@ -182,6 +182,7 @@ export class Chat {
   private widgetMap = new Map<string, { placement: "aboveEditor" | "belowEditor"; lines: Span[][] }>();
 
   private runActive = false;
+  private watched = false;
   private runAborted = false;
   private expectRun = 0;
   private autonomousNotice: string | null = null;
@@ -921,7 +922,8 @@ export class Chat {
     if (stopped || this.lastRunError) this.returnHeld();
     // The next follow-up continues the work: no "done" in between.
     if (this.held.length && this.adapter.alive) return this.drainHeld();
-    if (wasRun) this.terminalState(stopped ? "idle" : this.lastRunError ? "error" : "done", this.lastRunError ?? undefined);
+    // A run the person watched end in the chat is already seen: "done" would make Herdr toast it.
+    if (wasRun) this.terminalState(stopped || (this.watched && !this.lastRunError) ? "idle" : this.lastRunError ? "error" : "done", this.lastRunError ?? undefined);
   }
 
   // ---------------------------------------------------------------- dialogs (asks)
@@ -1704,6 +1706,9 @@ export class Chat {
         return {};
       case "new_session":
         await this.newSession();
+        return {};
+      case "set_watched":
+        this.watched = a.on === true;
         return {};
       case "set_name":
         await this.setName(String(a.name ?? ""));

@@ -80,6 +80,8 @@ export class Host {
   async start(): Promise<this> {
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("HC_") && !k.startsWith("HERDR_")) env[k] = v;
+    // The person's own app home would bring their settings.json (an envCommand, an agent command) into the test.
+    env.HERDR_APP_HOME = join(this.dir, "app-home");
     env.FAKE_PI_LOG = this.piLog;
     env.FAKE_PI_SPEED = String(this.opts.speed ?? 4);
     if (this.opts.scenario) {

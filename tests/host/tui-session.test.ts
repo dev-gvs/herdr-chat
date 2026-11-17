@@ -15,7 +15,7 @@ const jsonl = (rows: object[]) => rows.map((r) => JSON.stringify(r)).join("\n") 
 
 function ask(provider: string, pid: number, cwd: string, env: Record<string, string>, label?: string) {
   const r = spawnSync(HOST_NODE, [HOST_ENTRY, "tui-session", "--provider", provider, "--pid", String(pid), "--cwd", cwd, ...(label ? ["--label", label] : [])],
-    { encoding: "utf8", env: { ...process.env, ...env } });
+    { encoding: "utf8", env: { ...process.env, HERDR_APP_HOME: join(tmpdir(), "herdr-chat-no-app-home"), ...env } });
   return r.status === 0 ? { ok: JSON.parse(r.stdout) } : { error: r.stderr.trim() };
 }
 
