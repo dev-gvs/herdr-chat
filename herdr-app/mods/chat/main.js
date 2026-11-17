@@ -28,7 +28,7 @@
 import { View, div } from "gpui-kit";
 import { fps_monitor } from "gpui-fps";
 import { v_flex, h_flex, Popup } from "gpui-base";
-import { agents, appHome, closeOverlay, focused, hc, home, nextCommand, notify, openOverlay, panes, props, run, settings, setShared, shared, spaces, terminals, theme, updates, window as appWindow } from "herdr";
+import { agents, appHome, closeOverlay, focused, hc, home, layout, nextCommand, notify, openOverlay, panes, props, run, settings, setShared, shared, spaces, terminals, theme, updates, window as appWindow } from "herdr";
 import { randomBytes } from "crypto";
 import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
@@ -2172,6 +2172,22 @@ export default class HerdrChat extends View {
     return el;
   }
 
+  // The background is painted over the pane's own, so it has to round the same
+  // corners the layout gives panes, except the side the header sits on.
+  corners(el) {
+    const find = (n) => {
+      if (!n || typeof n !== "object") return null;
+      if (n.content?.tab) return n.content.pane ?? {};
+      for (const c of n.children ?? []) { const f = find(c); if (f) return f; }
+      return null;
+    };
+    const pane = find(layout());
+    const r = Number(pane?.radius) || 0;
+    if (!r) return el;
+    const header = pane.header?.position;
+    return header === "top" ? el.rounded_b(r) : header === "bottom" ? el.rounded_t(r) : el.rounded(r);
+  }
+
   renderChat(cx) {
     this.renders = (this.renders ?? 0) + 1;
     const t = theme();
@@ -2211,7 +2227,7 @@ export default class HerdrChat extends View {
       .child(h_flex().h(16).px(6).gap(10).items_center()
         .child(div().flex_1().min_w(0).text_size(11).truncate().text_color(this.flashText ? t.blocked : t.dim).child(hintText ?? ""))
         .children([branchChip(this, t, { width: this.colW() })].filter(Boolean)));
-    let root = v_flex().id("herdr-chat").key_context("HerdrChat").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
+    let root = this.corners(v_flex().id("herdr-chat").key_context("HerdrChat").size_full().min_h(0).bg(t.background)).text_color(t.foreground).text_size(13)
       .on_size_change((sz, cx) => { if (Math.abs(sz.width - this.width) > 0.5) { this.width = sz.width; this.sized(sz.width); cx.notify(); } })
       .on_drop((e, cx) => this.drop(e.paths ?? [], cx))
       .children(this.sub ? [this.subBar(t)] : [])
