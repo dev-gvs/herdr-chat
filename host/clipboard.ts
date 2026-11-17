@@ -8,6 +8,7 @@ import { imageSize } from "./imagesize.ts";
 
 /** Saves the clipboard's image as `path` (its folder must exist): `path`, or null when it holds none. */
 export function clipboardImage(path: string): Promise<string | null> {
+  if (process.platform === "linux") return linuxClipboardImage(path);
   if (process.platform !== "darwin") return Promise.resolve(null);
   const script = [
     "set png to (the clipboard as «class PNGf»)",
@@ -26,6 +27,23 @@ export function clipboardImage(path: string): Promise<string | null> {
       } else resolve(path);
     });
   });
+}
+
+function pngFrom(cmd: string, args: string[]): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout: 10_000, encoding: "buffer", maxBuffer: 64 * 1024 * 1024 }, (err, stdout) =>
+      resolve(!err && stdout.length && sniff(stdout) === "image/png" ? stdout : null));
+  });
+}
+
+// wl-paste on Wayland, xclip on X11. Both ask for PNG: KDE and GNOME convert
+// whatever image the clipboard holds.
+async function linuxClipboardImage(path: string): Promise<string | null> {
+  const png = (process.env.WAYLAND_DISPLAY ? await pngFrom("wl-paste", ["--no-newline", "--type", "image/png"]) : null)
+    ?? (process.env.DISPLAY ? await pngFrom("xclip", ["-selection", "clipboard", "-target", "image/png", "-out"]) : null);
+  if (!png) return null;
+  writeFileSync(path, png);
+  return path;
 }
 
 const MIME: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
@@ -50,11 +68,12 @@ function run(cmd: string, args: string[]): Promise<string | null> {
 }
 
 /**
- * Downscales to a MAX_EDGE longest edge with `sips -Z` (macOS only, no
- * dependencies). Returns the original bytes when smaller, not macOS, or sips fails.
+ * Downscales to a MAX_EDGE longest edge with `sips -Z` on macOS, ImageMagick's
+ * `magick` on Linux. Returns the original bytes when smaller, on another
+ * platform, or when the tool fails or is missing.
  */
 export async function downscale(path: string, bytes: Buffer, mime: string): Promise<Buffer> {
-  if (process.platform !== "darwin") return bytes;
+  if (process.platform !== "darwin" && process.platform !== "linux") return bytes;
   const dim = imageSize(bytes);
   if (!dim || Math.max(dim.w, dim.h) <= MAX_EDGE) return bytes;
   const dir = join(tmpdir(), "herdr-chat-images");
@@ -62,7 +81,9 @@ export async function downscale(path: string, bytes: Buffer, mime: string): Prom
   const tmp = join(dir, `scaled-${Date.now()}-${randomBytes(3).toString("hex")}${extname(path) || ".png"}`);
   try {
     writeFileSync(tmp, bytes);
-    if ((await run("sips", ["-Z", String(MAX_EDGE), tmp])) === null) return bytes;
+    const resize = process.platform === "darwin" ? run("sips", ["-Z", String(MAX_EDGE), tmp])
+      : run("magick", [tmp, "-resize", `${MAX_EDGE}x${MAX_EDGE}>`, tmp]);
+    if ((await resize) === null) return bytes;
     const out = readFileSync(tmp);
     return out.length && sniff(out) === mime ? out : bytes;
   } catch {
