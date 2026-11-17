@@ -10,7 +10,7 @@ import { mcpFailureNotice } from "../mcp.ts";
 import { agentEnv } from "../env.ts";
 import type { Priority } from "./mapper.ts";
 import { historyEvents, hasMessages, forkPoints } from "./history.ts";
-import { sessionPath, sessionIdOf, sessionFiles, describeSession, liveHolder, readUserSettings } from "./sessions.ts";
+import { sessionPath, sessionIdOf, sessionFiles, describeSession, liveHolder, readUserSettings, lastPicks } from "./sessions.ts";
 import type {
   ProviderAdapter, AdapterHost, AdapterOptions, Capabilities, StartInfo, NormalizedEvent, AskAnswer, ImageBlock, ModelInfo,
   AgentCommand, AgentModel, SessionSource, UsageInfo, PromptMode, Disposition, PermissionMode, PermissionChoice, ForkPoint, Question,
@@ -67,6 +67,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   /** The model alias we launch with (`--model`), once the user picked one. */
   private modelValue: string | null = null;
   private effort: string | null;
+  /** The session this adapter last started: a /reload of it keeps the picks made since, a switch restores the other's. */
+  private ran: string | null = null;
   private permissionMode: string;
   private costBase = 0;
   private asks = new Map<string, PendingAsk>();
@@ -131,6 +133,12 @@ export class ClaudeAdapter implements ProviderAdapter {
       id = randomUUID();
       this.file = sessionPath(this.opts.cwd, id);
     }
+    if (resume && this.ran !== id) {
+      const picks = lastPicks(session!);
+      if (picks.model) this.modelValue = picks.model;
+      if (picks.effort && EFFORT_LEVELS.includes(picks.effort)) this.effort = picks.effort;
+    }
+    this.ran = id;
     this.sessionId = id;
     this.mapper.sessionId = id;
     const args = [
@@ -168,6 +176,11 @@ export class ClaudeAdapter implements ProviderAdapter {
     const init: Rec = await p.control({ subtype: "initialize" }, 30_000);
     this.models = Array.isArray(init.models) ? init.models : [];
     this.commandList = Array.isArray(init.commands) ? init.commands : [];
+    // A transcript names the full model id; the picker shows the alias it resolves from.
+    if (this.modelValue && !this.models.some((x) => x.value === this.modelValue)) {
+      const alias = this.models.find((x) => x.resolvedModel === this.modelValue);
+      if (alias) this.modelValue = String(alias.value);
+    }
     const version = typeof init.claude_code_version === "string" ? init.claude_code_version : null;
     this.emit({ type: "version", version });
     if (typeof init.current_permission_mode === "string") {

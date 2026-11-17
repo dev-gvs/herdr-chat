@@ -206,7 +206,7 @@ function closeMessage(stop) {
   current = null;
   out({ type: "stream_event", event: { type: "message_delta", delta: { stop_reason: stop }, usage: { input_tokens: 3, output_tokens: 20, cache_read_input_tokens: 100, cache_creation_input_tokens: 10 } }, parent_tool_use_id: null, ...base() });
   out({ type: "stream_event", event: { type: "message_stop" }, parent_tool_use_id: null, ...base() });
-  for (const b of m.blocks) disk({ type: "assistant", message: { model: resolved(), id: m.id, type: "message", role: "assistant", content: [b], stop_reason: stop, usage: { input_tokens: 3, output_tokens: 20 } } });
+  for (const b of m.blocks) disk({ type: "assistant", message: { model: resolved(), id: m.id, type: "message", role: "assistant", content: [b], stop_reason: stop, usage: { input_tokens: 3, output_tokens: 20 } }, effort: effort ?? "medium" });
   cost += 0.001;
   contextTokens += 500;
 }

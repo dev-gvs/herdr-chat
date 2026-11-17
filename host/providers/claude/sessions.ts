@@ -63,6 +63,42 @@ export function readTranscript(path: string): Rec[] {
   return out;
 }
 
+/**
+ * The model and effort of a transcript's last answer. Claude Code doesn't
+ * restore them on --resume; a chat should come back as it was left.
+ */
+export function lastPicks(path: string): { model?: string; effort?: string } {
+  let size: number;
+  try {
+    size = statSync(path).size;
+  } catch {
+    return {};
+  }
+  const n = Math.min(size, 4 * 1024 * 1024);
+  const buf = Buffer.alloc(n);
+  const fd = openSync(path, "r");
+  try {
+    readSync(fd, buf, 0, n, size - n);
+  } finally {
+    closeSync(fd);
+  }
+  const lines = buf.toString("utf8").split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (!line.includes('"assistant"')) continue;
+    let r: Rec;
+    try {
+      r = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const model = r?.type === "assistant" ? r.message?.model : undefined;
+    if (typeof model !== "string" || model.startsWith("<")) continue;
+    return { model, ...(typeof r.effort === "string" ? { effort: r.effort } : {}) };
+  }
+  return {};
+}
+
 /** A user record that a person typed (not a tool result, a CLI marker or a meta record). */
 export function promptText(r: Rec): string | null {
   if (r.type !== "user" || r.isSidechain || r.isMeta || r.isCompactSummary) return null;
