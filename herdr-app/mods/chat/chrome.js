@@ -81,6 +81,7 @@ export function footerControls(v, t, { width }) {
     drawn.push("permission");
   }
   const u = s.usage;
+  const usage = [];
   const cost = caps?.cost === false || tier !== "full" ? null : u?.cost ?? null;
   if (u && (u.percent != null || cost != null)) {
     const win = u.contextWindow ?? s.model?.contextWindow ?? null;
@@ -89,7 +90,7 @@ export function footerControls(v, t, { width }) {
       u.contextTokens != null ? `${count(u.contextTokens)}${win ? ` / ${count(win)}` : ""} tokens` : null,
       (caps?.cost === false ? null : u?.cost ?? null) != null ? `${money(u.cost)} this session` : null,
     ].filter(Boolean).join(" · ");
-    left.push(chipEl("chip-context", t, { tip }).when(tiny, (e) => e.px(6))
+    usage.push(chipEl("chip-context", t, { tip }).when(tiny, (e) => e.px(6))
       .when(u.percent != null, (e) => e.child(ring(u.percent, t)).when(!small, (x) => x.child(div().text_size(11.5).child(`${Math.round(u.percent)}%`))))
       .when(cost != null, (e) => e.child(div().text_size(11.5).text_color(t.dim).child(money(cost)))));
     drawn.push("context", ...(cost != null ? ["cost"] : []));
@@ -118,15 +119,17 @@ export function footerControls(v, t, { width }) {
     .cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground)).child(`+${extra}`));
   // The chips are the popover's trigger: a click on any lists them all (and hides some).
   if (chips.length) {
-    right.push(Popover.new("statuses").anchor("bottom_right").open(Boolean(v.statusesOpen))
+    right.push(Popover.new("statuses").anchor("bottom_left").open(Boolean(v.statusesOpen))
       .on_open_change((open, cx) => v.setStatusesOpen(open, cx))
       .trigger(h_flex().id("statuses").gap(2).items_center().children(chips))
       .content(statusesPopover(v, t)));
   }
+  // T3 Code's order: the pickers sit right, next to the send button; the context use and statuses take its attach button's place.
   return h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden()
-    .children(left)
+    .children(usage)
+    .children(right)
     .child(div().flex_1().min_w(tiny ? 2 : 8))
-    .children(right);
+    .children(left);
 }
 
 // "Claude Haiku 4.5" → "Haiku 4.5"; "GPT-5.6 Luna" → "GPT-5.6 Luna" (no vendor word to drop).
@@ -284,7 +287,7 @@ export function emptyState(v, t) {
   const s = v.store.state;
   const cwd = (s.cwd || v.cwd || "").replace(/\/+$/, "");
   const name = cwd === v.homeDir || !cwd ? null : cwd.slice(cwd.lastIndexOf("/") + 1);
-  return h_flex().w_full().justify_center().flex_wrap().pb(16).text_size(26).text_color(t.foreground)
+  return h_flex().w_full().justify_center().flex_wrap().pb(16).text_size(30).text_color(t.foreground)
     .child(div().child(name ? "What should we build in\u00a0" : "What should we work on?"))
     .when(Boolean(name), (e) => e.child(div().font_medium().child(`${name}?`)));
 }
