@@ -18,6 +18,7 @@ import { appHomeOf, labelSelf, newChatId, planSubagent } from "./subagent.ts";
 import { readChatConfig } from "./settings.ts";
 import { PaneWatch } from "./panewatch.ts";
 import { hostBuild } from "./build.ts";
+import { applyEnvCommand } from "./envcommand.ts";
 
 const USAGE = `herdr-chat-host serve   --chat <id> --cwd <dir> --state-dir <dir> [--provider pi] [--session <file>] [--after-pid <pid> [--model <provider/id>] [--thinking <level>]] [--app-home <dir>] [--<provider> <cmd>] [-- <agent args>]
   (--app-home: the Herdr app's home, whose app it asks to close its hidden pane once its chat's pane is gone; default $HERDR_APP_HOME, else ~/.config/herdr-app)
@@ -38,6 +39,14 @@ function die(msg: string): never {
   process.exit(2);
 }
 
+/** The agent's envCommand (settings.json), applied to this process before anything reads the agent's files. */
+function applyAgentEnv(provider: string, cwd: string, appHome: string): string | null {
+  const command = readChatConfig(appHome).agent(provider).envCommand;
+  if (!command?.length) return null;
+  const changes = applyEnvCommand(command, cwd);
+  return changes.map((c) => ("unset" in c ? `-${c.unset}` : Object.keys(c.set)[0])).join(" ");
+}
+
 function defaultStateDir(): string {
   return join(homedir(), ".local", "state", "herdr-chat");
 }
@@ -52,6 +61,12 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   const previous = readRegistry(stateDir, chatId);
   const provider = a.flags.get("provider")?.[0] ?? previous?.provider ?? DEFAULT_PROVIDER;
   if (!providerNames().includes(provider)) die(`unknown --provider ${provider} (known: ${providerNames().join(", ")})`);
+  let envApplied: string | null = null;
+  try {
+    envApplied = applyAgentEnv(provider, cwd, resolve(a.flags.get("app-home")?.[0] ?? appHomeOf(process.env, homedir())));
+  } catch (e) {
+    die(e instanceof Error ? e.message : String(e));
+  }
   const agentCommand = a.flags.get(provider)?.[0];
   // --after-pid: the Pi TUI this chat takes over (chat-menu's Continue as
   // chat), waited for while it lives; --model provider/id and --thinking: the
@@ -74,6 +89,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   };
   const adapter = createAdapter(provider, { cwd, args: a.after, log, ...(agentCommand ? { command: agentCommand } : {}) });
   log(`serve chat=${chatId} cwd=${cwd} session=${session ?? "-"} provider=${provider} cmd=${agentCommand ?? "(default)"} pid=${process.pid}`);
+  if (envApplied !== null) log(`envCommand: ${envApplied || "(no changes)"}`);
 
   // Images saved by an earlier run of this chat belong to items that no longer exist.
   rmSync(join(stateDir, "images", chatId), { recursive: true, force: true });
@@ -241,6 +257,7 @@ async function main(): Promise<void> {
       const pid = Number(a.flags.get("pid")?.[0]);
       if (!(pid > 0)) die("tui-session needs --pid");
       try {
+        applyAgentEnv(provider, resolve(a.flags.get("cwd")?.[0] ?? process.cwd()), appHomeOf(process.env, homedir()));
         const r = tuiSession(provider, { pid, cwd: resolve(a.flags.get("cwd")?.[0] ?? process.cwd()), label: a.flags.get("label")?.[0] || null });
         process.stdout.write(JSON.stringify(r) + "\n");
       } catch (e) {
