@@ -233,19 +233,21 @@ function thoughtPreview(text, c) {
 function fold(r, c) {
   const t = c.t;
   const label = r.ms != null && r.ms >= 1000 ? `Worked for ${duration(r.ms).replace(/\.\d+s$/, "s")}` : "Worked";
-  return div().pt(4).pb(8).border_b_1().border_color(alpha(t.border, 0.6))
+  // t3code: the divider, then 6 px before what follows (MessagesTimeline.tsx pb-1.5).
+  return div().pb(6).child(div().pt(4).pb(8).border_b_1().border_color(alpha(t.border, 0.6))
     .child(h_flex().id(r.id).h(WORK_H).px(4).gap(4).items_center().cursor_pointer().text_size(14).text_color(t.muted)
       .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => c.toggle(r.id, cx))
       .child(div().flex_none().child(label))
-      .child(icon(r.open ? "chevron-down" : "chevron-right", 14).flex_none()));
+      .child(icon(r.open ? "chevron-down" : "chevron-right", 14).flex_none())));
 }
 
 // The active turn's timer, under its message (t3code): no icon, no animation.
 function workingRow(r, c) {
   const t = c.t;
   const text = r.compacting ? "Compacting…" : r.since != null ? `Working for ${secsSince(r.since, c)}s` : "Working…";
-  return div().pt(4).pb(8).border_b_1().border_color(alpha(t.border, 0.6))
-    .child(h_flex().h(WORK_H).px(4).items_center().text_size(14).text_color(t.muted).child(text));
+  // t3code: the divider, then 6 px before what follows (MessagesTimeline.tsx pb-1.5).
+  return div().pb(6).child(div().pt(4).pb(8).border_b_1().border_color(alpha(t.border, 0.6))
+    .child(h_flex().h(WORK_H).px(4).items_center().text_size(14).text_color(t.muted).child(text)));
 }
 
 // "Thinking… 4s" (pulsing) while it streams; "Thought for 6s" after,
