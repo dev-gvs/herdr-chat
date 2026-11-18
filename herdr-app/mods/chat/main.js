@@ -85,6 +85,10 @@ export default class HerdrChat extends View {
     this.peekMode = Boolean(p.peek);
     this.provider = p.provider ?? null; // an id of PROVIDERS; null: the registry's, else DEFAULT_PROVIDER
     this.cwd = p.cwd || null;
+    // Messages another mod opens the chat with: one, or a list sent as one turn after another. Props come
+    // back with the tab on every start of Herdr, so that they went out once is kept with the chat's own storage.
+    const prompts = (Array.isArray(p.prompt) ? p.prompt : [p.prompt]).filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim());
+    this.firstPrompts = !this.sub && prompts.length && !localStorage.getItem(`herdr-chat.prompted.${this.chat}`) ? prompts : null;
     this.store = new Store();
     this.timeline = new Timeline("herdr-chat-timeline");
     this.expanded = new Set();
@@ -383,6 +387,25 @@ export default class HerdrChat extends View {
       }
     }
     if (this.conn.status === "connected" && this.store.loaded) this.syncTheme(cx);
+    if (this.firstPrompts && this.conn.status === "connected" && this.store.loaded && this.store.state.phase === "idle") {
+      const [first, ...rest] = this.firstPrompts;
+      this.firstPrompts = null;
+      localStorage.setItem(`herdr-chat.prompted.${this.chat}`, "1");
+      // A session that already has messages was resumed, and isn't these prompts' to continue.
+      if (!this.store.items.length) {
+        this.timeline.toBottom();
+        cx.spawn(async (cx) => {
+          try {
+            await this.req("send", { text: first, mode: "auto" }, cx);
+            // The host holds a follow-up until the run before it settles.
+            for (const text of rest) await this.req("send", { text, mode: "followUp" }, cx);
+          } catch (e) {
+            this.flash(`send: ${message(e)}`, cx);
+          }
+          cx.notify();
+        });
+      }
+    }
     if (this.svgWanted?.size) this.loadSizes(cx);
     if (Date.now() - (this.sweptAt ?? 0) > 30000) this.sweepOrphans(cx);
     // Elapsed seconds (thinking, the activity line) while Pi works: data, once a second.
