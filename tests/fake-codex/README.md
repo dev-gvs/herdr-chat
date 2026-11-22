@@ -30,7 +30,9 @@ which also reads back what the host sent (`requests(method)`, `answers()`).
 - `turn/interrupt` replies `{}`; the running step stops; **a running command never gets `item/completed`**; `turn/completed {status: "interrupted"}`. An open ask gets `serverRequest/resolved`.
 - Asks are server→client requests (ids from 0); after the answer comes `serverRequest/resolved`. `decline`/`cancel` complete the command as `declined` (cancel also interrupts) and print Codex's `rejected by user` tool-router ERROR on stderr.
 - `thread/resume` loads a persisted thread, or seeds one from the scenario's `history`, else `no rollout found`. `thread/turns/list` pages turns (desc by default, `itemsView: "full"`); an interrupted turn keeps the items that never completed, as they started.
-- `thread/settings/update` → `thread/settings/updated`. `thread/compact/start` → a turn with a `contextCompaction` item. `thread/name/set` → `thread/name/updated`. `thread/list` (by cwd, newest first), `thread/read`, `thread/unsubscribe`, `model/list`, `collaborationMode/list`, `skills/list`, `account/read`, `thread/backgroundTerminals/clean`.
+- `thread/settings/update` → `thread/settings/updated`. `thread/compact/start` → a turn with a `contextCompaction` item. `thread/name/set` → `thread/name/updated`. `thread/list` (by cwd, newest first), `thread/read`, `thread/unsubscribe`, `model/list`, `collaborationMode/list`, `skills/list`, `account/read`, `account/rateLimits/read`, `thread/backgroundTerminals/clean`.
+- `thread/shellCommand {command}`: a turn of its own (no `userMessage`) with a `commandExecution` item, `source: "userShell"`, that really runs the command with `/bin/sh -c` in the thread's cwd. While a turn runs it runs inside that turn (an assumption: not checked against Codex).
+- `thread/backgroundTerminals/list` lists the terminals `background` steps left running; `…/terminate {processId}` ends one (`{terminated}`), `…/clean` all of the thread's.
 - `thread/tokenUsage/updated` after each agent message (`total` cumulative, `last` per request, window 258400).
 
 ## Scenario format
@@ -49,6 +51,7 @@ which also reads back what the host sent (`requests(method)`, `answers()`).
   "readStatus": {"type": "idle"},      // what thread/read reports (a turn Codex never completes)
   "rejectPrompts": "regex",            // turn/start with matching text → -32602
   "compactMs": 150, "compactFails": "message",
+  "rateLimits": {"limitId": "codex", "primary": {usedPercent, windowDurationMins, resetsAt}, "secondary": …},  // account/rateLimits/read; without it the read fails
   "startupNotifications": [msg | {"wait": ms}…]  // sent after thread/started ("{thread}" is replaced)
 }
 ```
@@ -72,6 +75,9 @@ which also reads back what the host sent (`requests(method)`, `answers()`).
 | `{"todo": {explanation?, plan: [{step, status}]}}` | `turn/plan/updated`, and an `exec` call to `tools.update_plan` in the rollout |
 | `{"error", "willRetry"?, "details"?}` | `error` notification |
 | `{"fail": "message"}` | ends the turn `failed` with that error |
+| `{"background": {processId?, command, output: [...], every?, forever?}}` | a `commandExecution` (`processId`) that completes at once but stays a background terminal, streaming one `output` entry every `every` ms; it leaves the list after the last one unless `forever` |
+| `{"fail": "message", "failInfo"?}` | ends the turn `failed` with that error (`failInfo`: its `codexErrorInfo`, e.g. `"usageLimitExceeded"`) |
+| `{"rateLimits": snapshot}` | `account/rateLimits/updated` |
 | `{"wait": ms}`, `{"hang": true \| ms}` | silence (a stall) until interrupted |
 | `{"waitFor": "steer", "timeout"?}` | waits for a steer |
 | `{"emit": msg \| [msg…]}` | raw JSON-RPC messages (`{thread}`, `{turn}` replaced) |

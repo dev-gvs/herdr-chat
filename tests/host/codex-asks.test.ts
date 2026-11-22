@@ -210,7 +210,7 @@ test("codex fixture plan-mode: a real question, answered, then the proposed plan
     assert.deepEqual(q.questions[0].options.map((o: any) => o.label), ["Hello (Recommended)", "Hi", "Howdy"]);
     assert.equal(q.questions[0].allowOther, true);
     await c.req("dialog_answer", { dialog: q.id, answers: { greeting_word: "Hello (Recommended)" } });
-    await c.waitFor(answered(/^# Tiny Greeting Script/), 10_000);
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "proposed_plan" && !i.streaming && /^# Tiny Greeting Script/.test(i.text)), 10_000);
     assert.equal(c.state.dialog, null);
     h.artifact("codex-fixture-plan-mode");
   } finally {

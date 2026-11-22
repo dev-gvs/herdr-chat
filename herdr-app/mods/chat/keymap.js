@@ -19,6 +19,7 @@ import { appHome, exec, watchFolder } from "herdr";
 import { bindComposerKeys } from "./composer.js";
 import { bindCodeKeys } from "./codeview.js";
 import { bindShortcuts } from "./shortcuts.js";
+import { bindFindKeys } from "./findbar.js";
 
 const AFTER_WRITE = [300, 1500]; // ms after the last write to keys.json: the installs
 const RETRY = 5000; // ms before watching again after a watch failed
@@ -31,6 +32,7 @@ function install(cx) {
   bindComposerKeys(cx);
   bindShortcuts(cx);
   bindCodeKeys(cx);
+  bindFindKeys(cx);
 }
 
 // Each watching chat sees the write; the installs are no chat's, so one that

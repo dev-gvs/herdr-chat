@@ -1,0 +1,62 @@
+# PDF attachments and the changed-files card (T3 Code ports), on Claude Code (fake-claude,
+# tests/e2e/claude/files.json). Sourced by run.sh.
+
+# --- flow: a dropped PDF is a file row in the composer, a card on the sent message ----------------
+if want pdf; then
+  step "pdf: a dropped PDF is a file row in the composer, and goes to Claude as a document"
+  CHAT=$(open_chat_p pdf claude files)
+  ready
+  python3 - "$PROJ/spec.pdf" <<'EOF'
+import sys
+pages = [f"{i + 3} 0 obj << /Type /Page /Parent 2 0 R >> endobj" for i in range(3)]
+kids = " ".join(f"{i + 3} 0 R" for i in range(3))
+open(sys.argv[1], "w").write("\n".join(["%PDF-1.4", "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+  f"2 0 obj << /Type /Pages /Kids [{kids}] /Count 3 >> endobj", *pages, "trailer << /Root 1 0 R >>", "%%EOF"]))
+EOF
+  visible
+  cmd "drop:$PROJ/spec.pdf"
+  expect '[ "$(d "len(d[\"composer\"][\"chips\"])")" = 1 ] && [ "$(d "d[\"composer\"].get(\"pending\", 0)")" = 0 ]' "the drop made one chip, copied" 5
+  ATT=$(d 'd["composer"]["chips"][0]')
+  [[ "$ATT" == "$STATE/attachments/$CHAT/"*-spec.pdf ]] && ok "the chip holds the chat's copy ($ATT)" || fail "chip path $ATT"
+  shot pdf-1-chip 1
+  cmd "type:what does it say"
+  cmd click:send
+  expect '[ "$(phase)" = idle ] && [ "$(count_kind assistant)" -ge 1 ]' "answered" 15
+  agent_log claude | grep -q '"type":"document"' && ok "Claude got a document block" || fail "no document block in fake-claude's log"
+  host >"$ART/pdf-host.json"
+  python3 -c 'import json,sys; u=[i for i in json.load(open(sys.argv[1]))["items"] if i["kind"]=="user"][-1]; sys.exit(0 if u["text"]=="what does it say" and u.get("files",[{}])[0].get("name")=="spec.pdf" else 1)' "$ART/pdf-host.json" \
+    && ok "the message shows the typed text and the file (not the attachment line)" || fail "user item $(python3 -c 'import json,sys; print([i for i in json.load(open(sys.argv[1]))["items"] if i["kind"]=="user"][-1])' "$ART/pdf-host.json")"
+  shot pdf-2-sent 1
+  hidden
+fi
+
+# --- flow: a finished run's changed files, as a tree under its answer; a click opens its diff ------
+if want changed; then
+  step "changed: a run that edited files ends with their tree under its answer"
+  CHAT=$(open_chat_p changed claude files)
+  ready
+  visible
+  cmd "type:change the files"
+  cmd click:send
+  expect '[ "$(phase)" = idle ] && [ "$(d "[r.get(\"changed\") is not None for r in d[\"rows\"]].count(True)")" = 1 ]' "one changed-files card" 15
+  CF=$(d '[r["changed"] for r in d["rows"] if r.get("changed")][0]["id"]')
+  [ "$(d "[r['changed'] for r in d['rows'] if r.get('changed')][0]['files']")" = '["src/a.ts", "src/b.ts", "docs/notes.md", "README.md"]' ] \
+    && ok "the four files, relative to the chat's folder" || fail "files $(d "[r['changed'] for r in d['rows'] if r.get('changed')][0]['files']")"
+  [ "$(d "[r['changed'] for r in d['rows'] if r.get('changed')][0]['totals']")" = '{"count": 4, "additions": 6, "deletions": 3}' ] \
+    && ok "totals: 4 files +6 -3" || fail "totals $(d "[r['changed'] for r in d['rows'] if r.get('changed')][0]['totals']")"
+  [ "$(d "[r['kind'] for r in d['rows'] if r.get('changed')][0]")" = item ] && ok "the card is part of the answer's row" || fail "card row kind"
+  shot changed-1-card 1
+
+  step "changed: Expand all folders opens every folder"
+  cmd "toggle:cf-all:$CF"
+  expect '[ "$(d "\"cf-all:$CF\" in d[\"expanded\"]")" = true ]' "all folders open" 5
+  shot changed-2-open 1
+
+  step "changed: a click on a file opens the run's diff at that file"
+  cmd "click:turndiff:$CF:1"
+  expect 'overlay_open chat && [[ "$(d "d[\"turnDiffOpen\"][\"focus\"]")" == */src/b.ts ]]' "the diff dialog opens at src/b.ts" 5
+  expect '[ "$(dbg turndiff "len(d[\"turndiff\"][\"files\"])")" = 4 ]' "it shows the four files" 5
+  shot changed-3-diff 1.2
+  do_ overlay.close
+  hidden
+fi

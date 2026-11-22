@@ -26,6 +26,8 @@ SPACE=$(echo "$MADE" | python3 -c 'import json,sys; print(json.load(sys.stdin)["
 SHELL_T=$(echo "$MADE" | python3 -c 'import json,sys; print(json.load(sys.stdin)["terminal"])')
 sleep 1; "$APP" do pane.focus --terminal "$SHELL_T" >/dev/null; sleep 0.3; keys 56:shift
 { declare -p HERDR_APP_HOME HC_SESSION XDG_STATE_HOME XDG_CONFIG_HOME XDG_DATA_HOME | sed 's/^declare -x/export/'
+  # Linux: dev-ctl.sh's keys and commands go to this run's own KWin and nowhere else.
+  [ -z "$LINUX" ] || { declare -p XDG_RUNTIME_DIR WAYLAND_DISPLAY PATH | sed 's/^declare -x/export/'; echo "unset DISPLAY DBUS_SESSION_BUS_ADDRESS"; }
   echo "APP=$APP APP_PID=$APP_PID BASE=$BASE STATE=$STATE PROJ=$PROJ SPACE=$SPACE SHELL_T=$SHELL_T PY=$PY REPO=$REPO"; } >"$DEV/env"
 echo "dev app ready (pid $APP_PID): $DEV/env"
 rm -f "$DEV/stop"

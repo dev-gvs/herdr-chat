@@ -1,9 +1,18 @@
 """Click in one process's window only: `click.py PID X Y [move | wheel DY]`. X, Y are
 points inside the window (as in `herdr-app shot` at scale 1). The events go
 to that process (CGEventPostToPid); the real pointer doesn't move. Whether
-the app accepts them is what the spike checks. Needs pyobjc (Quartz)."""
+the app accepts them is what the spike checks. Needs pyobjc (Quartz).
+On Linux: a real pointer in the run's own headless KWin (wlinput.py)."""
 import sys
 import time
+
+if sys.platform.startswith("linux"):
+    sys.dont_write_bytecode = True  # no __pycache__ in the checkout
+    import wlinput
+
+    wlinput.pointer(float(sys.argv[2]), float(sys.argv[3]), sys.argv[4] if len(sys.argv) > 4 else None,
+                    float(sys.argv[5]) if len(sys.argv) > 5 else 0)
+    sys.exit(0)
 
 import Quartz
 

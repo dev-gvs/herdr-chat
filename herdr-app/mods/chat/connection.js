@@ -120,7 +120,7 @@ export class Connection {
       }
     });
     // Requests nobody answered within their time: fail them, keep the loop.
-    cx.timer.every(1000, () => {
+    this.timer = cx.timer.every(1000, () => {
       const now = Date.now();
       for (const [id, p] of this.pending) {
         if (now > p.deadline) {
@@ -283,6 +283,7 @@ export class Connection {
 
   close() {
     this.closed = true;
+    this.timer?.cancel();
     this.resync();
   }
 }

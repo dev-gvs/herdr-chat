@@ -21,13 +21,20 @@ import type { GitState } from "./git.ts";
 import { SessionCatalog } from "./sessions.ts";
 import type { SessionList } from "./sessions.ts";
 import { loadImages } from "./clipboard.ts";
-import type { Attachments } from "./attachments.ts";
+import { isPdfPath, withDocuments } from "./documents.ts";
+import type { Attachments, PdfFile } from "./attachments.ts";
 import type { ImageFile } from "./imagesize.ts";
 import { Renderer, diffLines } from "./render.ts";
 import { presentTool, prettyArgs } from "./tools.ts";
+import { findInItems } from "./find.ts";
+import type { FindResult } from "./find.ts";
 import { AgentError } from "./providers/types.ts";
+import { LimitKeeper, RESUME_TEXT, type UsageLimits, type LimitStop } from "./limits.ts";
+import { selectionOf, switchBetween, historySwitches, type Selection } from "./modelswitch.ts";
+import { savePlanToWorkspace, downloadPlan } from "./proposedplan.ts";
 import type {
   ProviderAdapter, AdapterHost, NormalizedEvent, EventOf, Capabilities, Ask, AskAnswer, ModelInfo, PermissionChoice, Question, AgentModel, ForkPoint,
+  BackgroundTask,
 } from "./providers/types.ts";
 
 export type { ModelInfo, Capabilities };
@@ -88,9 +95,18 @@ export type ChatState = {
   conflict: Conflict | null;
   /** The branch of the folder (git.ts); null outside a repo. */
   git: GitState | null;
+  /** What the agent has running in the background (protocol v3.8); [] none. */
+  background: WireBackgroundTask[];
+  /** The account's usage-limit windows (limits.ts); null: the agent reports none. */
+  limits: UsageLimits | null;
+  /** The last run stopped on a usage limit, and what happens at the reset. */
+  limitStop: LimitStop | null;
 };
 
-const URGENT = new Set<keyof ChatState>(["phase", "dialog", "dialogsPending", "queue", "error", "editorText", "handoff", "conflict"]);
+/** A background task as the wire carries it: `item` is the tool card that started it. */
+export type WireBackgroundTask = Omit<BackgroundTask, "callId"> & { item?: string };
+
+const URGENT = new Set<keyof ChatState>(["phase", "dialog", "dialogsPending", "queue", "error", "editorText", "handoff", "conflict", "limitStop"]);
 
 /**
  * The two lanes above the composer. Steering is the agent's queue; the
@@ -213,6 +229,9 @@ export class Chat {
   private git: GitWatch;
   private catalog: SessionCatalog;
   private generation = 0;
+  private limitKeeper: LimitKeeper;
+  /** What the last run started with: the next user message's divider measures from it (modelswitch.ts). */
+  private lastSelection: Selection | null = null;
 
   constructor(opts: ChatOptions) {
     this.opts = opts;
@@ -226,8 +245,14 @@ export class Chat {
       model: null, thinking: null, plan: null, usage: null, queue: { steering: [], followUp: [] }, dialog: null, dialogsPending: 0,
       statuses: [], widgets: [], title: null, editorText: null, commands: [],
       provider: this.adapter.id, providerName: this.adapter.name, capabilities: structuredClone(this.adapter.capabilities), permissionMode: null,
-      handoff: null, conflict: null, git: null,
+      handoff: null, conflict: null, git: null, background: [], limits: null, limitStop: null,
     };
+    this.limitKeeper = new LimitKeeper({
+      set: (patch) => this.set(patch),
+      resume: () => void this.send({ text: RESUME_TEXT }).catch((e) => this.notice("error", `Could not resume: ${errText(e)}`)),
+      attention: (state, msg) => this.terminalState(state, msg),
+      log: opts.log,
+    });
     this.state.commands = this.menu();
     this.git = new GitWatch(opts.cwd, (git) => this.set({ git }), opts.log);
   }
@@ -339,6 +364,8 @@ export class Chat {
   private replaceTimeline(t: Timeline): void {
     this.flush();
     const old = this.timeline;
+    historySwitches(t.items);
+    this.lastSelection = selectionOf(this.state);
     this.timeline = t;
     t.dirty.clear();
     t.planChanged = false;
@@ -392,6 +419,7 @@ export class Chat {
     this.stopping = false;
     this.runActive = false;
     this.expectRun = 0;
+    this.set({ background: [] });
     this.ready = new Promise((r) => (this.readyResolve = r));
     const conflict = sessionFile ? this.findConflict(sessionFile, opts.agentGuard !== false) : null;
     if (conflict) {
@@ -736,7 +764,22 @@ export class Chat {
         this.opts.onVersion?.(ev.version);
         return;
       case "exited":
+        this.set({ background: [] });
         this.onExit(ev);
+        return;
+      case "background":
+        this.set({ background: ev.tasks.map(({ callId, ...t }) => {
+          const item = callId ? this.timeline.toolsByCall.get(callId) : undefined;
+          const it = item ? this.timeline.get(item) : undefined;
+          const command = t.command ?? (it?.kind === "tool" && it.detail.type === "bash" ? it.detail.command : undefined);
+          return { ...t, ...(item ? { item } : {}), ...(command ? { command } : {}) };
+        }) });
+        return;
+      case "usage_limits":
+        this.limitKeeper.update(ev.windows);
+        return;
+      case "limit_reached":
+        this.limitKeeper.limitReached(ev.resetAt);
         return;
     }
     if (this.timeline.apply(ev)) {
@@ -859,6 +902,7 @@ export class Chat {
     this.runAborted = false;
     this.runSeq++;
     this.lastRunError = null;
+    this.limitKeeper.runStarted();
     this.clearCommandHint();
     if (this.expectRun > 0) {
       this.expectRun--;
@@ -918,6 +962,7 @@ export class Chat {
     this.refreshStats();
     this.git.refresh(); // a repo the run made, or a switch the watcher missed
     this.schedule();
+    this.limitKeeper.runSettled(stopped);
     // Stopped (from elsewhere: our own abort took them already) or failed: the follow-ups wait in the composer.
     if (stopped || this.lastRunError) this.returnHeld();
     // The next follow-up continues the work: no "done" in between.
@@ -1086,10 +1131,12 @@ export class Chat {
   }
 
   /** `onRejected`: the agent refused the message after it was sent (the timeline item is gone again). */
-  async send(args: { text?: string; images?: string[]; mode?: string; source?: UserSource; from?: string }, opts: { onRejected?: () => void } = {}): Promise<{ disposition: string }> {
+  async send(args: { text?: string; images?: string[]; mode?: string; source?: UserSource; from?: string; decline?: boolean }, opts: { onRejected?: () => void } = {}): Promise<{ disposition: string }> {
     const text = String(args.text ?? "");
     const imagePaths = Array.isArray(args.images) ? args.images.map(String) : [];
     if (!text.trim() && !imagePaths.length) throw new Error("Nothing to send");
+    // As T3 Code: a message sent while approvals wait declines them and redirects the agent, so it steers.
+    if (args.decline && this.declineApprovals()) args = { ...args, mode: "steer" };
     // A follow-up while working: the host holds it (a command too: it runs after the run) and sends it when the run settles.
     if (args.mode === "followUp" && this.busy && this.adapter.alive) {
       this.held.push({ id: randomUUID(), text, images: imagePaths, ...(args.from ? { from: args.from } : {}) });
@@ -1109,12 +1156,16 @@ export class Chat {
     }
     if (this.state.phase === "starting") await this.whenReady(30_000);
     const agent = this.requireAgent();
+    const pdfPaths = imagePaths.filter(isPdfPath);
+    const rasterPaths = imagePaths.filter((p) => !isPdfPath(p));
     let message = text;
-    let images: ImageBlock[] = imagePaths.length ? (await loadImages(imagePaths)).map((i) => ({ data: i.data, mimeType: i.mimeType })) : [];
+    let images: ImageBlock[] = rasterPaths.length ? (await loadImages(rasterPaths)).map((i) => ({ data: i.data, mimeType: i.mimeType })) : [];
     if (images.length && !this.state.capabilities.images) {
-      message += (message ? "\n\n" : "") + imagePaths.map((p) => `[Image available at: ${p}]`).join("\n");
+      message += (message ? "\n\n" : "") + rasterPaths.map((p) => `[Image available at: ${p}]`).join("\n");
       images = [];
     }
+    const pdfs = withDocuments(message, pdfPaths, Boolean(this.state.capabilities.documents));
+    message = pdfs.text;
     const mode = args.mode === "steer" || args.mode === "followUp" ? args.mode : "auto";
     const working = this.busy;
     const source: UserSource = working ? "queued" : args.source ?? "composer";
@@ -1123,7 +1174,9 @@ export class Chat {
     const sent: Sent = { source, text, images: imagePaths, ...(args.from ? { from: args.from } : {}) };
     if (!working) {
       const shown = this.withSkill(message);
-      sent.item = this.timeline.addUser(shown.text, images.length, source, args.from, Date.now(), images, shown.skill).id;
+      const item = this.timeline.addUser(shown.text, images.length, source, args.from, Date.now(), images, shown.skill);
+      sent.item = item.id;
+      this.markSwitch(item);
       this.urgent();
     }
     this.unconfirmed.set(id, sent);
@@ -1155,7 +1208,7 @@ export class Chat {
         }
       }
     };
-    const reply = agent.prompt({ id, text: message, images, mode, busy: working }).then((d) => {
+    const reply = agent.prompt({ id, text: message, images, ...(pdfs.blocks.length ? { documents: pdfs.blocks } : {}), mode, busy: working }).then((d) => {
       if (isCommand) this.clearCommandHint();
       if (d.disposition === "handled") {
         undo();
@@ -1273,6 +1326,26 @@ export class Chat {
     return {};
   }
 
+  /** Declines every open approval (`send` with `decline`); false when none was open. */
+  private declineApprovals(): boolean {
+    const open = this.dialogs.filter((d): d is PermissionDialog => d.method === "permission");
+    for (const d of open) {
+      const deny = d.choices.find((c) => c.kind === "deny");
+      this.requireAgent().answer(d.id, deny ? { choice: deny.id } : { cancelled: true });
+      this.removeDialog(d.id);
+    }
+    return open.length > 0;
+  }
+
+  /** A top-level message that starts a run: a divider when the model or effort changed since the last one (T3 Code's modelSwitch). */
+  private markSwitch(item: Item & { kind: "user" }): void {
+    const sel = selectionOf(this.state);
+    const earlier = this.timeline.items.some((i) => i.kind === "user" && !i.parent && i.id !== item.id);
+    const sw = earlier ? switchBetween(this.lastSelection, sel) : null;
+    if (sw) item.modelSwitch = sw;
+    this.lastSelection = sel;
+  }
+
   dialogAnswer(args: { dialog?: string; value?: unknown; confirmed?: unknown; cancelled?: unknown; choice?: unknown; message?: unknown; answers?: unknown }): Record<string, never> {
     const id = String(args.dialog ?? "");
     const d = this.dialogs.find((x) => x.id === id);
@@ -1303,6 +1376,14 @@ export class Chat {
     agent.answer(id, resp);
     this.removeDialog(id);
     return {};
+  }
+
+  /** A proposed plan's card: Save to workspace (`path`, relative to the chat's folder) or Download as markdown (null). */
+  private savePlan(itemId: string, path: string | null): { path: string } {
+    const it = this.timeline.get(itemId);
+    if (!it || it.kind !== "proposed_plan") throw new Error("That plan is no longer on the timeline");
+    if (path === null) return { path: downloadPlan(it.text, process.env.HERDR_CHAT_DOWNLOADS || undefined) };
+    return { path: savePlanToWorkspace(it.text, this.opts.cwd, path) };
   }
 
   ackEditorText(): Record<string, never> {
@@ -1351,6 +1432,7 @@ export class Chat {
     t.load(this.historyWithSkills(events));
     // Extension statuses and widgets are UI state; they survive a session change like in the TUI.
     this.replaceTimeline(t);
+    this.limitKeeper.reset();
     this.set({ usage: null, editorText: null, phase: "idle" });
     this.refreshCommands();
     this.refreshStats();
@@ -1437,8 +1519,8 @@ export class Chat {
     return { files: await this.files.search(String(query ?? ""), typeof limit === "number" ? limit : 50) };
   }
 
-  async clipboardImage(): Promise<ImageFile | { path: null }> {
-    return (await this.opts.attachments.fromClipboard()) ?? { path: null };
+  async clipboardImage(): Promise<ImageFile | PdfFile | { path: null }> {
+    return (await this.opts.attachments.fromClipboardAny()) ?? { path: null };
   }
 
   /** detach_image: the chip's ✕. A held or queued message that lists the image keeps it (a guard for other clients: protocol.md "Attachments"). */
@@ -1464,6 +1546,52 @@ export class Chat {
     const r = this.timeline.older(String(before ?? ""), typeof limit === "number" && limit > 0 ? Math.min(limit, 500) : 100);
     for (const it of r.items) this.render.prepare(it);
     return { items: r.items.map(toWire), hasOlder: r.hasOlder };
+  }
+
+  find(query: unknown): FindResult {
+    return findInItems(this.timeline.items, typeof query === "string" ? query : "");
+  }
+
+  /** `shell`: a `!command`, run by the agent as the person's own (protocol v3.8). */
+  async shell(command: string): Promise<Record<string, never>> {
+    const cmd = command.trim();
+    if (!cmd) throw new Error("Nothing to run");
+    if (!this.adapter.shell || !this.state.capabilities.shell) throw new Error(`${this.agent} can't run shell commands from the chat.`);
+    const agent = this.requireAgent();
+    const run = agent.shellRun === true && !this.busy;
+    if (run) {
+      this.expectRun++;
+      this.set({ phase: "working" });
+      this.terminalState("working");
+    }
+    try {
+      await agent.shell!({ id: randomUUID(), command: cmd });
+    } catch (e) {
+      if (run && this.expectRun > 0 && !this.runActive) {
+        this.expectRun--;
+        if (this.expectRun === 0 && this.state.phase === "working") {
+          this.set({ phase: "idle" });
+          this.terminalState("idle");
+        }
+      }
+      throw e;
+    }
+    return {};
+  }
+
+  /** `background_stop`: one task, or (no `task`) every one listed. */
+  async backgroundStop(task: unknown): Promise<Record<string, never>> {
+    const a = this.requireAgent();
+    if (!a.stopTask) throw new Error(`${this.agent} can't stop background work from the chat.`);
+    const ids = typeof task === "string" && task ? [task] : this.state.background.map((t) => t.id);
+    await Promise.all(ids.map((id) => a.stopTask!(id)));
+    return {};
+  }
+
+  async backgroundOutput(task: unknown): Promise<{ text: string; truncated: boolean }> {
+    const a = this.requireAgent();
+    if (!a.taskOutput || typeof task !== "string" || !this.state.background.some((t) => t.id === task && t.output)) throw new Error("That task has no output to show");
+    return a.taskOutput(task);
   }
 
   toolOutput(itemId: string): { text: string } {
@@ -1652,6 +1780,7 @@ export class Chat {
 
   async shutdown(): Promise<void> {
     this.stopHandoffWatch();
+    this.limitKeeper.dispose();
     for (const s of this.sinks) s.bye("shutdown");
     await this.stopAgent();
     this.opts.onShutdown?.();
@@ -1669,7 +1798,17 @@ export class Chat {
   async op(name: string, a: Rec): Promise<unknown> {
     switch (name) {
       case "send":
-        return this.send({ text: a.text, images: a.images, mode: a.mode, source: a.source === "external" ? "external" : "composer", from: typeof a.from === "string" ? a.from : undefined });
+        return this.send({ text: a.text, images: a.images, mode: a.mode, source: a.source === "external" ? "external" : "composer", from: typeof a.from === "string" ? a.from : undefined, decline: a.decline === true });
+      case "limit_recovery":
+        return this.limitKeeper.change({
+          ...(typeof a.autoResume === "boolean" ? { autoResume: a.autoResume } : {}),
+          ...(typeof a.snooze === "boolean" ? { snooze: a.snooze } : {}),
+        });
+      case "refresh_limits":
+        await this.adapter.refreshLimits?.();
+        return { limits: this.state.limits };
+      case "save_plan":
+        return this.savePlan(String(a.item ?? ""), a.to === "downloads" ? null : String(a.path ?? ""));
       case "abort":
         return this.abort();
       // `message`, not `id`: `id` is the request's own.
@@ -1728,14 +1867,24 @@ export class Chat {
         return this.clipboardImage();
       case "attach_image":
         return this.opts.attachments.fromFile(String(a.path ?? ""));
+      case "attach_file":
+        return this.opts.attachments.fromPdf(String(a.path ?? ""));
       case "detach_image":
         return this.detachImage(String(a.path ?? ""));
       case "sweep_attachments":
         return this.sweepAttachments(a.open);
       case "history":
         return this.history(a.before, a.limit);
+      case "find":
+        return this.find(a.query);
       case "tool_output":
         return this.toolOutput(a.item);
+      case "shell":
+        return this.shell(String(a.command ?? ""));
+      case "background_stop":
+        return this.backgroundStop(a.task);
+      case "background_output":
+        return this.backgroundOutput(a.task);
       case "handoff":
         return this.handoff();
       case "handoff_started":

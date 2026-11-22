@@ -1,0 +1,154 @@
+// Usage limits (protocol.md v3.8), as T3 Code shows them:
+// - a chip in the composer footer with the tightest window's share left; a
+//   click opens T3's limit windows (label, % left, a bar with the pace mark,
+//   the pace icon, the time to the reset) above it. /usage-limits opens it too;
+// - the recovery banner above the composer when a run stopped on a limit
+//   (T3's UsageLimitRecoveryBanner): Resume at reset, Snooze until reset.
+// `v` is the view (main.js); the host keeps the state and the timers.
+
+import { div } from "gpui-kit";
+import { v_flex, h_flex, Popover } from "gpui-base";
+import { alpha, icon } from "./util.js";
+
+const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
+
+export const remaining = (w) => Math.round(100 - Math.max(0, Math.min(100, w.usedPercent)));
+
+function elapsedShare(w, now) {
+  if (w.resetsAt == null || !w.windowDurationMins) return null;
+  const len = w.windowDurationMins * MINUTE;
+  return Math.max(0, Math.min(1, (len - (w.resetsAt - now)) / len));
+}
+
+// The bars show what's left, so an even pace sits at the time left.
+export function paceLeft(w, now) {
+  const e = elapsedShare(w, now);
+  return e === null ? null : Math.round((1 - e) * 100);
+}
+
+export function paceOf(w, now) {
+  const e = elapsedShare(w, now);
+  if (e === null) return null;
+  const gap = w.usedPercent - e * 100;
+  return gap > 5 ? "ahead" : gap < -5 ? "under" : "on";
+}
+
+const PACE = {
+  ahead: { icon: "trending-up", label: "Ahead of pace: spending faster than the window elapses" },
+  on: { icon: "gauge", label: "On pace with the window" },
+  under: { icon: "trending-down", label: "Under pace: headroom left for the rest of the window" },
+};
+
+export function duration(ms) {
+  const r = Math.max(0, ms);
+  const d = Math.floor(r / DAY), h = Math.floor((r % DAY) / HOUR), m = Math.floor((r % HOUR) / MINUTE);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
+export function resetsIn(w, now) {
+  if (w.resetsAt == null) return null;
+  if (w.resetsAt <= now) return "resets now";
+  if (w.resetsAt - now < MINUTE) return "Resets momentarily";
+  return `resets in ${duration(w.resetsAt - now)}`;
+}
+
+const two = (n) => String(n).padStart(2, "0");
+const clock = (d) => `${two(d.getHours())}:${two(d.getMinutes())}`;
+
+// T3's formatUpcomingTimestamp: the time today, "tomorrow at", else the date.
+export function upcoming(at, now = Date.now()) {
+  const d = new Date(at), n = new Date(now);
+  const day = (x) => Math.floor((Date.UTC(x.getFullYear(), x.getMonth(), x.getDate())) / DAY);
+  const diff = day(d) - day(n);
+  if (diff === 0) return clock(d);
+  if (diff === 1) return `tomorrow at ${clock(d)}`;
+  const date = d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() !== n.getFullYear() ? { year: "numeric" } : {}) });
+  return `${date} ${clock(d)}`;
+}
+
+const tone = (left, t) => (left <= 0 ? t.ansi1 : left <= 20 ? t.blocked : t.muted);
+
+// The footer chip: the window with the least left. Null without windows.
+export function limitsChip(v, t, { tiny = false } = {}) {
+  const windows = v.store.state.limits?.windows ?? [];
+  if (!windows.length) return null;
+  const tight = windows.reduce((a, b) => (remaining(b) < remaining(a) ? b : a));
+  const left = remaining(tight);
+  const color = tone(left, t);
+  const chip = h_flex().id("chip-limits").h(28).px(tiny ? 6 : 8).gap(5).items_center().rounded(8).flex_none().cursor_pointer()
+    .text_size(11.5).text_color(color).hover((s) => s.bg(t.hover))
+    .when(Boolean(v.limitsOpen), (e) => e.bg(t.hover))
+    .tooltip(`Usage limits · ${tight.label}: ${left}% left`)
+    .child(icon("gauge", 12.5))
+    .when(!tiny, (e) => e.child(`${left}%`));
+  return Popover.new("limits").anchor("bottom_left").open(Boolean(v.limitsOpen))
+    .on_open_change((open, cx) => v.setLimitsOpen(open, cx))
+    .trigger(chip)
+    .content(limitsPanel(v, t));
+}
+
+// T3's LimitWindows, compact: label and % left, the bar, pace and reset.
+function limitsPanel(v, t) {
+  const now = Date.now();
+  const windows = v.store.state.limits?.windows ?? [];
+  const accent = t.accent;
+  const rows = windows.map((w) => {
+    const left = remaining(w);
+    const timeLeft = paceLeft(w, now);
+    const pace = paceOf(w, now);
+    const reset = resetsIn(w, now);
+    const tip = [timeLeft !== null ? `${left}% left · ${timeLeft}% of the window left` : `${left}% left`,
+      timeLeft !== null ? "The line is where even spending would be." : null,
+      w.resetsAt != null ? (reset ? `Resets ${upcoming(w.resetsAt, now)} · ${reset}` : `Resets ${upcoming(w.resetsAt, now)}`) : null].filter(Boolean).join("\n");
+    const bar = div().id(`limit-bar-${w.id}`).relative().h(24).w(110).flex_none().tooltip(tip)
+      .child(div().absolute().left(0).right(0).top(9).h(6).rounded(3).bg(t.raised))
+      .when(left > 0, (e) => e.child(div().absolute().left(0).top(9).h(6).rounded(3).bg(left <= 20 ? tone(left, t) : accent).w(Math.max(3, (110 * left) / 100))))
+      .when(timeLeft !== null, (e) => e.child(div().absolute().top(5).h(14).w(2).rounded(1).bg(t.foreground)
+        .left(Math.max(2, Math.min(106, (110 * timeLeft) / 100) - 1))));
+    return h_flex().id(`limit-${w.id}`).h(26).gap(12).items_center()
+      .child(h_flex().w(150).flex_none().gap(8).items_center().text_size(12)
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(w.label))
+        .child(div().flex_none().font_medium().text_color(t.foreground).child(`${left}% left`)))
+      .child(bar)
+      .child(h_flex().w(118).flex_none().gap(6).items_center().text_size(12).text_color(t.muted)
+        .when(Boolean(pace), (e) => e.child(div().id(`limit-pace-${w.id}`).tooltip(PACE[pace].label).child(icon(PACE[pace].icon, 13))))
+        .child(div().flex_1()).child(div().flex_none().child(reset ?? "")));
+  });
+  return v_flex().w(430).p(12).gap(6).rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_md()
+    .child(h_flex().gap(8).items_center().pb(2)
+      .child(icon("gauge", 13).text_color(t.muted))
+      .child(div().flex_1().text_size(12.5).font_medium().text_color(t.foreground).child("Usage limits"))
+      .child(div().text_size(11.5).text_color(t.dim).child(v.providerName())))
+    .children(rows);
+}
+
+// The banner when the last run stopped on a usage limit. Null otherwise.
+export function recoveryBanner(v, t) {
+  const s = v.store.state;
+  const stop = s.limitStop;
+  if (!stop) return null;
+  const now = Date.now();
+  const canSchedule = stop.resetAt != null && stop.resetAt > stop.stoppedAt && !s.dialog;
+  const resumes = canSchedule && stop.autoResume;
+  const resetPassed = stop.resetAt != null && stop.resetAt <= now;
+  const snoozed = stop.snoozed && !resetPassed;
+  const description = stop.resetAt == null ? "Reset time unavailable; retry manually"
+    : `${resumes ? "Resumes" : "Resets"} ${upcoming(stop.resetAt, now)}`;
+  const pending = Boolean(v.limitPending);
+  const action = (id, label, disabled, what) => div().id(id).px(4).py(2).text_size(12).font_medium()
+    .text_color(disabled ? t.dim : t.foreground)
+    .when(!disabled, (e) => e.cursor_pointer().rounded(4).hover((x) => x.bg(t.hover)).on_click((_e, cx) => v.limitRecovery(what, cx)))
+    .child(pending ? "Saving..." : label);
+  const color = t.blocked;
+  return h_flex().id("limit-banner").w_full().px(12).py(8).gap(10).items_center().rounded(10).border_1()
+    .border_color(alpha(color, 0.35)).bg(alpha(color, 0.08)).text_size(12.5)
+    .child(icon("gauge", 14).text_color(color))
+    .child(v_flex().flex_1().min_w(0)
+      .child(div().font_medium().text_color(t.foreground).child("Usage limit reached"))
+      .child(div().text_size(12).text_color(t.muted).child(description)))
+    .when(canSchedule, (e) => e.child(h_flex().flex_none().gap(12).items_center()
+      .child(action("limit-resume", resumes ? "Cancel auto-resume" : "Resume at reset", pending, { autoResume: !resumes }))
+      .child(action("limit-snooze", snoozed ? "Wake now" : "Snooze until reset", pending || (!snoozed && resetPassed), { snooze: !snoozed }))));
+}

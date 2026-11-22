@@ -6,17 +6,22 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
-import { MOD, alpha, count, icon, money, providerIcon, spans, spansText, unwrapHc } from "./util.js";
+import { MOD, alpha, icon, providerIcon, spans, spansText, unwrapHc } from "./util.js";
 import { withKey } from "./shortcuts.js";
 import { planProgress, planSteps } from "./cards.js";
+import { limitsChip } from "./limits.js";
 
 const STATUS_MAX = 28;
 const STATUS_W = (text) => Math.min(STATUS_MAX, [...text].length) * 6.3 + 18;
 
-function ring(pct, t) {
+function ring(pct, color) {
   const p = Math.max(0, Math.min(100, Math.round((pct ?? 0) / 5) * 5));
-  const color = pct > 90 ? t.ansi1 : pct > 75 ? t.blocked : t.muted;
   return svg(`mods/${MOD}/icons/ring/${p}.svg`).size(14).flex_none().text_color(color);
+}
+
+// "124.6k": one decimal even above 10k, so the number visibly moves turn to turn.
+function tokensK(n) {
+  return n < 1e6 ? `${(n / 1000).toFixed(1)}k` : `${(n / 1e6).toFixed(2)}M`;
 }
 
 function chipEl(id, t, { tip, onClick, active } = {}) {
@@ -37,7 +42,8 @@ function surface(t) {
 // chips, never an overlap with the button (the row also clips):
 //   xs (< 200 px, a ~240 px column): icons only (labels in the tooltips), every status in "+N";
 //   sm (< 300 px): the model's short name, the level, a mode icon, no chevrons, every status in "+N";
-//   md (< 520 px): shorter names, no cost; statuses as they fit;  full: everything.
+//   md (< 520 px): shorter names; statuses as they fit;  full: everything.
+// The context chip: the ring alone in xs, plus the tokens in sm, plus the percent from md.
 export function footerTier(width) {
   return width < 200 ? "xs" : width < 300 ? "sm" : width < 520 ? "md" : "full";
 }
@@ -82,22 +88,22 @@ export function footerControls(v, t, { width }) {
   }
   const u = s.usage;
   const usage = [];
-  const cost = caps?.cost === false || tier !== "full" ? null : u?.cost ?? null;
-  if (u && (u.percent != null || cost != null)) {
-    const win = u.contextWindow ?? s.model?.contextWindow ?? null;
-    const tip = [
-      u.percent != null ? `${Math.round(u.percent)}% of the context window` : null,
-      u.contextTokens != null ? `${count(u.contextTokens)}${win ? ` / ${count(win)}` : ""} tokens` : null,
-      (caps?.cost === false ? null : u?.cost ?? null) != null ? `${money(u.cost)} this session` : null,
-    ].filter(Boolean).join(" · ");
-    usage.push(chipEl("chip-context", t, { tip }).when(tiny, (e) => e.px(6))
-      .when(u.percent != null, (e) => e.child(ring(u.percent, t)).when(!small, (x) => x.child(div().text_size(11.5).child(`${Math.round(u.percent)}%`))))
-      .when(cost != null, (e) => e.child(div().text_size(11.5).text_color(t.dim).child(money(cost)))));
-    drawn.push("context", ...(cost != null ? ["cost"] : []));
+  if (u && (u.percent != null || u.contextTokens != null)) {
+    const color = u.percent > 90 ? t.ansi1 : u.percent > 75 ? t.blocked : t.muted;
+    usage.push(chipEl("chip-context", t).when(tiny, (e) => e.px(6)).text_color(color)
+      .when(u.percent != null, (e) => e.child(ring(u.percent, color)))
+      .when(!tiny && u.contextTokens != null, (e) => e.child(div().text_size(11.5).child(tokensK(u.contextTokens))))
+      .when(!small && u.percent != null, (e) => e.child(div().text_size(11.5).text_color(t.dim).child(`${Math.round(u.percent)}%`))));
+    drawn.push("context");
+  }
+  const limits = limitsChip(v, t, { tiny: small });
+  if (limits) {
+    usage.push(limits);
+    drawn.push("limits");
   }
   v.footerChips = drawn;
   // Statuses: as many chips as fit, then "+N".
-  const leftW = 20 + Math.min(name.length * 6.8, tier === "md" ? 120 : 180) + 46 + (thinkingChip ? 80 : 0) + (modes.length ? (tier === "md" ? 80 : 100) : 0) + (u ? (cost != null ? 90 : 50) : 0);
+  const leftW = 20 + Math.min(name.length * 6.8, tier === "md" ? 120 : 180) + 46 + (thinkingChip ? 80 : 0) + (modes.length ? (tier === "md" ? 80 : 100) : 0) + (u ? (small ? 70 : 100) : 0);
   let room = tier === "xs" || tier === "sm" ? 0 : Math.max(0, width - leftW - 40);
   const list = caps?.extensionUi === false ? [] : v.visibleStatuses();
   const shown = [];

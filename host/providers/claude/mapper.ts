@@ -3,6 +3,8 @@
 // Control requests and responses are the adapter's.
 import type { NormalizedEvent, EventOf, AssistantBlock, ImageBlock, StopReason, Usage } from "../types.ts";
 import { ClaudePlans } from "./plans.ts";
+import { rateLimitEvents, assistantLimit } from "./limits.ts";
+import { proposedPlanOf } from "./proposed.ts";
 
 type Rec = Record<string, any>;
 
@@ -73,6 +75,8 @@ export class ClaudeMapper {
   /** Set by the adapter: the CLI emits session_state_changed (the env flag took). */
   sawStates = false;
   running = false;
+  /** The usage limits this run already noticed (limits.ts), by limit and reset. */
+  private limitsAnnounced = new Set<string>();
   totalCost = 0;
   contextWindow: number | null = null;
   private msg: Msg | null = null;
@@ -122,6 +126,7 @@ export class ClaudeMapper {
   private startRun(): NormalizedEvent[] {
     if (this.running) return [];
     this.running = true;
+    this.limitsAnnounced.clear();
     this.turnText = false;
     this.turnError = false;
     if (this.compactOwn) {
@@ -149,14 +154,14 @@ export class ClaudeMapper {
   map(rec: Rec): NormalizedEvent[] {
     return this.events(rec).flatMap((ev) => {
       const plan = this.plans.observe(ev);
-      return plan ? [ev, plan] : [ev];
+      return [ev, ...(plan ? [plan] : []), ...proposedPlanOf(ev)];
     });
   }
 
   /** The history's events with their plan events. The live session's todo lists carry on from them. */
   resume(history: NormalizedEvent[]): NormalizedEvent[] {
     this.plans = new ClaudePlans();
-    return this.plans.replay(history);
+    return this.plans.replay(history).flatMap((ev) => [ev, ...proposedPlanOf(ev)]);
   }
 
   private events(rec: Rec): NormalizedEvent[] {
@@ -181,12 +186,8 @@ export class ClaudeMapper {
         if (rec.state === "started" && s.queued && !this.sawStates && !this.running) return this.startRun();
         return [];
       }
-      case "rate_limit_event": {
-        const info: Rec = rec.rate_limit_info ?? {};
-        if (!info.status || info.status === "allowed" || info.status === "allowed_warning") return [];
-        const when = typeof info.resetsAt === "number" ? ` until ${new Date(info.resetsAt * 1000).toLocaleTimeString()}` : "";
-        return [{ type: "notice", level: "warning", source: "host", text: `Claude Code is rate limited (${info.rateLimitType ?? "limit"})${when}.`, once: "run" }];
-      }
+      case "rate_limit_event":
+        return rateLimitEvents(rec.rate_limit_info ?? {}, this.running, this.limitsAnnounced);
     }
     return [];
   }
@@ -318,6 +319,7 @@ export class ClaudeMapper {
         const s = this.unechoed();
         if (s) out.push(...this.echo(s));
       }
+      out.push(...assistantLimit(rec));
       const text = textOf(blocks);
       const isError = typeof rec.error === "string";
       if (text || isError) {
@@ -417,6 +419,7 @@ export class ClaudeMapper {
       const error = errors.join("\n") || str(rec.result) || String(rec.subtype ?? "error");
       out.push({ type: "assistant_end", content: [], stopReason: "error", error });
     }
+    if (rec.is_error && rec.api_error_status === 429) out.push({ type: "limit_reached", resetAt: null });
     this.turnText = false;
     this.turnError = false;
     out.push({ type: "turn_end" });

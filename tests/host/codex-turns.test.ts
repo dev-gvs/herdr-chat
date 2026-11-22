@@ -107,12 +107,12 @@ test("codex: a plan item and a todo list; a retried error, then a failed turn sh
     const c = h.client;
     await c.waitFor(idle, 10_000);
     await c.req("send", { text: "make a plan" });
-    await c.waitFor(answered(/^# Greeting/), 5000);
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "proposed_plan" && !i.streaming), 5000);
     assert.deepEqual(c.state.plan, { steps: [{ text: "Pick a word", status: "completed" }, { text: "Say it", status: "in_progress" }] }, "the todo list is the chat's plan, the last update's");
     assert.equal(c.items.filter((i) => i.kind === "plan").length, 0, "no card in the transcript");
-    const proposal = c.items.find((i) => i.kind === "assistant");
-    assert.match(proposal.text, /1\. Pick a word/);
-    assert.equal(proposal.blocks[0].type, "markdown");
+    const proposal = c.items.find((i) => i.kind === "proposed_plan");
+    assert.equal(proposal.text, "# Greeting\n\n1. Pick a word\n2. Say it\n", "the plan item is a card of its own");
+    assert.ok(!c.items.some((i) => i.kind === "assistant" && /Pick a word/.test(i.text)), "not the answer's text");
 
     await c.req("send", { text: "flaky request" });
     await c.waitFor(answered(/Recovered\./), 5000);

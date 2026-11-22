@@ -1,0 +1,97 @@
+// Files attached in the composer besides images (protocol.md v3.8): PDFs.
+// A PDF chip is a row of the composer's file list, and a sent one a card on
+// its message, as in T3 Code (ComposerAttachmentFileList, UserFileCard). The
+// paperclip opens the system's file dialog; what it picks goes in as a drop.
+
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { exec } from "herdr";
+import { alpha, icon } from "./util.js";
+import { isMac } from "./shortcuts.js";
+
+export const isPdf = (path) => /\.pdf$/i.test(path ?? "");
+
+// The chat's copy is `<ms>-<hex>-<name>` (host/attachments.ts).
+export const fileName = (path) => String(path ?? "").split("/").pop().replace(/^\d{10,}-[0-9a-f]{6}-/, "");
+
+// T3 Code's formatAttachmentSize: the unit is picked after rounding, so 1023.5 KB reads "1.0 MB".
+export function formatSize(bytes) {
+  const kb = Math.max(1, Math.ceil(bytes / 1024));
+  return kb >= 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${kb} KB`;
+}
+
+const extension = (name) => /\.([a-z0-9]{1,8})$/i.exec(name)?.[1]?.toUpperCase() ?? "File";
+
+function fileIcon(t, size = 14) {
+  return div().flex_none().text_color(t.ansi1).child(icon("file", size));
+}
+
+// The composer's file list: one row per file chip, its name (a click opens it), size and ✕.
+// `chips`: [{chip, i}] with i the chip's index among all the composer's chips (its ids and E2E commands).
+export function composerFileRows(chips, t, { open, remove }) {
+  return v_flex().px(12).pb(6).gap(1).children(chips.map(({ chip, i }) => h_flex().id(`file-chip-${i}`).min_w(0).h(26).gap(8).items_center().text_size(13)
+    .child(fileIcon(t))
+    .child(div().id(`file-chip-open-${i}`).min_w(0).flex_1().truncate().text_color(t.foreground).cursor_pointer()
+      .hover((s) => s.underline()).on_click((_e, cx) => open(chip.path, cx)).child(chip.label))
+    .child(div().flex_none().text_size(11.5).text_color(t.dim).child(chip.pending ? "Attaching…" : chip.bytes != null ? formatSize(chip.bytes) : extension(chip.label)))
+    .child(h_flex().id(`chip-x-${i}`).flex_none().w(22).h(22).items_center().justify_center().rounded(6).cursor_pointer().text_color(t.muted)
+      .hover((s) => s.text_color(t.foreground).bg(t.hover)).tooltip(`Remove ${chip.label}`)
+      .on_click((_e, cx) => { cx.stop_propagation(); remove(i, cx); }).child(icon("x", 11)))));
+}
+
+// A sent message's files: a card each, "PDF · 1.2 MB" under the name; a click opens the file.
+export function userFileCards(files, owner, t, open) {
+  return v_flex().gap(6).children(files.map((f, i) => h_flex().id(`file-${owner}-${i}`).w(256).max_w_full().gap(10).items_center()
+    .py(8).pl(8).pr(10).rounded(14).bg(alpha(t.background, 0.45)).cursor_pointer().tooltip(f.bytes == null ? `${f.path} (no longer there)` : f.path)
+    .on_click((_e, cx) => open(f.path, cx))
+    .child(h_flex().flex_none().w(36).h(36).items_center().justify_center().rounded(8).bg(alpha(t.background, 0.6)).child(fileIcon(t, 16)))
+    .child(v_flex().min_w(0).flex_1()
+      .child(div().truncate().text_size(13).text_color(t.foreground).font_medium().child(f.name))
+      .child(div().text_size(11.5).text_color(t.dim).child(f.bytes == null ? extension(f.name) : `${extension(f.name)} · ${formatSize(f.bytes)}`)))));
+}
+
+// The paperclip in the composer's footer.
+export function attachButton(t, onClick) {
+  return h_flex().id("attach").flex_none().w(28).h(28).items_center().justify_center().rounded(8).cursor_pointer()
+    .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Attach files")
+    .on_click((_e, cx) => onClick(cx)).child(icon("paperclip", 15));
+}
+
+/** The system's viewer for a file (Preview, the desktop's default). */
+export async function openWithSystem(path) {
+  const r = await exec(isMac() ? "open" : "xdg-open", [path]);
+  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `can't open ${path}`);
+}
+
+/** The system's file dialog, several files at once. [] when cancelled. */
+export async function pickFiles(cwd) {
+  const opts = { timeout: 600_000, ...(cwd ? { cwd } : {}) };
+  if (isMac()) {
+    const script = [
+      'set picked to choose file with prompt "Attach files" with multiple selections allowed',
+      "set out to {}",
+      "repeat with f in picked",
+      "set end of out to POSIX path of f",
+      "end repeat",
+      "set AppleScript's text item delimiters to linefeed",
+      "out as text",
+    ];
+    const r = await exec("osascript", script.flatMap((l) => ["-e", l]), opts);
+    return r.code === 0 ? lines(r.stdout) : [];
+  }
+  for (const [cmd, args] of [
+    ["zenity", ["--file-selection", "--multiple", "--separator=\n", "--title=Attach files"]],
+    ["kdialog", ["--getopenfilename", cwd ?? ".", "--multiple", "--separate-output", "--title", "Attach files"]],
+  ]) {
+    let r;
+    try {
+      r = await exec(cmd, args, opts);
+    } catch {
+      continue; // not installed
+    }
+    return r.code === 0 ? lines(r.stdout) : [];
+  }
+  throw new Error("No file dialog: install zenity or kdialog");
+}
+
+const lines = (s) => String(s ?? "").split("\n").map((l) => l.trim()).filter((l) => l.startsWith("/"));

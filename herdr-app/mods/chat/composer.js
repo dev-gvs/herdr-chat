@@ -17,8 +17,10 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
 import { alpha, fileChip, icon, thumbnail } from "./util.js";
+import { attachButton, composerFileRows, fileName, isPdf } from "./attach.js";
 import { follow } from "./menus.js";
 import { keyHint } from "./shortcuts.js";
+import { quoteChip } from "./quote.js";
 
 const CONTEXTS = ["HerdrChatMenu", "HerdrChatEmpty", "HerdrChatComposer", "HerdrChatAsk", "HerdrChatQuestions"];
 const CARDS = ["HerdrChatAsk", "HerdrChatQuestions"];
@@ -175,8 +177,10 @@ export class Composer {
   }
 
   // `pending`: a dropped file the host is still copying (main.js attachImage); it gets the thumbnail's box.
-  addChip(path, { pending = false, size = null } = {}) {
-    const chip = { path, size, label: path.split("/").pop(), pending };
+  // A PDF (attach.js) is a row of the file list: `bytes` its size when the host says.
+  addChip(path, { pending = false, size = null, bytes = null } = {}) {
+    const pdf = isPdf(path);
+    const chip = { path, size, label: pdf ? fileName(path) : path.split("/").pop(), pending, ...(pdf ? { pdf, bytes } : {}) };
     this.chips.push(chip);
     return chip;
   }
@@ -259,7 +263,9 @@ export class Composer {
   // footer row `c.footer` (model, thinking, context; statuses, ⋯) and the
   // send / stop button. `c` is the view's render context (cards.js).
   view(t, c) {
+    const files = this.chips.map((chip, i) => ({ chip, i })).filter((x) => x.chip.pdf);
     const chips = this.chips.map((ch, i) => {
+      if (ch.pdf) return null;
       const x = div().id(`chip-x-${i}`).cursor_pointer().rounded(4).hover((s) => s.text_color(t.foreground).bg(t.hover))
         .on_click((_e, cx) => { cx.stop_propagation(); this.removeChip(i); cx.notify(); }).child(icon("x", 11));
       const thumb = ch.pending
@@ -271,25 +277,28 @@ export class Composer {
           .child(x.absolute().top(4).right(4).p(1).bg(t.raised).border_1().border_color(t.border).text_color(t.muted));
       }
       return fileChip(`chip-${i}`, ch.label, t).pr(6).bg(t.raised).child(x);
-    });
+    }).filter(Boolean);
     let wrap = div().id("composer-box").w_full().min_w(0).key_context(this.context());
     for (const a of ACTIONS) wrap = wrap.on_action(a, (_e, cx) => c.action(a, cx));
     wrap = wrap.child(Textarea.new(this.ta).w_full().px(16).pt(14).pb(4).text_size(14).text_color(t.foreground).bg(alpha(t.background, 0))
-      .token((tok, _cx) => skillPillEl(tok, t)));
+      .token((tok, _cx) => skillPillEl(tok, t) ?? quoteChip(tok, t)));
     const working = c.working;
     const typed = Boolean(this.value.trim() || this.chips.length);
     const stop = working && !typed;
+    const shell = Boolean(c.shell) && !stop; // a `!command` (shell.js): green, as the mode chip
     const btn = h_flex().id(stop ? "stop" : "send").flex_none().w(32).h(32).rounded(16).items_center().justify_center().cursor_pointer()
-      .bg(stop ? t.foreground : typed ? t.accent : alpha(t.foreground, 0.12))
+      .bg(stop ? t.foreground : shell ? t.ansi2 : typed ? t.accent : alpha(t.foreground, 0.12))
       .text_color(stop ? t.background : typed ? t.background : t.dim)
       .hover((s) => s.opacity(0.85))
-      .tooltip(stop ? `Stop (Esc${keyHint("stop") ? ` · ${keyHint("stop")}` : ""})` : working ? "Steer (Enter)" : "Send (Enter)")
+      .tooltip(stop ? `Stop (Esc${keyHint("stop") ? ` · ${keyHint("stop")}` : ""})` : shell ? "Run (Enter)" : working ? "Steer (Enter)" : "Send (Enter)")
       .on_click((_e, cx) => c.action(stop ? "herdrchat_stop" : "herdrchat_enter", cx))
       .child(icon(stop ? "square" : "arrow-up", stop ? 11 : 15));
-    return v_flex().w_full().rounded(16).border_1().border_color(alpha(t.foreground, this.focused ? 0.14 : 0.07)).bg(t.surface)
+    return v_flex().w_full().rounded(16).border_1().border_color(shell ? alpha(t.ansi2, 0.5) : alpha(t.foreground, this.focused ? 0.14 : 0.07)).bg(t.surface)
       .child(wrap)
+      .when(files.length > 0, (e) => e.child(composerFileRows(files, t, { open: (p, cx) => c.openAttachment?.(p, cx), remove: (i, cx) => { this.removeChip(i); cx.notify(); } })))
       .when(chips.length > 0, (e) => e.child(h_flex().px(12).pb(6).gap(6).flex_wrap().children(chips)))
       .child(h_flex().h(44).pl(8).pr(8).gap(4).items_center()
+        .children(c.attach ? [attachButton(t, c.attach)] : [])
         .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden().child(c.footer ?? div())) // clips, never under the button
         .child(btn));
   }

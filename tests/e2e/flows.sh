@@ -20,7 +20,7 @@ if want dialogs; then
   for _ in 1 2; do # a window that isn't drawn can drop keys: check the field, retype slowly
     until_ '[ "$(d "d[\"dialog\"][\"value\"]")" = nightly ]' 3 && break
     note "the dialog field had \"$(d 'd["dialog"]["value"]')\": retyping"
-    cmd focus; sleep 0.3; keys 0:cmd backspace; type_slow nightly
+    cmd focus; sleep 0.3; keys $SELECT_ALL backspace; type_slow nightly
   done
   until_ '[ "$(d "d[\"dialog\"][\"value\"]")" = nightly ]' 1 || { by_command "the dialog's field took no keys"; cmd "click:dialog:reason:nightly"; }
   shot dialogs-2-input 0.3
@@ -301,7 +301,9 @@ EOF
   visible
   FR="$ART/misc-send-frames"; rm -rf "$FR"; mkdir -p "$FR"
   ( end=$(( $(date +%s) + 3 )); while [ "$(date +%s)" -lt "$end" ]; do
-      "$APP" shot "$FR/$(perl -MTime::HiRes=time -e 'printf "%d", time*1000').png" >/dev/null 2>&1 || true; done ) &
+      "$APP" shot "$FR/$(perl -MTime::HiRes=time -e 'printf "%d", time*1000').png" >/dev/null 2>&1 || true
+      # A shot takes a few ms in the headless KWin: ~25 a second are enough (appears.py wants gaps under 100 ms).
+      [ -z "$LINUX" ] || sleep 0.03; done ) &
   BURST=$!
   sleep 0.3
   keys enter
@@ -547,7 +549,7 @@ if want extras; then
   keys enter; until_ '[ "$(d "d[\"composer\"][\"text\"]")" != "make a draft" ]' 3 || cmd click:send
   expect '[ "$(d "d[\"composer\"][\"text\"]")" = "drafted by an extension: please review" ]' "the draft is in the composer" 10
   expect '[ "$(host | python3 -c "import json,sys; print(json.load(sys.stdin)[\"state\"][\"editorText\"])")" = None ]' "and acknowledged (the host cleared editorText)" 10
-  keys 0:cmd backspace; until_ '[ "$(d "d[\"composer\"][\"text\"]")" = "" ]' 3 || { cmd clear; until_ '[ "$(d "d[\"composer\"][\"text\"]")" = "" ]' 3; } # select all, delete (setup)
+  keys $SELECT_ALL backspace; until_ '[ "$(d "d[\"composer\"][\"text\"]")" = "" ]' 3 || { cmd clear; until_ '[ "$(d "d[\"composer\"][\"text\"]")" = "" ]' 3; } # select all, delete (setup)
   step "an <hc from> envelope shows as the sender, without the envelope"
   hc send "$(d 'd["host"]["address"]')" '<hc from="t9 reviewer">please summarise</hc>' >>"$LOG" 2>&1
   expect '[ "$(d "[i[\"from\"] for i in d[\"items\"] if i[\"kind\"]==\"user\"][-1]")" = "t9 reviewer" ]' "from: t9 reviewer" 15

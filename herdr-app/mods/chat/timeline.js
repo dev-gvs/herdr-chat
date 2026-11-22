@@ -12,7 +12,7 @@ import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 
 const OVERSCAN = 400;
-const EST = { user: 80, assistant: 120, thinking: 34, tool: 44, notice: 32, custom: 56, group: 40, footer: 32, activity: 38 };
+const EST = { user: 80, assistant: 120, thinking: 34, tool: 44, notice: 32, custom: 56, group: 40, footer: 32, activity: 38, switch: 34, proposed_plan: 200 };
 
 export class Timeline {
   constructor(id) {
@@ -32,6 +32,7 @@ export class Timeline {
   }
 
   scrollBy(dy) {
+    this.want = null;
     if (this.sticky && dy > 0) {
       this.sticky = false;
       this.top = Math.max(0, this.total - this.viewH);
@@ -48,6 +49,23 @@ export class Timeline {
 
   toBottom() {
     this.sticky = true;
+    this.want = null;
+  }
+
+  // Scrolls row `id` on screen, `frac` of the way down it a third from the top
+  // (find: about where the match is in a long message). Held a few frames, as
+  // the rows above it are measured.
+  reveal(id, frac = 0) {
+    this.want = { id, frac, frames: 0 };
+  }
+
+  // The first row on screen, by id.
+  firstShown() {
+    for (const id of this.shown) {
+      const off = this.offsets.get(id);
+      if (off !== undefined && off + (this.heights.get(id) ?? 0) > this.top) return id;
+    }
+    return this.shown[0] ?? null;
   }
 
   // Items were put in front (history): keep what's on screen where it is.
@@ -66,6 +84,15 @@ export class Timeline {
       total += this.h(items[i]);
     }
     this.total = total;
+    if (this.want) {
+      const i = items.findIndex((r) => r.id === this.want.id);
+      if (i < 0 || this.want.frames++ > 4) this.want = null;
+      else if (total > this.viewH) {
+        const y = offs[i] + this.want.frac * this.h(items[i]) - this.viewH / 3;
+        this.top = Math.max(0, Math.min(y, total - this.viewH));
+        this.sticky = this.top >= total - this.viewH - 2;
+      }
+    }
     const rows = [];
     let place;
     if (this.sticky || total <= this.viewH) {

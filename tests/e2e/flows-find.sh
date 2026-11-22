@@ -1,0 +1,70 @@
+# Find in chat and quote/reply (flows `find` and `quote`), sourced by run.sh.
+# A Pi chat on the `find` scenario: 224 items of history, so the first turn,
+# which holds three of the six "defaultOpen" matches, isn't in the snapshot.
+
+fd() { d "d['find']$1"; }
+# The text of the last prompt fake Pi got.
+agent_prompt() { grep '"type":"prompt"' "$BASE/fake-pi.log" | tail -1 | python3 -c 'import json,sys; print(json.loads(sys.stdin.read())["message"])'; }
+
+if want find; then
+  step "find: the bar counts matches in history the chat hasn't loaded"
+  CHAT=$(open_chat find find)
+  ready
+  expect '[ "$(d "d[\"hasOlder\"]")" = true ]' "the first turn isn't loaded (hasOlder)"
+  FIRST_Q=$(host | python3 -c 'import json,sys; print(json.load(sys.stdin)["items"][0]["id"])' 2>/dev/null || true)
+  cmd shortcut:find
+  expect '[ "$(fd "[\"open\"]")" = true ]' "the find shortcut opens the bar"
+  cmd "find:type:defaultopen"
+  expect '[ "$(fd "[\"total\"]")" = 6 ]' "6 matches over the whole chat, case folded" 8
+  # Like t3code, it starts at the first match at or after the top of the screen: the newest answer.
+  [ "$(fd '["label"]')" = "4/6" ] && ok "the count starts on screen: 4/6" || fail "label $(fd '["label"]')"
+  LAST=$(d "[i['id'] for i in d['items'] if i['kind']=='assistant'][-1]")
+  expect '[ "$(fd "[\"current\"][\"id\"]")" = "$LAST" ] && [ "$(d "\"$LAST\" in d[\"find\"][\"marked\"]")" = true ]' "the current match is in the newest answer, drawn with marks"
+  shot find-1-bar 0.8
+  cmd find:next
+  expect '[ "$(fd "[\"label\"]")" = "5/6" ]' "Enter (next) steps to 5/6"
+  shot find-1-next 1.5
+  # 3/6 is in the first turn: the bar pages history until its message is here.
+  cmd find:prev; cmd find:prev
+  expect '[ "$(fd "[\"label\"]")" = "3/6" ] && [ "$(fd "[\"current\"][\"id\"]")" = "$(fd "[\"matches\"][1][\"id\"]")" ]' "Shift+Enter (previous) twice: 3/6, in the first turn"
+  expect '[ "$(d "d[\"hasOlder\"]")" = false ] && [ "$(d "d[\"items\"][0][\"kind\"]")" = user ]' "stepping to it paged the history in" 10
+  expect '[ "$(fd "[\"current\"][\"id\"]")" != "" ] && [ "$(d "d[\"find\"][\"current\"][\"id\"] in d[\"shown\"]")" = true ]' "and scrolled to it (its row is on screen)" 5
+  shot find-2-paged 0.8
+  cmd find:prev; cmd find:prev; cmd find:prev
+  expect '[ "$(fd "[\"label\"]")" = "6/6" ]' "previous wraps from 1/6 to 6/6"
+  cmd find:type:nowhere-at-all
+  expect '[ "$(fd "[\"label\"]")" = "0/0" ]' "no match: 0/0"
+  shot find-3-none 0.6
+  cmd find:close
+  expect '[ "$(fd "[\"open\"]")" = false ]' "Esc (close) hides the bar"
+  until_ '[ "$(d "d[\"composer\"][\"focused\"]")" = true ]' 3 && ok "the keyboard is back in the composer" || note "the composer didn't report focus (an unfocused window)"
+  expect no_mod_errors "no mod errors" 3
+fi
+
+if want quote; then
+  step "quote: reply to an answer, quote a passage of one, and the sent message's cards"
+  CHAT=$(open_chat quote find)
+  ready
+  LAST=$(d "[i['id'] for i in d['items'] if i['kind']=='assistant'][-1]")
+  cmd "hover:$LAST"
+  shot quote-1-hover 0.6
+  cmd "click:reply:$LAST"
+  expect '[ "$(d "(d[\"reply\"] or {}).get(\"id\")")" = "$LAST" ]' "Reply puts a \"Replying to\" banner over the composer"
+  cmd "type:Which one does t3code do? "
+  cmd "cite:$LAST:keep it for declined approvals only"
+  expect '[ "$(d "len(d[\"quotes\"])")" = 1 ] && [ "$(d "d[\"quotes\"][0][\"text\"]")" = "keep it for declined approvals only" ]' "a copied passage of the answer is a quote chip in the composer"
+  shot quote-2-composer 0.6
+  cmd click:send
+  expect '[ "$(d "d[\"composer\"][\"text\"]")" = "" ] && [ "$(d "d[\"reply\"]")" = null ]' "send clears the composer and the reply"
+  expect '[ "$(phase)" = idle ] && agent_prompt | grep -q "assistant_citations"' "the agent got the quote and the reply" 10
+  agent_prompt | grep -q 'Which one does t3code do? \[assistant-quote-1\]' && ok "the chip became [assistant-quote-1] in the text" || fail "prompt: $(agent_prompt | head -5)"
+  agent_prompt | grep -q '<context kind="response" id="response_'"$LAST"'">' && ok "the reply names the answer it replies to" || fail "reply context"
+  expect '[ "$(d "[i[\"text\"] for i in d[\"items\"] if i[\"kind\"]==\"user\"][-1].startswith(\"Which one\")")" = true ]' "the sent message is in the timeline"
+  SENT=$(d "[i['id'] for i in d['items'] if i['kind']=='user'][-1]")
+  cmd "hover:$SENT"
+  shot quote-3-sent 0.8
+  cmd "click:edit:$SENT"
+  expect '[ "$(d "len(d[\"quotes\"])")" = 1 ] && [ "$(d "(d[\"reply\"] or {}).get(\"id\")")" = "$LAST" ] && [ "$(d "d[\"composer\"][\"text\"]")" = "Which one does t3code do? [Assistant quote 2]" ]' "edit and resend brings back the text, the quote chip and the reply"
+  shot quote-4-edit 0.6
+  expect no_mod_errors "no mod errors" 3
+fi

@@ -43,6 +43,7 @@ These are refined after the Claude and Codex research.
   - `tool_ended {callId, ok, output, images?, exitCode?, diff?}`;
   - `name` is mapped to a ToolDetail by a **shared** classifier (host/tools.ts). Each adapter brings its `tools` (a ToolMap, `host/providers/<agent>/tools.ts`): its names for the shared kinds (Pi `bash`/`read`/`edit`/…, Claude `Bash`/`Read`/`Edit`/`MultiEdit`/`Write`/`Grep`/`Glob`/`WebFetch`/`Task`, Codex `commandExecution`/`fileChange`/`mcpToolCall`/`webSearch`), and hooks for what only it sends (Codex's shell wrapper and parsed command actions, Claude's patch in its edit results). The shared code never names an agent.
 - **ask** (one shape for extension dialogs, permission prompts and questions): `ask {id, kind: "select"|"confirm"|"input"|"editor"|"permission", title, message?, options?, tool?: {name, args}, timeoutAt?}`, answered by the `dialog_answer` op. Permission asks render as an approval card: "Allow once / Always / Deny".
+- **limits:** `usage_limits {windows}`, `limit_reached {resetAt}` (host/limits.ts keeps them); **plan card:** `proposed_plan {key, text, streaming?}`
 - **decoration:** `status {key, text}`, `widget {key, placement, lines}`, `title {text}`, `notice {level, text}` (from the agent: extensions, hooks, system messages)
 - **session:** `session {id, file?, name?}`, `model {provider, id, name, reasoning, contextWindow}`, `thinking {level}`, `usage {contextTokens, contextWindow, cost}`, `compaction {phase, …}`, `retry {…}`
 - **lifecycle:** `exited {code, stderrTail}`
@@ -51,11 +52,13 @@ These are refined after the Claude and Codex research.
 
 - `prompt {text, images, mode: auto|steer|followUp}`, `abort`, `answer {askId, value}`. The core holds follow-ups itself while a run is on (protocol v3.2), so an adapter sees `followUp` only in its own edge cases
 - optional `canRemoveQueued(id)` / `removeQueued(id)`: take back a queued message the agent hasn't taken yet (Pi: clear and re-add; Claude Code: `cancel_async_message`; Codex: none)
+- optional `refreshLimits()`: ask the agent for the account's usage limits now (a `usage_limits` event follows)
 - `listModels`, `setModel`, `setThinking`, `compact`, `newSession`, `switchSession`, `setName`
 - `sessions: SessionSource`: where /resume's sessions come from. `{kind: "files", files(current, scope), describe(path)}` (Pi, Claude Code: the core reads and caches them, `host/sessions.ts`) or `{kind: "agent", list(scope)}` (Codex: `thread/list`, a page at a time). The core lists, searches (name, first message, folder) and marks each `here` the same way for every agent
 - `history()`: the normalized events to rebuild a resumed session
 - `tuiCommand(session)`: the argv of the agent's own TUI on this session, for hand-offs. Examples: `pi --session <f>`, `claude --resume <id>`, `codex resume <id>`.
 - optional `forkPoints()` and `fork(point)`: the person's messages, and a new session holding what came before one of them (resolves with the message's text). Pi: `get_fork_messages` / `fork`. Claude Code: its transcript's prompts, then a restart with `--resume <id> --fork-session --resume-session-at <the answer before>` (the fork's transcript is written at its first prompt; until then the history is the original's up to that answer). Codex: the turns' first `userMessage`, then `thread/fork {lastTurnId: the turn before}` on the same model and effort.
+- optional `shell({id, command})` (and `shellRun`: a shell command while idle is a run of its own), `stopTask(id)`, `taskOutput(id)`: the person's `!command`s and the agent's background work; the adapter reports that work with `background {tasks}` events (the whole list each time)
 - optional `tuiInput(name)`: what the chat types into the agent's terminal for a built-in that opens one, so it lands on that screen (Pi `/login`, Claude Code `/config`).
 
 ### Capabilities (in `ChatState.capabilities`, the mod adapts)
@@ -69,8 +72,11 @@ These are refined after the Claude and Codex research.
 | `compact` / `compactInstructions` | yes / yes | yes / yes | yes / no |
 | `rename`, `fork` | yes | yes | yes |
 | `images` | per model | yes | per model |
+| `documents` (PDFs as `document` blocks, protocol v3.8) | no: the path line only | yes | no: the path line only |
 | `cost` | yes | yes | no (tokens only) |
 | `tui` | yes | yes | yes |
+| `shell` (`!command`) | no | yes: `bash_command`, beside the conversation; the next prompt carries it | yes: `thread/shellCommand`, a turn of its own |
+| `background` (list, output, stop) | no | yes: `background_tasks_changed`, `get_task_output`, `stop_task` | yes: background terminals (polled), their streamed output, `terminate` |
 
 What else differs, from each agent's own mechanism, not from the chat:
 
@@ -82,6 +88,11 @@ What else differs, from each agent's own mechanism, not from the chat:
 | The chat follows a session switch made in `/tui` | yes (the lock extension's hand-off file) | no | no |
 | Continue as chat: the TUI's session (`tui.ts`) | the lock extension's label | its `~/.claude/sessions/<pid>.json` | the rollout it has open, else the newest in its folder |
 | The plan (`state.plan`; a subagent's is a `plan` card) | none | TodoWrite: the chat's plan from the call, a subagent's as its card. TaskCreate/TaskUpdate/TaskList: the chat's plan, subagents' changes included, from the results (`plans.ts`), in task id order; a resume carries the transcript's list on, a fork starts a new one | `turn/plan/updated`, each turn's update replaces the plan; a subagent thread's is its card. Resume reads the rollout's `update_plan` calls (`rollout.ts`; code mode's `exec` JS too), and a fork's source's up to the fork |
+| Usage limits (`state.limits`, `limitStop`; protocol.md v3.8) | none | `get_usage` and `rate_limit_event` (5-hour, weekly); stopped on a rejected request, `error: "rate_limit"` or a 429 | `account/rateLimits/read` and `/updated` (primary, secondary); stopped on `usageLimitExceeded`, `rateLimitExceeded` or a 429 |
+| The proposed plan (`proposed_plan` card) | none | `ExitPlanMode`'s `plan` | plan mode's `plan` item |
+| Send during an approval (`send` `decline`) | no approvals | denies, then steers | declines, then steers |
+
+Find in chat, quotes and replies (protocol v3.8) need nothing from an agent: the core searches its own timeline, and a quote or a reply is text in the message, so they work the same for Pi, Claude Code and Codex.
 
 ## Process (one host process per chat)
 

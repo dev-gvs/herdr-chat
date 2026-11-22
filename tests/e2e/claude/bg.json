@@ -1,0 +1,12 @@
+{
+ "turns": [
+  {
+   "match": "dev server",
+   "steps": [
+    { "bgTask": { "id": "bdev", "command": "npm run dev", "description": "Start the dev server", "lines": ["> vite", "ready on http://localhost:5173", "GET / 200"], "everyMs": 400, "forever": true } },
+    { "subagent": { "description": "Check the e2e flows", "type": "Explore", "prompt": "Check the flows", "background": "outlives", "steps": [{ "sleep": 60000 }] } },
+    { "text": "The dev server runs in the background, and the explorer is checking the flows." }
+   ]
+  }
+ ]
+}

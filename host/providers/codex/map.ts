@@ -24,7 +24,7 @@ export type MapperOptions = {
   readImage?: (path: string) => ImageBlock | null;
 };
 
-const TEXT_ITEMS = new Set(["agentMessage", "reasoning", "plan"]);
+const TEXT_ITEMS = new Set(["agentMessage", "reasoning"]);
 /** Items that are not tool cards. */
 const NON_TOOLS = new Set(["userMessage", "agentMessage", "reasoning", "plan", "contextCompaction", "hookPrompt", "enteredReviewMode", "exitedReviewMode", "subAgentActivity"]);
 
@@ -338,6 +338,13 @@ export class CodexMapper {
       return this.stamp(thread, out);
     }
     switch (type) {
+      case "plan": {
+        if (phase === "started") return out;
+        const text = str(item.text) ?? this.planText.get(id) ?? "";
+        this.planText.delete(id);
+        if (text.trim()) out.push({ type: "proposed_plan", key: id, text });
+        return this.stamp(thread, out);
+      }
       case "userMessage": {
         if (phase === "started") return out;
         this.closeSegment(thread, out);
@@ -374,10 +381,12 @@ export class CodexMapper {
     // A tool.
     this.closeSegment(thread, out, "toolUse");
     const args = toolArgs(item);
+    // thread/shellCommand: the person's `!command`.
+    const shell = type === "commandExecution" && item.source === "userShell" ? { shell: true as const } : {};
     const open = this.tools.get(id);
     if (phase === "started") {
       if (!open) this.tools.set(id, { thread, name: type, args, output: "", startedAt: Date.now() });
-      out.push({ type: "tool_started", callId: id, name: type, args });
+      out.push({ type: "tool_started", callId: id, name: type, args, ...shell });
       return this.stamp(thread, out);
     }
     if (type === "collabAgentToolCall" && item.tool === "spawnAgent") {
@@ -386,15 +395,15 @@ export class CodexMapper {
     if (str(item.status) === "inProgress") {
       // A completed-looking record of a tool still running (history of an interrupted turn): leave it open.
       if (!open) this.tools.set(id, { thread, name: type, args, output: str(item.aggregatedOutput) ?? "", startedAt: Date.now() });
-      out.push({ type: "tool_started", callId: id, name: type, args });
+      out.push({ type: "tool_started", callId: id, name: type, args, ...shell });
       return this.stamp(thread, out);
     }
     this.tools.delete(id);
     const r = toolResult(item, open?.output ?? "", this.opts.readImage);
     const durationMs = num(item.durationMs);
-    out.push({ type: "tool_started", callId: id, name: type, args });
+    out.push({ type: "tool_started", callId: id, name: type, args, ...shell });
     out.push({
-      type: "tool_ended", callId: id, name: type, args, isError: r.isError, ...(r.declined ? { declined: true } : {}),
+      type: "tool_ended", callId: id, name: type, args, isError: r.isError, ...(r.declined ? { declined: true } : {}), ...shell,
       output: r.output, ...(r.images.length ? { images: r.images } : {}), result: item, ...(durationMs !== undefined ? { durationMs } : {}),
     });
     return this.stamp(thread, out);
@@ -432,9 +441,11 @@ export class CodexMapper {
         this.delta(thread, String(p.itemId), "text", str(p.delta) ?? "", out);
         return this.stamp(thread, out);
       case "item/plan/delta": {
+        // Plan mode's proposed plan: a card of its own (T3 Code's ProposedPlanCard), not the answer's text.
         const id = String(p.itemId);
-        this.planText.set(id, (this.planText.get(id) ?? "") + (str(p.delta) ?? ""));
-        this.delta(thread, id, "text", str(p.delta) ?? "", out);
+        const text = (this.planText.get(id) ?? "") + (str(p.delta) ?? "");
+        this.planText.set(id, text);
+        out.push({ type: "proposed_plan", key: id, text, streaming: true });
         return this.stamp(thread, out);
       }
       case "item/reasoning/summaryPartAdded": {

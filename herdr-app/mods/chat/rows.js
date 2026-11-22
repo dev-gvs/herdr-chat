@@ -3,16 +3,22 @@
 //   group (`g-<first id>`); a lone one stays a row of its own;
 // - assistant messages that only carried tool calls (no text) are hidden,
 //   and so are info notifies (the toast says it);
+// - the last assistant row of a finished run carries the files the run
+//   changed (`changed`, changedtree.js), or a changed-files row follows it;
 // - the last assistant row of a finished run carries the run's footer
 //   (model · time · tokens · cost), or a footer row follows the run;
 // - while Pi works (or waits on a dialog), an activity row comes last;
 // - an extension's notify repeated word for word (after a resume) shows once.
 // Pure: the view calls it on every render (O(items)).
 
+import { changedFiles } from "./changedtree.js";
+
+const CUT_SHORT = new Set(["aborted", "length", "error"]);
+
 export function visible(it) {
   if (it.kind === "assistant") {
     if (it.text?.trim() || it.error) return true; // streaming with no text yet: the activity row says so
-    return it.stopReason === "aborted" || it.stopReason === "length" || it.stopReason === "error";
+    return CUT_SHORT.has(it.stopReason);
   }
   if (it.kind === "notice" && it.source === "notify" && it.level === "info") return false;
   return true;
@@ -26,12 +32,6 @@ export function childrenOf(items) {
   const kids = new Map();
   for (const it of items) if (it.parent) (kids.get(it.parent) ?? kids.set(it.parent, []).get(it.parent)).push(it);
   return kids;
-}
-
-// A work group's open state when the person hasn't chosen: open while it
-// failed or was declined (the cards say what), else closed.
-export function defaultOpen(r) {
-  return r.items.some((x) => x.status === "error" || x.status === "declined");
 }
 
 const atWork = (it) => (it.kind === "thinking" ? Boolean(it.streaming) : it.kind === "tool" && (it.status === "running" || it.status === "pending"));
@@ -59,23 +59,41 @@ export function cardLive(card, children) {
   return kids.filter((k) => k.kind === "tool").slice(-1);
 }
 
-const isWorkRow = (r) => r.kind === "group" || (r.kind === "item" && WORK.has(r.item.kind) && r.item.detail?.type !== "agent");
+const isWorkRow = (r) => r.kind === "group" || (r.kind === "item" && WORK.has(r.item.kind) && r.item.detail?.type !== "agent" && !r.item.shell);
 
-// A finished run's work rows fold into one "Worked for …" row (t3code), placed
-// where the first was; open (`isOpen(id)`), the rows follow it where they were.
-// A run whose work failed stays unfolded, so what failed is on screen.
+// Indexes of the messages written on the way to a later one. A run the agent
+// starts on its own opens with a host notice and no user message, so the answer
+// before that notice is still an answer. One that was cut short says why.
+function commentaryRows(rows, from) {
+  const found = [];
+  let followed = false;
+  for (let i = rows.length - 1; i >= from; i--) {
+    const it = rows[i].kind === "item" ? rows[i].item : null;
+    if (it?.kind === "notice" && it.source === "host") followed = false;
+    if (it?.kind !== "assistant") continue;
+    if (followed && !it.streaming && !it.error && !CUT_SHORT.has(it.stopReason)) found.push(i);
+    followed = true;
+  }
+  return found;
+}
+
+// A finished run's work and commentary fold into one "Worked for …" row
+// (t3code), placed where the first was, leaving the answer on screen; open
+// (`isOpen(id)`), the rows follow it where they were. A run whose work failed
+// stays unfolded, so what failed is on screen.
 function foldRun(rows, from, ms, isOpen) {
   const work = [];
   for (let i = from; i < rows.length; i++) if (isWorkRow(rows[i])) work.push(i);
-  if (!work.length) return;
   const failed = work.some((i) => (rows[i].items ?? [rows[i].item]).some((x) => x.status === "error"));
   if (failed) return;
-  const id = `w-${rows[work[0]].id}`;
+  const hidden = [...work, ...commentaryRows(rows, from)].sort((a, b) => a - b);
+  if (!hidden.length) return;
+  const id = `w-${rows[hidden[0]].id}`;
   const open = isOpen(id);
   const foldRow = { id, kind: "fold", ms, open };
-  if (open) { rows.splice(work[0], 0, foldRow); return; }
-  for (let k = work.length - 1; k >= 0; k--) rows.splice(work[k], 1);
-  rows.splice(work[0], 0, foldRow);
+  if (open) { rows.splice(hidden[0], 0, foldRow); return; }
+  for (let k = hidden.length - 1; k >= 0; k--) rows.splice(hidden[k], 1);
+  rows.splice(hidden[0], 0, foldRow);
 }
 
 // state: ChatState. Returns rows: {id, kind: "item"|"group"|"footer"|"fold"|"activity", ...},
@@ -100,6 +118,14 @@ export function buildRows(items, state, isOpen = () => false) {
     if (!done || !r.assistants.length) return;
     const foot = footerOf(r.assistants);
     foldRun(rows, r.from, foot?.ms ?? null, isOpen);
+    const changed = changedFiles(r.tools ?? [], state.cwd);
+    if (changed) {
+      // Under the answer, above its footer and actions (T3 Code); after the run's last row when that isn't an answer.
+      const end = rows[rows.length - 1];
+      const ch = { id: `cf-${r.assistants[r.assistants.length - 1].id}`, ...changed };
+      if (end?.kind === "item" && end.item.kind === "assistant") end.changed = ch;
+      else rows.push({ id: ch.id, kind: "changed", changed: ch });
+    }
     if (!foot) return;
     const last = rows[rows.length - 1];
     if (last?.kind === "item" && last.item.kind === "assistant") last.footer = foot;
@@ -111,6 +137,7 @@ export function buildRows(items, state, isOpen = () => false) {
       endRun(true);
       run = { assistants: [], from: rows.length };
     }
+    if (run && it.kind === "tool") (run.tools ??= []).push(it);
     if (it.parent) continue; // nested under its agent card
     // An extension's notify that repeats an earlier one word for word (a startup
     // warning again after a resume): the first one says it.
@@ -121,11 +148,13 @@ export function buildRows(items, state, isOpen = () => false) {
     }
     if (it.kind === "assistant") (run ??= { assistants: [], from: rows.length }).assistants.push(it);
     if (!visible(it)) continue;
-    if (WORK.has(it.kind)) {
+    // A `!command` (shell.js) is the person's: a row of its own, never folded into the agent's work.
+    if (WORK.has(it.kind) && !it.shell) {
       (group ??= []).push(it);
       continue;
     }
     flush();
+    if (it.kind === "user" && it.modelSwitch) rows.push({ id: `ms-${it.id}`, kind: "switch", sw: it.modelSwitch });
     rows.push({ id: it.id, kind: "item", item: it });
   }
   flush();

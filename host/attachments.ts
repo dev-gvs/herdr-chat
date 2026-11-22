@@ -4,8 +4,12 @@
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
-import { clipboardImage, readImage } from "./clipboard.ts";
+import { clipboardFile, clipboardImage, readImage } from "./clipboard.ts";
 import { imageSize, type ImageFile } from "./imagesize.ts";
+import { estimatePdfPages, isPdfPath, readPdf } from "./documents.ts";
+
+/** A PDF chip: the chat's copy, its own name, size and page count (null when it can't be read without decoding). */
+export type PdfFile = { path: string; name: string; bytes: number; pages: number | null };
 
 // A copy's name is `<ms>-<hex>-<name>`: room for the prefix under the usual 255-byte limit.
 const MAX_NAME_BYTES = 200;
@@ -34,6 +38,23 @@ export class Attachments {
   async fromClipboard(): Promise<ImageFile | null> {
     const path = await clipboardImage(this.newPath("paste.png"));
     return path ? { path, size: imageSize(readFileSync(path)) } : null;
+  }
+
+  /** The clipboard's image, else a PDF file copied in a file manager; null when it holds neither. */
+  async fromClipboardAny(): Promise<ImageFile | (PdfFile & { size: null }) | null> {
+    const image = await this.fromClipboard();
+    if (image) return image;
+    const file = await clipboardFile();
+    return file && isPdfPath(file) ? { ...this.fromPdf(file), size: null } : null;
+  }
+
+  /** A copy of a PDF file. Throws with a user-facing message. */
+  fromPdf(path: string): PdfFile {
+    const bytes = readPdf(path);
+    const name = basename(path);
+    const out = this.newPath(name);
+    writeFileSync(out, bytes, { mode: 0o600 });
+    return { path: out, name, bytes: bytes.length, pages: estimatePdfPages(bytes) };
   }
 
   /** A copy of an image file. Throws with a user-facing message. */

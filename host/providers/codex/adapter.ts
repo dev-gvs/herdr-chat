@@ -18,7 +18,10 @@ import type { TokenUsage } from "./map.ts";
 import { stripAnsi } from "../../ansi.ts";
 import { AgentError } from "../types.ts";
 import { CODEX_TOOLS } from "./tools.ts";
+import { snapshotWindows, isUsageLimit, resetAt } from "./limits.ts";
+import type { LimitWindow } from "../types.ts";
 import { mcpFailureNotice } from "../mcp.ts";
+import { CodexBackground } from "./background.ts";
 import { agentEnv } from "../env.ts";
 import type { McpFailure } from "../mcp.ts";
 import type {
@@ -167,7 +170,10 @@ export class CodexAdapter implements ProviderAdapter {
   readonly capabilities: Capabilities = {
     steer: true, followUp: true, thinkingLevels: [], permissions: true, permissionModes: CODEX_PERMISSION_MODES,
     extensionUi: false, compact: true, compactInstructions: false, rename: true, fork: true, images: true, cost: false, tui: true,
+    shell: true, background: true,
   };
+  /** thread/shellCommand runs as a turn of its own. */
+  readonly shellRun = true;
   private opts: AdapterOptions;
   private proc: CodexProcess | null = null;
   private host: AdapterHost | null = null;
@@ -196,6 +202,8 @@ export class CodexAdapter implements ProviderAdapter {
   private steering: { text: string; clientId: string }[] = [];
   private followUps: { id: string; text: string; images: ImageBlock[] }[] = [];
   private retryAttempt = 0;
+  /** The plan's last rate-limit windows: a turn that fails on a limit resets when the full ones do. */
+  private limitWindows: LimitWindow[] = [];
   private compacting: { resolve: () => void; reject: (e: Error) => void; turn: string | null; ended: boolean } | null = null;
 
   // ---- asks
@@ -216,7 +224,16 @@ export class CodexAdapter implements ProviderAdapter {
   constructor(opts: AdapterOptions) {
     this.opts = opts;
     this.mapper = new CodexMapper({ model: () => this.modelRef(), readImage: readImageFile });
+    this.bg = new CodexBackground({
+      request: (method, params) => this.require().request(method, params, 15_000),
+      thread: () => this.thread,
+      busy: () => this.activeTurn !== null || this.runOpen,
+      emit: (ev) => this.emit(ev),
+      log: (msg) => this.host?.log(msg),
+    });
   }
+
+  private bg: CodexBackground;
 
   get alive(): boolean {
     return !!this.proc && !this.proc.exited;
@@ -254,6 +271,7 @@ export class CodexAdapter implements ProviderAdapter {
   async start(session: string | null, host: AdapterHost): Promise<StartInfo> {
     this.host = host;
     this.resetRun();
+    this.bg.reset();
     this.asks.clear();
     const args = ["-c", "notify=[]", ...this.opts.args, "app-server"];
     host.log(`spawn ${this.opts.command} ${args.join(" ")}`);
@@ -275,6 +293,7 @@ export class CodexAdapter implements ProviderAdapter {
       this.proc = null;
       this.stopWatchdog();
       this.resetRun();
+      this.bg.reset();
       host.emit({
         type: "exited", code: info.code, signal: info.signal, stderrTail: info.stderr,
         ...(info.spawnError ? { spawnError: info.spawnError } : {}), command: this.opts.command,
@@ -295,6 +314,7 @@ export class CodexAdapter implements ProviderAdapter {
         this.emitModel();
       })
       .catch((e) => host.log(`model/list failed: ${errText(e)}`));
+    this.refreshLimits().catch((e) => host.log(`account/rateLimits/read failed: ${errText(e)}`));
     const resumed = await this.openThread(session);
     await Promise.race([this.modelsLoaded, new Promise((r) => setTimeout(r, 5000))]);
     this.emitModel();
@@ -411,6 +431,7 @@ export class CodexAdapter implements ProviderAdapter {
     if (!p) return;
     this.proc = null;
     this.resetRun();
+    this.bg.reset();
     await p.stop();
   }
 
@@ -520,15 +541,12 @@ export class CodexAdapter implements ProviderAdapter {
         }
         return;
       }
-      case "account/rateLimits/updated": {
-        const rl = p.rateLimits ?? {};
-        const part = (w: Rec | null | undefined) => (w && typeof w.usedPercent === "number" ? `${w.windowDurationMins && w.windowDurationMins <= 600 ? `${Math.round(w.windowDurationMins / 60)}h` : "week"} ${Math.round(w.usedPercent)}%` : null);
-        const text = [part(rl.primary), part(rl.secondary)].filter(Boolean).join(" · ");
-        if (text) this.emit({ type: "status", key: "codex-limits", text: `limits ${text}` });
+      case "account/rateLimits/updated":
+        this.onRateLimits(p.rateLimits);
         return;
-      }
     }
     if (!known) return;
+    if (method === "item/commandExecution/outputDelta") this.bg.onDelta(p.itemId, p.delta);
     if (method === "item/started" || method === "item/agentMessage/delta" || method === "item/reasoning/summaryTextDelta") this.endRetry(true);
     const item: Rec | undefined = p.item;
     if (mine && method === "item/completed" && item?.type === "userMessage") this.onUserEcho(item);
@@ -609,10 +627,25 @@ export class CodexAdapter implements ProviderAdapter {
       this.runOpen = true;
       this.emit({ type: "run_started" });
     }
+    this.bg.kick();
     if (this.interruptPending && id) {
       this.interruptPending = false;
       this.interrupt(id);
     }
+  }
+
+  private onRateLimits(snapshot: Rec | null | undefined): void {
+    const windows = snapshotWindows(snapshot);
+    if (!windows.length) return;
+    const ids = new Set(windows.map((w) => w.id));
+    this.limitWindows = [...this.limitWindows.filter((w) => !ids.has(w.id)), ...windows];
+    this.emit({ type: "usage_limits", windows });
+  }
+
+  /** `account/rateLimits/read`, as T3 Code probes the account. */
+  async refreshLimits(): Promise<void> {
+    const r: Rec = await this.require().request("account/rateLimits/read", null as unknown as Rec, 15_000);
+    this.onRateLimits(r?.rateLimitsByLimitId?.codex ?? r?.rateLimits);
   }
 
   private onTurnCompleted(turn: Rec): void {
@@ -633,6 +666,8 @@ export class CodexAdapter implements ProviderAdapter {
       return;
     }
     this.idleSeenAt = 0;
+    this.bg.kick();
+    if (status === "failed" && isUsageLimit(turn.error)) this.emit({ type: "limit_reached", resetAt: resetAt(this.limitWindows, str(turn.error?.message)) });
     if (this.thread) this.emitAll(this.mapper.turnCompleted(this.thread, turn));
     if (status === "failed") this.endRetry(false, str(turn.error?.message));
     else this.endRetry(true);
@@ -1066,6 +1101,18 @@ export class CodexAdapter implements ProviderAdapter {
 
   private interrupt(turnId: string): void {
     this.proc?.request("turn/interrupt", { threadId: this.thread, turnId }, 15_000).catch((e) => this.host?.log(`turn/interrupt failed: ${errText(e)}`));
+  }
+
+  async shell(p: { id: string; command: string }): Promise<void> {
+    await this.require().request("thread/shellCommand", { threadId: this.requireThread(), command: p.command }, 30_000);
+  }
+
+  stopTask(id: string): Promise<void> {
+    return this.bg.terminate(id);
+  }
+
+  async taskOutput(id: string): Promise<{ text: string; truncated: boolean }> {
+    return this.bg.output(id);
   }
 
   abort(): void {

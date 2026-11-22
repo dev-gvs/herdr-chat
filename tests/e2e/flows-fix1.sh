@@ -127,13 +127,15 @@ if want overlays; then
 fi
 
 if want keys; then
+  # How a picker's title writes ⇧⌘<key>: glyphs on macOS, words elsewhere (shortcuts.js).
+  hint() { if [ -n "$LINUX" ]; then echo "Shift+Super+$1"; else echo "⇧⌘$1"; fi; }
   step "chat-scoped shortcuts: defaults (keys.default.json)"
   CHAT=$(open_chat keys abort) # (a tool that runs until stopped: ⌃C has time, even by command)
   ready
   expect '[ "$(d "d[\"shortcuts\"][\"model\"]")" = "[\"cmd-shift-m\"]" ]' "the defaults are loaded (model ⇧⌘M)" 5
   [ "$(d 'd["keyErrors"]')" = "[]" ] && ok "no key errors" || fail "key errors $(d 'd["keyErrors"]')"
   press_sc 46:cmd,shift model '[ "$(d "d[\"picker\"][\"kind\"]")" = model ]'
-  expect '[ "$(d "d[\"picker\"][\"kind\"]")" = model ] && [ "$(d "d[\"picker\"][\"hint\"]")" = "⇧⌘M" ]' "⇧⌘M opens the model picker (its title shows the key)" 5
+  expect '[ "$(d "d[\"picker\"][\"kind\"]")" = model ] && [ "$(d "d[\"picker\"][\"hint\"]")" = "$(hint M)" ]' "⇧⌘M opens the model picker (its title shows the key)" 5
   shot fix1-4-model-shortcut 0.3
   press_sc 46:cmd,shift model '[ "$(d "d[\"picker\"]")" = null ]'
   expect '[ "$(d "d[\"picker\"]")" = null ]' "⇧⌘M again closes it" 5
@@ -160,7 +162,7 @@ if want keys; then
   expect '[ "$(d "d[\"shortcuts\"][\"model\"]")" = "[\"cmd-shift-y\"]" ] && [ "$(d "d[\"shortcuts\"][\"stop\"]")" = "[]" ]' "the reloaded chat reads data/herdr-chat/keys.json" 15
   do_ tab.select --id "$(d 'd["place"]["tab"]')"; sleep 0.5; cmd focus; sleep 0.3
   press_sc 16:cmd,shift model '[ "$(d "d[\"picker\"][\"kind\"]")" = model ]'
-  expect '[ "$(d "d[\"picker\"][\"kind\"]")" = model ] && [ "$(d "d[\"picker\"][\"hint\"]")" = "⇧⌘Y" ]' "⇧⌘Y now opens the model picker" 5
+  expect '[ "$(d "d[\"picker\"][\"kind\"]")" = model ] && [ "$(d "d[\"picker\"][\"hint\"]")" = "$(hint Y)" ]' "⇧⌘Y now opens the model picker" 5
   keys esc; until_ '[ "$(d "d[\"picker\"]")" = null ]' 3 || cmd key:escape # (setup)
   rm -f "$STATE/keys.json"
   step "Claude Code: Shift+Tab cycles the permission mode"
@@ -478,7 +480,7 @@ if want narrow; then
   CHAT=$(open_chat narrow)
   ready
   do_ layout.toggle --id sidebar
-  resize() { osascript -e "tell application \"System Events\" to tell (first process whose unix id is $APP_PID) to set size of window 1 to {$1, 820}" >/dev/null 2>&1; }
+  resize() { [ -z "$LINUX" ] || { resize_window "$1" 820; return; }; osascript -e "tell application \"System Events\" to tell (first process whose unix id is $APP_PID) to set size of window 1 to {$1, 820}" >/dev/null 2>&1; }
   if needs_frames "the footer's size steps (measured while drawing)" && resize 900; then
     for spec in 262:xs 342:sm 442:md 622:md 1280:full; do
       W=${spec%%:*}; T=${spec##*:}

@@ -44,7 +44,9 @@ export function space(rows) {
     const k = kindOf(r), pk = kindOf(prev);
     if (k === "footer") { r.gap = SPACE.slotGap; continue; } // the slot itself
     let want;
-    if (isUser(r)) want = SPACE.turn;
+    if (k === "switch") want = SPACE.turn; // a model switch's divider opens the turn
+    else if (isUser(r) && pk === "switch") want = SPACE.work;
+    else if (isUser(r)) want = SPACE.turn;
     else if (WORKISH.has(k) && WORKISH.has(pk)) want = 0;
     else if (pk === "user") want = SPACE.reply;
     else if (PROSE.has(k) && PROSE.has(pk)) want = SPACE.block;

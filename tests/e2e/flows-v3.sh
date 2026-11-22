@@ -141,8 +141,8 @@ if want v3 || want claude; then
   ask_key "text:1" '[ "$(d "d[\"lastAnswer\"][\"choice\"]")" = allow ]' "1 answers Allow once"
   expect 'agent_log claude | grep "control_response" | tail -1 | grep -q "\"behavior\":\"allow\""' "Claude got behavior allow" 5
   expect '[ "$(phase)" = idle ] && [ "$(last_tool status)" = done ]' "the command ran" 15
-  if needs_frames "the footer's cost (drawn)"; then
-    expect '[ "$(d "\"cost\" in d[\"footerChips\"]")" = true ]' "the footer shows the run's cost ($(d 'd["footerChips"]'))" 5
+  if needs_frames "the footer's context use (drawn)"; then
+    expect '[ "$(d "\"context\" in d[\"footerChips\"] and \"cost\" not in d[\"footerChips\"]")" = true ]' "the footer shows the context use, no cost ($(d 'd["footerChips"]'))" 5
   fi
 
   step "claude: Always allow, then the same command runs without asking"

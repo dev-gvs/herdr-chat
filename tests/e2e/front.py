@@ -1,9 +1,14 @@
 """`front.py get` prints the frontmost app's pid; `front.py PID` brings that
 app to the front (NSRunningApplication.activate). Used only around the
 visual passes (lib.sh `visible` / `hidden`): the private app forward, then
-the person's app back. Never sends input anywhere. Needs pyobjc (AppKit)."""
+the person's app back. Never sends input anywhere. Needs pyobjc (AppKit).
+On Linux it does nothing: the private app is the only window of the run's
+own headless KWin, always in front, and the person's desktop is never touched."""
 import sys
 import time
+
+if sys.platform.startswith("linux"):
+    sys.exit(0)
 
 import AppKit
 

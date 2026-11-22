@@ -14,6 +14,13 @@
 # - keys go to the private app's process only (keys.py, CGEventPostToPid);
 # - no Cmd+Q: the app is ended with a signal at the end.
 #
+# On Linux the private app runs in this run's own headless KWin instead
+# (start_kwin: its own XDG_RUNTIME_DIR under /var/tmp and Wayland socket, its
+# own D-Bus), and the whole run has no DISPLAY and no session bus: nothing
+# shows on the person's desktop or reaches their session. Keys and clicks are
+# real input in that KWin (wlinput.py); the window there is always drawn, so
+# the visual passes (front.py, screen_locked) do nothing.
+#
 # The mods are copied from this checkout's herdr-app/mods/ into the private home
 # (install_mods), with mods/chat/config.json pointing at this checkout's
 # bin/herdr-chat-host. The mod's debug dumps are on (data/herdr-chat/debug/enabled).
@@ -29,6 +36,7 @@ LOG="$ART/run.log"
 : >"$LOG"
 
 # --- a private instance --------------------------------------------------------
+LINUX=; [ "$(uname -s)" != Linux ] || LINUX=1
 BASE="$(mktemp -d /tmp/pce.XXXX)"
 for v in $(env | grep -oE '^(HERDR_[A-Z_]+|HC_[A-Z_]+)=' | tr -d =); do unset "$v"; done
 [ -z "${HERDR_APP_BIN_E2E:-}" ] || HERDR_APP_BIN="$HERDR_APP_BIN_E2E"
@@ -39,6 +47,19 @@ export HERDR_RELEASES_URL=http://127.0.0.1:9 # never update the installed app or
 # settings (the host gives real Pi a temp --session-dir).
 [ -n "${LIVE:-}" ] || export PI_CODING_AGENT_DIR="$BASE/pi"
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
+if [ -n "$LINUX" ]; then
+  # A socket path can't exceed 108 bytes, so the runtime dir is short and outside $ART;
+  # its random suffix keeps parallel runs (and their KWins) apart.
+  WL="$(mktemp -d /var/tmp/hce.XXXXXX)"
+  export XDG_RUNTIME_DIR="$WL/run" WAYLAND_DISPLAY="hce-${WL##*.}"
+  mkdir -m 700 "$XDG_RUNTIME_DIR"
+  unset DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER XDG_SESSION_ID XDG_SEAT XDG_VTNR XDG_ACTIVATION_TOKEN DESKTOP_STARTUP_ID
+  # A link the app opens would start a browser that hands the URL to the person's running one.
+  mkdir -p "$BASE/shim"
+  printf '#!/bin/sh\necho "$@" >>%s/xdg-open.log\n' "$BASE" >"$BASE/shim/xdg-open"
+  chmod +x "$BASE/shim/xdg-open"
+  export PATH="$BASE/shim:$PATH"
+fi
 NODE="${NODE:-$(command -v node)}"
 mkdir -p "$HERDR_APP_HOME" "$XDG_STATE_HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
 echo '{"frame.welcomed": true, "layout": "main"}' >"$HERDR_APP_HOME/shared.json"
@@ -46,7 +67,7 @@ echo '{"zoom": 1, "theme": "graphite", "appearance": "dark"}' >"$HERDR_APP_HOME/
 # Where the window opens (left edge of the main display, where your own
 # windows usually leave a strip uncovered; macOS doesn't draw covered windows).
 # Accessibility moves it there again below, when it can.
-python3 - "$HOME/.config/herdr-app/window.json" "$HERDR_APP_HOME/window.json" <<'EOF'
+python3 - "$HOME/.config/herdr-app/window.json" "$HERDR_APP_HOME/window.json" "$LINUX" <<'EOF'
 import json, sys
 try:
     display = json.load(open(sys.argv[1])).get("display")  # read only: which display to open on
@@ -54,6 +75,8 @@ except Exception:
     display = None
 w = {"state": "windowed", "bounds": [40.0, 60.0, 1280.0, 820.0]}
 if display: w["display"] = display
+if sys.argv[3]:  # the whole of the run's own 1280x820 KWin: window points are screen points (click.py)
+    w = {"state": "maximized", "bounds": [0.0, 0.0, 1280.0, 820.0]}
 json.dump(w, open(sys.argv[2], "w"))
 EOF
 declare -p HERDR_APP_HOME HC_SESSION XDG_STATE_HOME XDG_CONFIG_HOME XDG_DATA_HOME | sed 's/^declare -x/export/' >"$BASE/env.sh"
@@ -70,13 +93,15 @@ APP="$(find_app)"
 APP_REAL="$(python3 -c "import os,sys; print(os.path.realpath(sys.argv[1]))" "$APP")"
 [ -n "$APP" ] || { echo "no herdr-app" >&2; exit 1; }
 export HERDR_APP_BIN="$APP"
-version=$(plutil -extract CFBundleShortVersionString raw "${APP_REAL%/MacOS/*}/Info.plist" 2>/dev/null || true)
+if [ -n "$LINUX" ]; then version=$("$APP" --version 2>/dev/null | awk '/^herdr-app /{print $2; exit}')
+else version=$(plutil -extract CFBundleShortVersionString raw "${APP_REAL%/MacOS/*}/Info.plist" 2>/dev/null || true); fi
 echo "{\"last_run\": \"$version\", \"presented\": []}" >"$HERDR_APP_HOME/update-notes.json" # no "Updated" toast
 
 # A python3 with pyobjc's Quartz (key presses, window order): one that has it,
 # else a venv made once in tests/.venv (gitignored).
 PY=
-for c in "$REPO/tests/.venv/bin/python3" python3 /usr/bin/python3 /opt/homebrew/bin/python3; do
+[ -z "$LINUX" ] || PY=$(command -v python3) # keys.py and click.py need no Quartz there (wlinput.py)
+[ -n "$PY" ] || for c in "$REPO/tests/.venv/bin/python3" python3 /usr/bin/python3 /opt/homebrew/bin/python3; do
   if "$c" -c 'import Quartz' 2>/dev/null; then PY=$(command -v "$c"); break; fi
 done
 if [ -z "$PY" ]; then
@@ -105,6 +130,7 @@ cleanup() {
   done
   # Hosts and fake Pis this run started (their command lines name this run's state dir).
   for p in $(pgrep -f "$STATE"); do kill "$p" 2>/dev/null; done
+  [ -z "$LINUX" ] || stop_kwin
   rm -rf "$ART/final" && mkdir -p "$ART/final"
   cp -R "$STATE" "$ART/final/herdr-chat" 2>/dev/null
   cp "$HERDR_APP_HOME/keys.json" "$ART/final/" 2>/dev/null
@@ -114,6 +140,70 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+
+# --- Linux: the run's own headless KWin -------------------------------------------
+# Processes are found by an exact environment entry or argument, never pkill -f,
+# which can match this shell or the person's own KWin.
+pids_matching() {
+  local p
+  for p in /proc/[0-9]*; do
+    [ "${p#/proc/}" = $$ ] && continue
+    grep -qzxF -- "$2" "$p/$1" 2>/dev/null && echo "${p#/proc/}"
+  done
+}
+stop_matching() {
+  local i pids
+  for i in $(seq 40); do
+    pids=$(pids_matching "$1" "$2")
+    [ -z "$pids" ] && return 0
+    [ "$i" = 1 ] && kill $pids 2>/dev/null
+    [ "$i" = 30 ] && kill -9 $pids 2>/dev/null
+    sleep 0.25
+  done
+  echo "still running: $pids" >&2
+  return 1
+}
+# Its own D-Bus (dbus-run-session), never the person's: a KWin on their bus takes over their desktop's shortcuts.
+start_kwin() {
+  # The bus's address is written down for kwin_script.
+  KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 setsid dbus-run-session -- sh -c 'echo "$DBUS_SESSION_BUS_ADDRESS" >"$0"; exec kwin_wayland \
+    --virtual --width 1280 --height 820 --no-lockscreen --no-global-shortcuts --no-kactivities --socket="$WAYLAND_DISPLAY"' \
+    "$WL/bus" >"$WL/kwin.log" 2>&1 </dev/null &
+  local i
+  for i in $(seq 80); do
+    [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && return 0
+    sleep 0.25
+  done
+  echo "KWin didn't start, see $WL/kwin.log" >&2
+  exit 1
+}
+# Run a KWin script (JavaScript on stdin) in the run's KWin, over its own bus.
+kwin_script() {
+  local js="$WL/script.js" bus id
+  cat >"$js"
+  bus=$(cat "$WL/bus") || return 1
+  id=$(dbus-send --bus="$bus" --print-reply=literal --dest=org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript string:"$js" string:e2e | awk '{print $2}')
+  [ -n "$id" ] || return 1
+  dbus-send --bus="$bus" --print-reply --dest=org.kde.KWin "/Scripting/Script$id" org.kde.kwin.Script.run >/dev/null
+  local rc=$?
+  dbus-send --bus="$bus" --print-reply --dest=org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript string:e2e >/dev/null
+  return $rc
+}
+# The private window at $1 x $2, top-left (no longer maximized).
+resize_window() {
+  kwin_script <<EOF
+for (const w of workspace.windowList()) if (w.pid == $APP_PID) { w.setMaximize(false, false); w.frameGeometry = {x: 0, y: 0, width: $1, height: $2}; }
+EOF
+}
+# Everything this run started (they all have its XDG_RUNTIME_DIR), then KWin, whose
+# capabilities keep its environment unreadable: by its socket argument.
+stop_kwin() {
+  [ -n "${WL:-}" ] || return 0
+  stop_matching environ "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"
+  stop_matching cmdline "--socket=$WAYLAND_DISPLAY"
+  cp "$WL/kwin.log" "$ART/kwin.log" 2>/dev/null
+  rm -rf "$WL"
+}
 
 # --- helpers ---------------------------------------------------------------------
 PASSES=0 SKIPS=0 BYCMD=0 BYCMD_NEXT=
@@ -158,6 +248,8 @@ screen() { hc read "$1" --lines 0 2>/dev/null; }
 # screenshots are stale and a mod can't take the keyboard.
 drawn() { "$PY" "$E2E/drawn.py" "$APP_PID"; }
 # Keys to the private app's process only (keys.py: keycodes, names, text:).
+# Select all in a text field: ⌘A on macOS, Ctrl+A on Linux (GPUI's "cmd" is Super there).
+SELECT_ALL=0:cmd; [ -z "$LINUX" ] || SELECT_ALL=0:ctrl
 keys() { "$PY" "$E2E/keys.py" "$APP_PID" "$@"; }
 # The app process's CPU time so far, in seconds (for cost over a window of time).
 cpu_secs() { ps -o cputime= -p "$APP_PID" | awk -F'[:.]' '{ if (NF==4) print $1*3600+$2*60+$3+$4/100; else print $1*60+$2+$3/100 }'; }
@@ -251,8 +343,9 @@ LAST_SHOT=
 VISIBLE_SINCE= FRONT_APP= FRONT_NAME=
 VISIBLE_MAX=${VISIBLE_MAX:-170}
 # The Mac's screen is locked (then no window draws at all).
-screen_locked() { "$PY" -c 'import Quartz,sys; d=Quartz.CGSessionCopyCurrentDictionary(); sys.exit(0 if d.get("CGSSessionScreenIsLocked") else 1)'; }
+screen_locked() { [ -z "$LINUX" ] || return 1; "$PY" -c 'import Quartz,sys; d=Quartz.CGSessionCopyCurrentDictionary(); sys.exit(0 if d.get("CGSSessionScreenIsLocked") else 1)'; }
 visible() {
+  [ -z "$LINUX" ] || return 0
   [ -z "${E2E_NO_VISUAL:-}" ] || return 0
   [ -z "$VISIBLE_SINCE" ] || return 0
   if screen_locked; then echo "activation skipped: the screen is locked (nothing draws; screenshots stale)" | tee -a "$LOG"; return 0; fi
@@ -279,10 +372,10 @@ shot() {
   [ -z "${E2E_VISUAL:-}" ] || { visible_budget; visible; }
   "$APP" shot "$ART/$1.png" >/dev/null 2>>"$LOG" || return 0
   local sum
-  sum=$(shasum "$ART/$1.png" | cut -c1-40)
+  sum=$({ shasum "$ART/$1.png" 2>/dev/null || sha1sum "$ART/$1.png"; } | cut -c1-40)
   if screen_locked; then
     echo "shot $1.png (stale: the screen is locked)" | tee -a "$LOG"
-  elif [ -z "$VISIBLE_SINCE" ]; then
+  elif [ -z "$VISIBLE_SINCE" ] && [ -z "$LINUX" ]; then
     echo "shot $1.png (likely stale: not in a visual pass)" | tee -a "$LOG"
   elif ! drawn; then
     echo "shot $1.png (maybe stale: another window covers the private one)" | tee -a "$LOG"
@@ -351,7 +444,9 @@ restart_app() {
 step "private app + core (HERDR_APP_HOME=$HERDR_APP_HOME, HC_SESSION=$HC_SESSION)"
 { echo "herdr-app: $("$APP" --version 2>&1 | head -1) ($APP)"; echo "hc: $(hc --version 2>&1 | head -1) ($(command -v hc))"
   echo "node: $("$NODE" --version) ($NODE)"; echo "herdr-chat: $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
-  echo "macOS: $(sw_vers -productVersion 2>/dev/null)"; } | tee -a "$LOG"
+  if [ -n "$LINUX" ]; then echo "Linux: headless KWin at $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+  else echo "macOS: $(sw_vers -productVersion 2>/dev/null)"; fi; } | tee -a "$LOG"
+[ -z "$LINUX" ] || start_kwin
 [ -n "${E2E_NO_INSTALL:-}" ] || install_mods
 hc server start >>"$LOG" 2>&1
 PERSON_FRONT=$("$PY" "$E2E/front.py" get 2>/dev/null || true) # whatever you were using
@@ -368,4 +463,4 @@ place_window() {
   osascript -e "tell application \"System Events\" to tell (first process whose unix id is $APP_PID) to set position of window 1 to {40, 60}" \
     -e "tell application \"System Events\" to tell (first process whose unix id is $APP_PID) to set size of window 1 to {1280, 820}"
 }
-until_ place_window 5 || true # window.json already put it there
+[ -n "$LINUX" ] || until_ place_window 5 || true # window.json already put it there

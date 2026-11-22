@@ -1,0 +1,16 @@
+{
+ "turns": [
+  {
+   "match": "change",
+   "once": false,
+   "steps": [
+    { "text": "Changing the files." },
+    { "tool": "Edit", "ask": false, "input": { "file_path": "src/a.ts", "old_string": "export const a = 1;", "new_string": "export const a = 2;\nexport const a2 = 3;" }, "result": { "content": "The file has been updated." } },
+    { "tool": "Edit", "ask": false, "input": { "file_path": "src/b.ts", "old_string": "export const b = 2;", "new_string": "export const b = 4;" }, "result": { "content": "The file has been updated." } },
+    { "tool": "Write", "ask": false, "input": { "file_path": "docs/notes.md", "content": "# Notes\n\nOne.\n" }, "result": { "content": "File created successfully." } },
+    { "tool": "Edit", "ask": false, "input": { "file_path": "README.md", "old_string": "# Fake project", "new_string": "# Fake project\n\nNow changed." }, "result": { "content": "The file has been updated." } },
+    { "text": "Changed four files." }
+   ]
+  }
+ ]
+}

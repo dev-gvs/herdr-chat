@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { readTranscript, promptText } from "./sessions.ts";
 import { imagesOf, textOf, toolEnded, usageOf } from "./mapper.ts";
+import { shellEvents, shellOutput, splitShellBlocks } from "./shell.ts";
 import type { NormalizedEvent, AssistantBlock, StopReason } from "../types.ts";
 
 type Rec = Record<string, any>;
@@ -44,7 +45,32 @@ function localStdout(text: string): string | null {
   return m ? m[1]!.trim() : null;
 }
 
-type Ctx = { names: Map<string, string>; out: NormalizedEvent[]; sessionDir: string };
+/** `shell`: the TUI's `!command` whose output row is the next record. */
+type Ctx = { names: Map<string, string>; out: NormalizedEvent[]; sessionDir: string; shell?: { id: string; command: string } };
+
+function flushShell(ctx: Ctx): void {
+  if (ctx.shell) ctx.out.push(...shellEvents(ctx.shell.id, { command: ctx.shell.command, stdout: "", stderr: "", code: null, notRun: "No result was recorded." }));
+  ctx.shell = undefined;
+}
+
+/** A user record's `!command`s (shell.ts) as shell cards. */
+function emitShell(r: Rec, ctx: Ctx, ts: number | undefined): void {
+  const c = r.message?.content;
+  const texts: string[] = typeof c === "string" ? [c] : Array.isArray(c) ? c.filter((b: Rec) => b?.type === "text").map((b: Rec) => String(b.text)) : [];
+  const out = ctx.shell && texts.length === 1 ? shellOutput(texts[0]!) : null;
+  if (ctx.shell && out) {
+    ctx.out.push(...shellEvents(ctx.shell.id, { command: ctx.shell.command, ...out }, ts));
+    ctx.shell = undefined;
+    return;
+  }
+  flushShell(ctx);
+  const { runs, rest } = splitShellBlocks(texts);
+  runs.forEach((run, i) => {
+    const id = `${r.uuid}:sh${i}`;
+    if (run.open && i === runs.length - 1 && !rest.length) ctx.shell = { id, command: run.command };
+    else ctx.out.push(...shellEvents(id, run, ts));
+  });
+}
 
 function emitAssistant(group: Rec[], ctx: Ctx, parent?: string): void {
   const first = group[0]!;
@@ -147,6 +173,7 @@ function emitRecords(records: Rec[], ctx: Ctx, parent?: string): void {
       continue;
     }
     if (parent) continue;
+    if (!r.isMeta && !r.isCompactSummary) emitShell(r, ctx, ts);
     const text = promptText(r);
     // Our /compact isn't a prompt (live it's a compaction, shown by the boundary's notice).
     if (text === null || /^\/compact(\s|$)/.test(text)) continue;
@@ -162,6 +189,7 @@ export function historyEvents(path: string, upTo?: string): NormalizedEvent[] {
   if (!records.length) return [];
   const ctx: Ctx = { names: new Map(), out: [], sessionDir: join(dirname(path), path.replace(/^.*\//, "").replace(/\.jsonl$/, "")) };
   emitRecords(activeBranch(records, upTo), ctx);
+  flushShell(ctx);
   return ctx.out;
 }
 

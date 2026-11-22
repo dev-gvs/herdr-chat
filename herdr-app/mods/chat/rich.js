@@ -73,6 +73,7 @@ function edges(b) {
 // An assistant message's body.
 export function blocks(it, c) {
   const list = it.blocks?.length ? it.blocks : [{ type: "markdown", text: it.text ?? "" }];
+  const marks = c.find?.(it.id); // find in chat (findbar.js): the matches in prose marked, those in code counted
   let prev = null;
   return v_flex().min_w(0).children(list.map((b, i) => {
     const key = `${it.id}:${i}`;
@@ -80,9 +81,11 @@ export function blocks(it, c) {
     const gap = above(e.first, prev && { heading: prev.last });
     prev = e;
     let el;
-    if (b.type === "code") el = (!b.open && c.codeView?.(key)) || codeCard(key, b.lang, b.code ?? "", b.lines, b.open, c);
-    else if (b.type === "mermaid") el = mermaid(key, b, c);
-    else el = c.codeView?.(key) || markdown(`md-${it.id}-${i}`, b.text);
+    if (b.type === "code") {
+      marks?.skip(b.code ?? "");
+      el = (!b.open && c.codeView?.(key)) || codeCard(key, b.lang, b.code ?? "", b.lines, b.open, c);
+    } else if (b.type === "mermaid") el = mermaid(key, b, c);
+    else el = c.codeView?.(key) || markdown(`md-${it.id}-${i}`, marks ? marks.markdown(b.text) : b.text);
     return div().pt(gap).child(el);
   }));
 }

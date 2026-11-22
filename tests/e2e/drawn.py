@@ -3,8 +3,12 @@ some part of its main window is on screen and not covered by a window in
 front of it, 1 when it's fully covered (macOS then doesn't draw it: no new
 frames, no layout, so screenshots are stale and mods can't take the
 keyboard). It only reads the window list; it never moves or raises
-anything. Needs pyobjc (Quartz)."""
+anything. Needs pyobjc (Quartz). On Linux it's always drawn: the private
+app is the only window of the run's own headless KWin."""
 import sys
+
+if sys.platform.startswith("linux"):
+    sys.exit(0)
 
 import Quartz
 

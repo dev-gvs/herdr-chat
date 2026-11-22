@@ -13,8 +13,13 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { absTime, alpha, count, duration, fileChip, icon, money, plural, relTime, shortPath, spinner, thumbnail, typedText, unwrapHc } from "./util.js";
 import { blocks, copyButton, diffView, outputBox, prose, textDiff } from "./rich.js";
-import { cardLive, defaultOpen, groupCards, groupSummary } from "./rows.js";
+import { cardLive, groupCards, groupSummary } from "./rows.js";
 import { SPACE } from "./space.js";
+import { userFileCards } from "./attach.js";
+import { changedCard } from "./changed.js";
+import { QUOTE_MAX, parseSent, quoteCard } from "./quote.js";
+import { shellCard } from "./shell.js";
+import { switchRow } from "./switchrow.js";
 
 const MAX_LINES = 400;
 
@@ -39,20 +44,23 @@ function rowBody(r, c) {
   if (r.kind === "activity") return activity(c);
   if (r.kind === "fold") return fold(r, c);
   if (r.kind === "working") return workingRow(r, c);
-  return item(r.item, c, r.footer, r.slot);
+  if (r.kind === "changed") return changedCard(r.changed, c);
+  if (r.kind === "switch") return switchRow(r, c);
+  return item(r.item, c, r.footer, r.slot, r.changed);
 }
 
 // `slot`: an answer that ends its turn keeps its actions and footer in a row
 // under it (inside the turn gap); otherwise they show over its last line on hover.
-export function item(it, c, footer, slot = true) {
+export function item(it, c, footer, slot = true, changed = null) {
   switch (it.kind) {
     case "user": return user(it, c);
-    case "assistant": return assistant(it, c, footer, slot);
+    case "assistant": return assistant(it, c, footer, slot, changed);
     case "thinking": return thinking(it, c);
-    case "tool": return tool(it, c);
+    case "tool": return it.shell ? shellCard(it, c) : tool(it, c);
     case "notice": return notice(it, c);
     case "custom": return custom(it, c);
     case "plan": return plan(it, c);
+    case "proposed_plan": return c.planCards.view(it, c);
     default: return div().text_color(c.t.dim).child(`(${it.kind})`);
   }
 }
@@ -84,7 +92,8 @@ function actions(it, footer, c, { align = "start", text } = {}) {
   const acts = it ? h_flex().gap(2).items_center().opacity(on ? 1 : 0).transition("opacity", { duration: 120, easing: "ease-out" })
     .child(div().id(`ts-${it.id}`).px(4).text_size(11).text_color(t.dim).tooltip(absTime(it.ts)).child(relTime(it.ts, c.now)))
     .when(on, (e) => e.child(copyButton(`msg:${it.id}`, text ?? it.text ?? "", c, { size: 12.5 }))
-      .when(it.kind === "user", (x) => x.child(btn(`edit-${it.id}`, "pencil", "Edit and resend", (_e, cx) => c.editResend(it, cx)))))
+      .when(it.kind === "user", (x) => x.child(btn(`edit-${it.id}`, "pencil", "Edit and resend", (_e, cx) => c.editResend(it, cx))))
+      .when(it.kind === "assistant" && Boolean(c.reply) && Boolean(it.text?.trim()), (x) => x.children(answerActions(it, c, btn))))
     : null;
   let foot = null;
   if (footer) {
@@ -101,6 +110,22 @@ function actions(it, footer, c, { align = "start", text } = {}) {
     .children(foot ? [foot] : []).children(acts ? [acts] : []);
 }
 
+// An answer's Reply, and Quote selection while the clipboard holds a passage of it
+// (quote.js: a mod can't read a TextView's selection).
+function answerActions(it, c, btn) {
+  const out = [btn(`reply-${it.id}`, "reply", "Reply to this response", (_e, cx) => c.reply(it, cx))];
+  const cite = c.quotable?.(it);
+  if (!cite) return out;
+  const t = c.t;
+  const long = cite.text.length > QUOTE_MAX;
+  out.push(h_flex().id(`quote-${it.id}`).h(22).px(6).gap(5).items_center().rounded(6).text_size(11.5).text_color(t.dim)
+    .tooltip(long ? "Selection is too long to cite" : "Cite selection in composer")
+    .when(!long, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => c.quote(it, cx)))
+    .when(long, (e) => e.opacity(0.5))
+    .child(icon("quote", 12)).child(long ? "Shorten selection" : "Quote selection"));
+  return out;
+}
+
 function hoverable(el, it, c) {
   return el.id(`msg-${it.id}`).on_hover((h, cx) => c.setHover(it.id, h, cx));
 }
@@ -109,7 +134,8 @@ function user(it, c) {
   const t = c.t;
   const env = unwrapHc(it.text);
   const from = it.from ?? env.from;
-  const text = env.from ? env.text : it.text;
+  const sent = env.from ? null : parseSent(it.text);
+  const text = env.from ? env.text : sent.parts.map((p) => (typeof p === "string" ? p : "")).join("").trim();
   if (from) return report(it, from, text, c); // an `hc send` report (external, or queued first)
   const tags = [];
   if (from) tags.push(h_flex().gap(4).items_center().child(icon("message", 11)).child(`from ${from}`));
@@ -119,7 +145,9 @@ function user(it, c) {
   if (it.images) tags.push(h_flex().gap(4).items_center().child(icon("image", 11)).child(plural(it.images, "image")));
   // The actions sit left of the bubble, on its last line: no extra height.
   const b = SPACE.bubble;
-  const body = (key) => div().text_size(14).line_height(`${SPACE.lineH}px`).child(prose(`md-${it.id}${key}`, text || " "));
+  const marks = c.find?.(it.id);
+  const quoted = sent && (sent.reply || sent.parts.length > 1);
+  const body = (key) => quoted ? quotedBody(it, sent, marks, c) : div().text_size(14).line_height(`${SPACE.lineH}px`).child(prose(`md-${it.id}${key}`, marks ? marks.markdown(text || " ") : text || " "));
   const skill = it.skill;
   // What the agent got for the skill, under its pill once opened.
   const skillBody = Boolean(skill?.body) && c.expanded.has(`skill:${it.id}`)
@@ -128,7 +156,7 @@ function user(it, c) {
   // A skill: its pill, then the message: beside it when that is one short line,
   // else under it (as the bubble's own rows: a nested column sizes the text too narrow).
   let content;
-  if (!skill) content = [body("")];
+  if (!skill) content = text || !it.files?.length ? [body("")] : [];
   else if (!text) content = [h_flex().child(skillPill(it, c)), ...skillBody];
   else if (!text.includes("\n") && text.length <= 80) content = [h_flex().gap(8).items_center().child(skillPill(it, c)).child(body("-i").flex_1().min_w(0)), ...skillBody];
   else content = [h_flex().child(skillPill(it, c)), ...skillBody, body("-s")];
@@ -137,7 +165,8 @@ function user(it, c) {
     .child(v_flex().max_w(Math.round(c.colW * 0.85)).gap(6).px(b.x).py(b.y).rounded(b.r).bg(t.raised)
       .when(tags.length > 0, (e) => e.child(h_flex().gap(8).text_size(11).text_color(t.dim).children(tags)))
       .children(content)
-      .children([images(it.imagePaths, it.imageSizes, it.id, c)].filter(Boolean)));
+      .children([images(it.imagePaths, it.imageSizes, it.id, c)].filter(Boolean))
+      .children(it.files?.length ? [userFileCards(it.files, it.id, t, c.openAttachment)] : []));
 }
 
 // The skill a message ran: a tinted pill with its name. Its file shows on
@@ -158,6 +187,21 @@ function skillPill(it, c) {
 // left-aligned like the agent's side, a card headed "↩ from t7 review", the body as
 // markdown, folded to its first lines when long (a click on the header or "Show all" opens it).
 const REPORT_LINES = 10;
+// A message that quotes or replies to answers (quote.js): the reply's card,
+// then its text with each quote's card where its chip was.
+function quotedBody(it, sent, marks, c) {
+  const w = Math.round(c.colW * 0.85) - 2 * SPACE.bubble.x;
+  const kids = [];
+  if (sent.reply) kids.push(quoteCard(`reply-card-${it.id}`, sent.reply, c.t, c.goTo, w));
+  sent.parts.forEach((p, i) => {
+    if (typeof p !== "string") return kids.push(quoteCard(`quote-card-${it.id}-${i}`, p.quote, c.t, c.goTo, w));
+    const md = marks ? marks.markdown(p) : p;
+    if (p.trim()) kids.push(div().text_size(14).line_height(`${SPACE.lineH}px`).child(prose(`md-${it.id}-q${i}`, md.trim())));
+  });
+  // Cards fill their width, so the bubble is as wide as a bubble gets.
+  return v_flex().w(w).min_w(0).gap(6).children(kids);
+}
+
 function report(it, from, text, c) {
   const t = c.t;
   const lines = (text ?? "").split("\n");
@@ -184,7 +228,7 @@ function report(it, from, text, c) {
 
 // `slot`: the actions and footer in a row under the answer (it ends its turn:
 // the row sits inside the turn gap); else, on hover, over its last line's end.
-function assistant(it, c, footer, slot) {
+function assistant(it, c, footer, slot, changed) {
   const t = c.t;
   const over = !slot && !it.streaming && c.hover === it.id;
   return hoverable(v_flex().relative().gap(SPACE.slotGap), it, c)
@@ -194,6 +238,7 @@ function assistant(it, c, footer, slot) {
     .when(it.stopReason === "length", (e) => e.child(div().text_size(11.5).text_color(t.blocked).child("Stopped at the length limit")))
     .when(it.stopReason !== "aborted" && (Boolean(it.error) || it.stopReason === "error"), (e) => e.child(h_flex().gap(6).items_center().text_size(12).text_color(t.ansi1)
       .child(icon("alert", 12)).child(it.error ?? "The model returned an error")))
+    .when(Boolean(changed), (e) => e.child(changedCard(changed, c)))
     .when(slot && !it.streaming, (e) => e.child(actions(it, footer, c)))
     .when(over, (e) => e.child(h_flex().absolute().right(0).bottom(0).pl(4).rounded(8).bg(t.background).child(actions(it, null, c))));
 }
@@ -386,7 +431,7 @@ function toolBody(it, d, c) {
 function group(r, c) {
   const t = c.t;
   const s = groupSummary(r.items);
-  const open = c.groupOpen(r.id) ?? defaultOpen(r);
+  const open = c.groupOpen(r.id) ?? false;
   const members = groupCards(r, open, c.children);
   // As t3code's group header: the kind's icon and the summary, no chevron; the
   // step at work (shown while closed) shimmers on its own row.

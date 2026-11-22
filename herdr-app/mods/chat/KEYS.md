@@ -21,6 +21,7 @@ a model without levels) says so in the hint line under the composer.
 | `latest` | ⇧⌘B (`cmd-shift-b`) | Scrolls to the latest message. |
 | `focusComposer` | ⌘L (`cmd-l`) | Puts the keyboard back in the composer and closes an open picker. |
 | `newChat` | ⇧⌘N (`cmd-shift-n`) | Opens a new chat tab with the same agent in the same folder. |
+| `find` | ⌘F (`cmd-f`) | Opens the find bar over the chat, or puts the keyboard back in it with its text selected. In the field, Enter goes to the next match, Shift+Enter to the previous one, Esc closes it. |
 
 `steer` and `followUp` work in the composer only. In a menu Enter picks, and
 on an approval card with nothing typed it answers. Shift+Enter is always a new
@@ -32,6 +33,9 @@ types a new line.
 With nothing typed in the composer, a card the agent waits on takes the keys:
 
 - An approval card: 1–9 pick a choice, Enter the allow choice, Esc denies.
+  With text typed, `steer` (Enter) declines every waiting approval and sends
+  the text as the redirect (T3 Code).
+- The plan card's Save to workspace form: Enter saves, Esc cancels.
 - A question card: one option is highlighted, at first the one the agent
   recommends (else the first). ↑↓ move the highlight through every question's
   options and its Other field. Enter answers the question with the highlighted

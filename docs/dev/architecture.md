@@ -83,6 +83,18 @@ sub-agent's chat: the session is its parent's to drive. A sub-agent chat's
 tab isn't an agent to Herdr (not in `cmd-]`, the dots or Herdr's toasts);
 the row under the parent is.
 
+A sub-agent chat that waits on a permission shows it in its parent's chat
+too, above the composer, and the parent's chat can answer it
+(`herdr-app/mods/chat/childapprovals.js`). The parent chat's view watches
+`terminals()` for live chat hosts whose `parent` is its own host and whose
+status is `blocked`; for each, it opens a second connection to that host (as
+the sub-agent's own chat would, attach only) and shows the open dialog when it
+is a `permission`. A button sends `dialog_answer` on that connection. The
+connection closes once the sub-agent no longer waits and its dialog is gone.
+Questions and extension dialogs stay in the sub-agent's own chat. Only the
+host's first open dialog shows (`state.dialog`): a second one shows after the
+first is answered.
+
 ## Continue as chat
 
 `chat-menu` offers **Continue as chat** on an agent's TUI (Herdr reports the

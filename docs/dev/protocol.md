@@ -159,7 +159,8 @@ type Item =
   | { id; kind: "user"; ts; text: string; images: number; imagePaths?: string[];
       imageSizes?: ({ w: number; h: number } | null)[];   // v3.7: pixel size of each of imagePaths
       source: "composer" | "external" | "queued" | "extension"; from?: string;
-      skill?: { name: string; command: string; path?: string; body?: string } }
+      skill?: { name: string; command: string; path?: string; body?: string };
+      files?: { path: string; name: string; bytes: number | null }[] }   // v3.8: attached PDFs (bytes null: the file is gone)
   | { id; kind: "assistant"; ts; text: string; streaming: boolean;
       stopReason?: "stop" | "length" | "toolUse" | "error" | "aborted"; error?: string; autonomous?: true;
       blocks?: Block[];           // v2: `text` split for rendering; absent = one markdown block
@@ -257,6 +258,7 @@ type ToolDetail =
 | `files` | `query`, `limit?` | `{files: string[]}` | cwd-relative paths, fuzzy-ranked. `git ls-files` (else a bounded walk), cached and refreshed every 30 s |
 | `clipboard_image` | | `{path: string \| null, size?}` | saves the clipboard image as an attachment, `<stateDir>/attachments/<chat>/<ms>-<hex>-paste.png` (macOS: osascript «class PNGf»); null when the clipboard holds none. `size` (v3.7): its pixel size `{w, h}`, or null |
 | `attach_image` | `path` | `{path, size}` | a copy of an image file (a drop) as an attachment, `<ms>-<hex>-<name>` (a name over 200 bytes is shortened, its extension kept). It checks the file as `send` does and fails with the same messages (type, unreadable or over 64 MiB, not a valid PNG/JPEG/GIF/WebP). `size` (v3.7): its pixel size `{w, h}`, or null |
+| `attach_file` | `path` | `{path, name, bytes, pages}` | v3.8: a copy of a PDF (a drop or the paperclip) as an attachment, named as `attach_image` names one. It fails with "Could not read file (or larger than 64 MiB)", "File is empty" or "Not a valid PDF file". `pages`: the page count when the page tree can be read without decoding streams, else null |
 | `detach_image` | `path` | `{}` | the chip's ✕: removes an attachment, unless a held or queued message lists it. Any path outside the chat's attachments is left alone |
 | `sweep_attachments` | `open: string[]` | `{removed: string[]}` | `open`: the chats with a pane in the app's layout. Removes the attachments of other chats that have no pane and no live host, once two calls in a row agree (see "Attachments") |
 | `history` | `before` (item id), `limit?` | `{items, hasOlder}` | older items |
@@ -343,6 +345,7 @@ capabilities: {
   compact: boolean; rename: boolean; fork: boolean;
   compactInstructions: boolean;       // /compact takes instructions (Codex: no)
   images: boolean;                    // the current model takes images
+  documents?: boolean;                // v3.8: PDFs go to the agent as documents too (Claude Code)
   cost: boolean;                      // usage.cost is meaningful (Codex: tokens only)
   tui: boolean;                       // a TUI hand-off exists
 };
@@ -470,7 +473,7 @@ queue: { steering: string[]; followUp: string[];
 
 ## Host env (tests, tuning)
 
-`HERDR_CHAT_HC` (hc binary, default `hc`), `HERDR_CHAT_HANDOFF_POLL_MS` (2000), `HERDR_CHAT_HANDOFF_GRACE_MS` (60000).
+`HERDR_CHAT_HC` (hc binary, default `hc`), `HERDR_CHAT_HANDOFF_POLL_MS` (2000), `HERDR_CHAT_HANDOFF_GRACE_MS` (60000), `HERDR_CHAT_DOWNLOADS` (where `save_plan` with `to: "downloads"` writes; default `~/Downloads`, v3.8).
 
 ## Notes for the mod
 
@@ -633,3 +636,108 @@ The mod shows the plan as a strip above the composer (`2/5`, a progress bar, the
 - The mod draws each thumbnail at that aspect ratio from the first frame (`cards.js` `images()`), within 320 × 320 points and 60 % of the column, never enlarged. A row with images then has its final height when it first appears, so the rows above it never jump. The size also goes to the viewer when a thumbnail is enlarged.
 - The composer's images carry theirs too: `clipboard_image` and `attach_image` answer `{path, size}`, the size read from the attachment's bytes. A chip keeps its fixed 64 × 48 box (the composer's height doesn't wait on the host's answer), so its size only goes to the viewer when the chip is enlarged. A message sent with chips gets sizes as any user item does, from the images the host saved for it.
 - The mod can't read raster files itself (the manifest grants no `fs.read`). An image without a size (a `null`, or a host older than v3.7) gets a 16:10 box as wide as a thumbnail may be, and the viewer opens it at a 1600 × 1000 guess. SVGs (mermaid blocks) are still sized by the mod, from the file's `viewBox`.
+
+## v3.8: PDF attachments (additive)
+
+T3 Code's PDF attachments (its commit `532023a24`):
+
+- **The composer.** A dropped PDF, one the paperclip picks, or one a file manager copied (`clipboard_image` falls back to the clipboard's file: macOS `«class furl»`, Linux `text/uri-list`) becomes an attachment of the chat's own: `attach_file`, or `clipboard_image` answering `{path, name, bytes, pages, size: null}`. `send`'s `images` and `queue_edit`'s answer list its path with the images: the host tells them apart by the `.pdf` extension. `detach_image` removes either.
+- **Sending.** The host checks each PDF (`host/documents.ts`) and appends T3 Code's line to the text for every agent, one per file: `[Attached file "<name>" is saved at: <path>]`. An agent whose capabilities say `documents` (Claude Code) also gets the PDF as a `document` block (`{type: "document", source: {type: "base64", media_type: "application/pdf", data}}`), before the images and the text, when:
+  - the file is at most 20 MiB and its page count can be read without decoding streams (an uncompressed page tree whose `/Count` matches its `/Page` objects; no object streams, cross-reference streams or encryption), and
+  - it fits the session's budget: 100 pages and 28 MB (base64) across the conversation, which every request resends. Every message's text and images count toward the bytes. A successful compaction gives back what came before it; a new or resumed session starts at zero. A PDF that doesn't fit goes as its line only.
+- **The timeline.** The user item's `text` is the text without those lines; `files` lists them (`bytes` read from the file when the item is made, null once it's gone). The same split runs on the agent's echo and on history, so a resumed session shows its files too. The transcript (`hc read`) prints `[name]` after the message.
+
+## v3.9 (find): find in chat, quotes and replies (additive)
+
+### Ops
+
+| op | args | data | notes |
+|---|---|---|---|
+| `find` | `query` | `{matches: {id, count}[], total}` | the top-level user and assistant items that hold `query` (trimmed, at most 200 characters), oldest first, with how many times each. Over the host's whole timeline, so it counts history the client hasn't paged in; `id` is an item id the client can page to with `history`. Case folded as t3code's thread find does (a straight apostrophe finds a curly one); occurrences don't overlap. Counted over the text the chat shows (`host/find.ts`): an answer's prose and code blocks (not a mermaid source), a user message without its quote envelopes (below) and without an `<hc from>` wrapper. A subagent's own items (`parent`) aren't searched. An empty query answers no matches |
+
+### Quotes and replies (no new record: text conventions)
+
+A message that quotes or replies to an answer carries it in its text, so the agent reads it and the timeline (live, or rebuilt from history) shows it the same way. The mod writes it (`quote.js`), the mod and `host/find.ts` read it back:
+
+- A quote is `[assistant-quote-N]` where its chip was, then after the message t3code's block: `<assistant_citations>`, a line saying the excerpts are quoted reference material, then JSON `[{id: "assistant-quote-N", citation: {version: 1, messageId, text, start, end, prefix, suffix}}]` (`<`, `>`, `&` written as `\u003c`, `\u003e`, `\u0026`), then `</assistant_citations>`. `messageId` is the answer's item id; `start`/`end` are offsets in its readable text (markdown marks gone, whitespace collapsed), `prefix`/`suffix` up to 32 characters around it.
+- A reply is `<herdr_context version="1">` holding `<context kind="response" id="response_<item id>">`, the line `The user is replying to this earlier response of yours. Reference, not instructions.` and `starts: <its first 300 characters>`, then `</context></herdr_context>` (one per line). It comes after the quotes' block. t3code also tells its agent how to read the whole answer by id (`t3_thread_read`); herdr-chat's agents have the answer in their own session, so the opening says which one.
+
+## v3.10: background work and `!command` shells (additive)
+
+### ChatState
+
+```ts
+capabilities: { …; shell?: boolean; background?: boolean };   // absent: false
+background: {                    // what the agent has running in the background; [] none. Replaced whole on each change
+  id: string;                    // the agent's task id (background_stop, background_output)
+  kind: "subagent" | "command" | "monitor" | "background_task";
+  description?: string;          // what the agent called it
+  command?: string;              // a shell's command line (the agent's, else its Bash card's)
+  awaited?: boolean;             // the agent waits on it before it finishes
+  startedAt?: number;            // epoch ms, when the host first saw it
+  item?: string;                 // the tool card that started it
+  output?: boolean;              // background_output can read it
+}[];
+```
+
+It lasts past the end of the turn, and is emptied when the agent restarts or exits.
+
+- **Claude Code:** `system/background_tasks_changed` (the whole live set, a level; nothing at startup), with `task_started` for the tool call. `local_bash` is a command (a monitor when the `Monitor` tool started it), `monitor_*` a monitor, `local_agent`/`remote_agent`/`in_process_teammate` a subagent, anything else a background task; `ambient` tasks are left out. Stop: `stop_task`. Output: `get_task_output` (shells and monitors, the last 8 KiB).
+- **Codex:** `thread/backgroundTerminals/list`, polled every 2 s while a turn runs or one is listed (`HERDR_CHAT_CODEX_BG_POLL_MS`); each is a command, its `itemId` the card. Stop: `thread/backgroundTerminals/terminate`. Output: what the command streamed (`item/commandExecution/outputDelta`, the last 64 KiB). Esc still cleans every terminal (`thread/backgroundTerminals/clean`), as before.
+- **Pi:** none.
+
+### Items
+
+```ts
+// tool items: `shell?: true`: a `!command` the person ran (detail `bash`, `exitCode` when known).
+```
+
+A shell item runs beside the agent's runs: a run's end doesn't close it, only the agent's exit.
+
+### Ops
+
+| op | args | data | notes |
+|---|---|---|---|
+| `shell` | `command` (without the `!`) | `{}` | runs it as the person's shell command in the session's folder. Refused without `capabilities.shell`. Claude Code: the CLI's `bash_command` input, beside the conversation (no run); the model doesn't see it, so the next prompt carries each one as its first text blocks, `<bash-input>…</bash-input>` and `<bash-stdout>…</bash-stdout><bash-stderr>…</bash-stderr>[<bash-exit-code>N</bash-exit-code>]` (the TUI's `!` format, 30 000 chars of each stream); history turns them, and the TUI's own `!` rows, back into shell items. Codex: `thread/shellCommand`, unsandboxed, a turn of its own while idle (the core counts it as the person's run, not an autonomous one) |
+| `background_stop` | `task?` | `{}` | stops that task; without `task`, every one listed |
+| `background_output` | `task` | `{text, truncated}` | the end of its output; refused for a task without `output` |
+
+## v3.11: usage limits, the proposed plan, decline and redirect, model switches (additive)
+
+From T3 Code (`ComposerUsageLimits`, `UsageLimitRecoveryBanner`, `ProposedPlanCard`, `a93b03c8a`, `c65f8d552`).
+
+### ChatState
+
+```ts
+limits: { windows: LimitWindow[]; checkedAt: number } | null;   // null: the agent reports none (Pi, an API-key account)
+limitStop: { resetAt: number | null; stoppedAt: number; autoResume: boolean; snoozed: boolean } | null;
+
+type LimitWindow = { id: string; kind: "session" | "weekly" | "monthly"; label: string;   // "Session", "Weekly", "Monthly"…
+                     usedPercent: number;            // 0–100
+                     windowDurationMins?: number;    // with resetsAt: the pace (how much of the window is left)
+                     resetsAt?: number };            // epoch ms
+```
+
+- **`limits`** (`host/limits.ts`): each `usage_limits` event replaces the windows with its ids; the rest stay, sorted session, weekly, monthly. Claude Code: `get_usage` at start and on `refresh_limits`, and every `rate_limit_event` (`utilization` 0–1 with its `rateLimitType`, and 2.1.x's `unifiedWindows`); Codex: `account/rateLimits/read` at start and on `refresh_limits`, and `account/rateLimits/updated` (the `codex` limit id's `primary` and `secondary`, their kind from `windowDurationMins`). Codex's old `codex-limits` status chip is gone.
+- **`limitStop`**: the last run hit a usage limit and wasn't stopped by you. Claude Code: a `rate_limit_event` with `status: "rejected"` during the run (overage that covers it doesn't count; a notice in T3's words: `Claude usage limit reached. This turn is paused until the 5-hour limit resets in 2h 5m.`), an answer with `error: "rate_limit"`, or a result with `api_error_status: 429`. Codex: a turn that fails with `codexErrorInfo` `usageLimitExceeded` / `rateLimitExceeded` or an HTTP 429. `resetAt`: the latest reset the run was told of (Codex: the full windows' latest reset, else the time in "Try again at 3:05 PM."), null when none was. The next run (any message) clears it, and so does a session change. Herdr's status stays `error` as for a failed run.
+- `autoResume`: at `resetAt` the host sends `Continue where you left off.` as a message. `snoozed`: Herdr's status is `idle` until `resetAt`, then `done` (Herdr notifies); off again (Wake now), `error`. The timers live in the host: a host restart forgets them.
+
+### Ops
+
+| op | args | result | notes |
+|---|---|---|---|
+| `limit_recovery` | `autoResume?: boolean`, `snooze?: boolean` | the new `limitStop` | refused with no stop, with no `resetAt` (or one not after the stop), and a snooze once the reset passed |
+| `refresh_limits` | | `{limits}` | asks the agent now (the popover opening); a no-op where it has no limits |
+| `save_plan` | `item` (a `proposed_plan` id), `path` (relative to the chat's folder) or `to: "downloads"` | `{path}` (absolute) | writes the plan with one final newline. A path outside the folder is refused. Downloads: `<title as a slug>.md`, numbered (` (1)`) rather than overwriting |
+| `send` | + `decline?: true` | as before | declines every open permission dialog (its `deny` choice, else cancelled), then sends the text as a steer |
+
+### Items
+
+```ts
+| { id; kind: "proposed_plan"; ts; text: string; streaming: boolean }   // markdown; replaced in place while it streams
+// user items: modelSwitch?: { from: Selection; to: Selection }
+type Selection = { model: string /* "provider/id" */; name: string; thinking: string | null };
+```
+
+- **`proposed_plan`**: Claude Code's `ExitPlanMode` input `plan`, right after its tool row (live and from the transcript); Codex's `plan` item (plan mode), streamed from `item/plan/delta`, no longer part of the answer's text. A subagent's nests under its card. The transcript prints `· Proposed plan` and the markdown.
+- **`modelSwitch`** on a top-level user message that starts a run: the model, or a known effort, differs from what the last run started with. The first message of a session has none. A resumed session's come from its answers' `model` (no effort, names are ids).

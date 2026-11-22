@@ -2,18 +2,12 @@
 keycode, optionally `:cmd,shift,ctrl,alt`, or a key name (`enter`, `esc`,
 `backslash`, `up`, `down`, `tab`), or `text:<letters and spaces>` (US layout). The events go to that process
 (CGEventPostToPid), not to the focused app, so the person's own window never
-receives them and the pointer never moves. Needs pyobjc (Quartz)."""
+receives them and the pointer never moves. Needs pyobjc (Quartz).
+
+On Linux the PID is ignored: the keys are real presses in the run's own
+headless KWin (wlinput.py), where the private app is the only window."""
 import sys
 import time
-
-import Quartz
-
-FLAGS = {
-    "cmd": Quartz.kCGEventFlagMaskCommand,
-    "shift": Quartz.kCGEventFlagMaskShift,
-    "ctrl": Quartz.kCGEventFlagMaskControl,
-    "alt": Quartz.kCGEventFlagMaskAlternate,
-}
 
 LETTERS = dict(zip("asdfhgzxcv bqweryt123465=97-80]ou[ip lj'k;\\,/nm.", range(51)))
 LETTERS[" "] = 49
@@ -40,6 +34,22 @@ def specs(argv):
         else:
             yield spec
 
+
+if sys.platform.startswith("linux"):
+    sys.dont_write_bytecode = True  # no __pycache__ in the checkout
+    import wlinput
+
+    wlinput.press_specs(list(specs(sys.argv[2:])))
+    sys.exit(0)
+
+import Quartz
+
+FLAGS = {
+    "cmd": Quartz.kCGEventFlagMaskCommand,
+    "shift": Quartz.kCGEventFlagMaskShift,
+    "ctrl": Quartz.kCGEventFlagMaskControl,
+    "alt": Quartz.kCGEventFlagMaskAlternate,
+}
 
 pid = int(sys.argv[1])
 for spec in specs(sys.argv[2:]):

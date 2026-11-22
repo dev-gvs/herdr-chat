@@ -8,6 +8,7 @@ import { readFileSync, writeFileSync, appendFileSync, mkdirSync, readdirSync, ex
 import { join, basename } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
 
 const argv = process.argv.slice(2);
 const sub = argv.find((a, i) => !a.startsWith("-") && !(argv[i - 1] === "-c" || argv[i - 1] === "--config" || argv[i - 1] === "--enable" || argv[i - 1] === "--disable" || argv[i - 1] === "-p" || argv[i - 1] === "--profile"));
@@ -273,6 +274,8 @@ async function runStep(a, step) {
     return;
   }
   if (step.command !== undefined) return runCommand(a, step);
+  if (step.userShell !== undefined) return runUserShell(a, step.userShell);
+  if (step.background !== undefined) return runBackground(a, step.background);
   if (step.fileChange !== undefined) {
     const changes = step.fileChange.map((c) => ({ path: c.path.startsWith("/") ? c.path : join(t.cwd, c.path), kind: c.kind === "update" ? { type: "update", move_path: null } : { type: c.kind ?? "update" }, diff: c.diff }));
     const item = { type: "fileChange", id: uid("exec-"), changes, status: "inProgress" };
@@ -360,8 +363,13 @@ async function runStep(a, step) {
     notify("error", { error: { message: step.error, codexErrorInfo: step.codexErrorInfo ?? null, additionalDetails: step.details ?? null }, willRetry: !!step.willRetry, threadId: t.id, turnId: a.turn.id });
     return;
   }
+  if (step.rateLimits !== undefined) {
+    notify("account/rateLimits/updated", { rateLimits: step.rateLimits });
+    return;
+  }
   if (step.fail !== undefined) {
     a.failed = step.fail;
+    a.failedInfo = step.failInfo ?? null;
     throw new Interrupted();
   }
   if (step.hang !== undefined) {
@@ -514,6 +522,43 @@ function scriptFor(text) {
   return scenario.default ?? [{ text: `ok: ${text}` }];
 }
 
+// thread/shellCommand: a turn of its own with a userShell commandExecution, outside the sandbox.
+async function runUserShell(a, cmd) {
+  const t = a.thread;
+  const item = { type: "commandExecution", id: uid("exec-"), pluginId: null, scriptPath: null, command: `/bin/bash -lc '${cmd.replace(/'/g, "'\\''")}'`, cwd: t.cwd, processId: null, source: "userShell", status: "inProgress", commandActions: [{ type: "unknown", command: cmd }], aggregatedOutput: null, exitCode: null, durationMs: null };
+  itemStarted(a, item);
+  const t0 = now();
+  const r = await new Promise((resolve) => execFile("/bin/sh", ["-c", cmd], { cwd: t.cwd }, (e, stdout, stderr) => resolve({ code: e ? (typeof e.code === "number" ? e.code : 1) : 0, out: stdout + stderr })));
+  if (r.out) notify("item/commandExecution/outputDelta", { threadId: t.id, turnId: a.turn.id, itemId: item.id, delta: r.out });
+  itemCompleted(a, { ...item, status: r.code === 0 ? "completed" : "failed", aggregatedOutput: r.out, exitCode: r.code, durationMs: now() - t0 });
+}
+
+// A command the model left running: listed by thread/backgroundTerminals/list until it ends or is terminated.
+const terminals = new Map(); // processId -> { threadId, itemId, command, cwd, timer }
+let terminalSeq = 0;
+async function runBackground(a, b) {
+  const t = a.thread;
+  const processId = String(b.processId ?? `${++terminalSeq + 9000}`);
+  const command = `/bin/zsh -lc '${b.command}'`;
+  const item = { type: "commandExecution", id: uid("exec-"), pluginId: null, scriptPath: null, command, cwd: t.cwd, processId, source: "unifiedExecStartup", status: "inProgress", commandActions: [{ type: "unknown", command: b.command }], aggregatedOutput: null, exitCode: null, durationMs: null };
+  itemStarted(a, item);
+  const term = { threadId: t.id, itemId: item.id, command, cwd: t.cwd, timer: null };
+  terminals.set(processId, term);
+  const lines = [...(b.output ?? [])];
+  const turnId = a.turn.id;
+  const next = () => {
+    if (!lines.length) {
+      if (!b.forever) terminals.delete(processId);
+      return;
+    }
+    notify("item/commandExecution/outputDelta", { threadId: t.id, turnId, itemId: item.id, delta: lines.shift() });
+    term.timer = setTimeout(next, (b.every ?? 100) / SPEED);
+  };
+  next();
+  await wait(a, 20);
+  itemCompleted(a, { ...item, status: "completed", aggregatedOutput: "", exitCode: 0, durationMs: 20 });
+}
+
 async function startTurn(t, params, steps) {
   const turn = { id: uid(), rootTurnId: null, items: [], itemsView: "notLoaded", status: "inProgress", error: null, startedAt: null, completedAt: null, durationMs: null };
   turn.rootTurnId = turn.id;
@@ -545,7 +590,7 @@ async function startTurn(t, params, steps) {
       }
       status = a.failed ? "failed" : "interrupted";
     }
-    const done = { ...turn, status, error: a.failed ? { message: a.failed, codexErrorInfo: null, additionalDetails: null } : null, completedAt: secs(), durationMs: Math.max(1, now() - turn.startedAt * 1000) };
+    const done = { ...turn, status, error: a.failed ? { message: a.failed, codexErrorInfo: a.failedInfo ?? null, additionalDetails: null } : null, completedAt: secs(), durationMs: Math.max(1, now() - turn.startedAt * 1000) };
     // Items that never completed (an interrupted command) are recorded as they started.
     t.turns.push({ ...done, items: [...a.items, ...(a.started?.values() ?? [])], itemsView: "full" });
     t.updatedAt = secs();
@@ -571,6 +616,8 @@ async function handle(msg) {
       return { data: p.includeHidden ? MODELS : MODELS.filter((m) => !m.hidden), nextCursor: null };
     case "collaborationMode/list":
       return { data: [{ name: "Plan", mode: "plan", model: null, reasoning_effort: "medium" }, { name: "Default", mode: "default", model: null, reasoning_effort: null }] };
+    case "account/rateLimits/read":
+      return scenario.rateLimits ? { rateLimits: scenario.rateLimits, rateLimitsByLimitId: null } : err(-32600, "rate limits unavailable");
     case "account/read":
       return { account: { type: "chatgpt", email: "<email>", planType: "plus" }, requiresOpenaiAuth: true };
     case "skills/list":
@@ -755,7 +802,29 @@ async function handle(msg) {
       return {};
     }
     case "thread/backgroundTerminals/clean":
+      for (const [id, term] of terminals) if (term.threadId === p.threadId) {
+        clearTimeout(term.timer);
+        terminals.delete(id);
+      }
       return {};
+    case "thread/backgroundTerminals/list":
+      return { data: [...terminals].filter(([, x]) => x.threadId === p.threadId).map(([processId, x]) => ({ processId, itemId: x.itemId, command: x.command, cwd: x.cwd, osPid: 1, cpuPercent: 0, rssKb: 100 })), nextCursor: null };
+    case "thread/backgroundTerminals/terminate": {
+      const term = terminals.get(p.processId);
+      if (term) clearTimeout(term.timer);
+      return { terminated: terminals.delete(p.processId) };
+    }
+    case "thread/shellCommand": {
+      const t = threads.get(p.threadId);
+      if (!t) return err(-32600, "thread not found");
+      if (active && active.thread === t) {
+        // Like Codex: a shell command while a turn runs runs inside that turn.
+        void runUserShell(active, String(p.command));
+        return {};
+      }
+      await startTurn(t, null, [{ userShell: String(p.command) }]);
+      return {};
+    }
     default:
       return err(-32601, `method not found: ${msg.method}`);
   }

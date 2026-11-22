@@ -226,8 +226,9 @@ export class Terminal {
       case "user": {
         const from = it.from ? `[${it.from}] ` : "";
         const img = it.images ? ` [${it.images} image${it.images > 1 ? "s" : ""}]` : "";
+        const files = (it.files ?? []).map((f) => ` [${f.name}]`).join("");
         const text = typedText(it.text, it.skill);
-        return "> " + from + text.split("\n").join("\n  ") + img;
+        return "> " + from + text.split("\n").join("\n  ") + img + files;
       }
       case "assistant":
         if (it.streaming) return null;
@@ -245,6 +246,8 @@ export class Terminal {
         return `· [${it.customType}] ${it.text.split("\n")[0]}`;
       case "plan":
         return null;
+      case "proposed_plan":
+        return it.streaming ? null : `· Proposed plan\n${it.text.trimEnd()}`;
     }
   }
 }

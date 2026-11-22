@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import type { SessionInfo, SessionScope } from "../types.ts";
 import { jsonlFiles, subdirs } from "../../jsonl.ts";
+import { shellInput, shellOutput, splitShellBlocks } from "./shell.ts";
 
 type Rec = Record<string, any>;
 
@@ -104,10 +105,13 @@ export function promptText(r: Rec): string | null {
   if (r.type !== "user" || r.isSidechain || r.isMeta || r.isCompactSummary) return null;
   const c = r.message?.content;
   let text: string;
-  if (typeof c === "string") text = c;
-  else if (Array.isArray(c)) {
+  if (typeof c === "string") {
+    // A `!command`'s rows (shell.ts) aren't prompts.
+    if (shellInput(c) !== null || shellOutput(c)) return null;
+    text = c;
+  } else if (Array.isArray(c)) {
     if (c.some((b: Rec) => b?.type === "tool_result")) return null;
-    text = c.filter((b: Rec) => b?.type === "text").map((b: Rec) => b.text).join("\n");
+    text = splitShellBlocks(c.filter((b: Rec) => b?.type === "text").map((b: Rec) => String(b.text))).rest.join("\n");
     if (!text && !c.some((b: Rec) => b?.type === "image")) return null;
   } else return null;
   const cmd = /^<command-name>\/?([^<]*)<\/command-name>[\s\S]*?(?:<command-args>([\s\S]*?)<\/command-args>)?/.exec(text.trim());

@@ -1,0 +1,65 @@
+{
+ "usage": {
+  "rate_limits_available": true,
+  "rate_limits": {
+   "five_hour": {
+    "utilization": 72,
+    "resets_at": "__RESET_5H__"
+   },
+   "seven_day": {
+    "utilization": 41,
+    "resets_at": "__RESET_7D__"
+   }
+  }
+ },
+ "turns": [
+  {
+   "match": "hit the limit",
+   "steps": [
+    {
+     "rateLimit": "rejected",
+     "resetsIn": 6,
+     "info": {
+      "utilization": 1
+     }
+    },
+    {
+     "apiError": "rate_limit",
+     "text": "You've hit your limit"
+    }
+   ]
+  },
+  {
+   "match": "make a plan",
+   "steps": [
+    {
+     "plan": "# Plan: find in chat\n\n1. Host: a `find` op returning item ids and offsets.\n2. Mod: a bar under the tab; scroll to and highlight the current match.\n3. e2e: a flow that finds a word in history that isn't loaded yet."
+    },
+    {
+     "text": "Planned."
+    }
+   ]
+  },
+  {
+   "match": "push it",
+   "steps": [
+    {
+     "tool": "Bash",
+     "input": {
+      "command": "git push --force origin main",
+      "description": "Force push"
+     },
+     "result": {
+      "content": "pushed"
+     }
+    },
+    {
+     "sleep": 400
+    },
+    {
+     "text": "Redirected: {steers}"
+    }
+   ]
+  }
+ ]
+}

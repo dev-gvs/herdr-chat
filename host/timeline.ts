@@ -6,6 +6,8 @@ import type { Span } from "./ansi.ts";
 import { presentTool, applyResult, prettyArgs, NO_TOOLS, type ToolMap } from "./tools.ts";
 import type { NormalizedEvent, EventOf, ImageBlock, AssistantBlock, SkillRef } from "./providers/types.ts";
 import { imageSize, type ImageFile, type ImageSize } from "./imagesize.ts";
+import { splitAttachedFiles, type AttachedFile } from "./documents.ts";
+import type { ModelSwitch } from "./modelswitch.ts";
 
 export type { ImageBlock, SkillRef };
 
@@ -35,7 +37,9 @@ type Nested = { parent?: string };
 /** `skill`: the skill the message invokes, drawn as a pill; `text` is then what the person wrote after it. */
 export type UserItem = Nested & {
   id: string; kind: "user"; ts: number; text: string; images: number; imageFiles?: ImageFile[];
-  source: UserSource; from?: string; skill?: SkillRef;
+  source: UserSource; from?: string; skill?: SkillRef; files?: AttachedFile[];
+  /** The model or effort changed since the last run (modelswitch.ts): a divider above it. */
+  modelSwitch?: ModelSwitch;
 };
 export type DiffLine = { kind: "hunk" | "add" | "del" | "ctx" | "meta"; old?: number; new?: number; spans: Span[] };
 export type Block =
@@ -52,6 +56,8 @@ export type ToolItem = Nested & {
   id: string; kind: "tool"; ts: number; toolCallId: string; name: string; title: string;
   status: "pending" | "running" | "done" | "error" | "declined"; args: string; output: string; outputTruncated: boolean;
   durationMs?: number; imageFiles?: ImageFile[]; outputLines?: Span[][]; detail: ToolDetail;
+  /** A `!command` the person ran (protocol v3.8). */
+  shell?: true;
 };
 export type NoticeItem = Nested & { id: string; kind: "notice"; ts: number; level: "info" | "warning" | "error"; source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan"; text: string; spans?: Span[] };
 export type CustomItem = Nested & { id: string; kind: "custom"; ts: number; customType: string; text: string };
@@ -60,7 +66,9 @@ export type PlanStep = { text: string; status: "pending" | "in_progress" | "comp
 export type Plan = { explanation?: string; steps: PlanStep[] };
 /** A subagent's plan: a card in its group. */
 export type PlanItem = Nested & { id: string; kind: "plan"; ts: number } & Plan;
-export type Item = UserItem | AssistantItem | ThinkingItem | ToolItem | NoticeItem | CustomItem | PlanItem;
+/** A plan the agent proposed (Claude Code's ExitPlanMode, Codex's plan item): markdown, a card of its own. */
+export type ProposedPlanItem = Nested & { id: string; kind: "proposed_plan"; ts: number; text: string; streaming: boolean };
+export type Item = UserItem | AssistantItem | ThinkingItem | ToolItem | NoticeItem | CustomItem | PlanItem | ProposedPlanItem;
 
 /**
  * An item as the wire carries it. Saved images go as parallel arrays, paths
@@ -204,9 +212,10 @@ export class Timeline {
     return this.byId.get(id);
   }
 
-  addUser(text: string, images: number, source: UserSource, from?: string, ts = Date.now(), blocks: ImageBlock[] = [], skill?: SkillRef): UserItem {
+  addUser(typed: string, images: number, source: UserSource, from?: string, ts = Date.now(), blocks: ImageBlock[] = [], skill?: SkillRef): UserItem {
     this.carry = {};
-    const item = this.add<UserItem>({ id: newId("u"), kind: "user", ts, text: bounded(text), images: Math.max(images, blocks.length), source, ...(from ? { from } : {}), ...(skill ? { skill } : {}) });
+    const { text, files } = splitAttachedFiles(typed);
+    const item = this.add<UserItem>({ id: newId("u"), kind: "user", ts, text: bounded(text), images: Math.max(images, blocks.length), source, ...(from ? { from } : {}), ...(skill ? { skill } : {}), ...(files.length ? { files } : {}) });
     if (!item.parent) {
       this.turnStart = { userId: item.id, plan: this.plan, marker: this.turnMarker };
       this.turnMarker = null;
@@ -217,7 +226,9 @@ export class Timeline {
   }
 
   /** A sent message's echo: the agent's text (an expanded template), the skill it ran, its images and time. */
-  confirmUser(item: UserItem, text: string, blocks: ImageBlock[], ts?: number, skill?: SkillRef): void {
+  confirmUser(item: UserItem, typed: string, blocks: ImageBlock[], ts?: number, skill?: SkillRef): void {
+    const { text, files } = splitAttachedFiles(typed);
+    if (files.length && !item.files) item.files = files;
     if (skill) {
       item.skill = skill;
       item.text = bounded(text);
@@ -270,6 +281,20 @@ export class Timeline {
 
   addCustom(customType: string, text: string, ts = Date.now()): CustomItem {
     return this.add({ id: newId("c"), kind: "custom", ts, customType, text: bounded(stripAnsi(text)) });
+  }
+
+  private setProposedPlan(ev: EventOf<"proposed_plan">, now: number): void {
+    const key = `proposed:${ev.key}`;
+    const known = this.cardsByKey.get(key);
+    const item = known !== undefined ? this.byId.get(known) : undefined;
+    if (item?.kind === "proposed_plan") {
+      item.text = bounded(ev.text);
+      item.streaming = ev.streaming === true;
+      this.dirty.add(item.id);
+      return;
+    }
+    const added = this.add<ProposedPlanItem>({ id: newId("pp"), kind: "proposed_plan", ts: now, text: bounded(ev.text), streaming: ev.streaming === true });
+    this.cardsByKey.set(key, added.id);
   }
 
   private replacePlan(plan: Plan | null): void {
@@ -414,6 +439,9 @@ export class Timeline {
       case "plan":
         this.setPlan(ev.steps.length ? planOf(ev) : null, now);
         return true;
+      case "proposed_plan":
+        this.setProposedPlan(ev, now);
+        return true;
       case "subagent_plan":
         // A subagent whose card isn't on the timeline (cut from the history) has nowhere to show its plan.
         if (this.toolsByCall.has(ev.parent)) this.setCard(ev.key, planOf(ev), now);
@@ -483,6 +511,7 @@ export class Timeline {
         if (Timeline.finished(t)) return true; // late or duplicate
         if (known && t.status === "running" && ev.args === undefined) return true; // nothing new
         if (ev.args !== undefined) this.setToolArgs(t, ev.args);
+        if (ev.shell) t.shell = true;
         t.status = "running";
         this.dirty.add(t.id);
         return true;
@@ -497,6 +526,7 @@ export class Timeline {
       }
       case "tool_ended": {
         const t = this.toolItem(ev.callId, ev.name, ev.args, now);
+        if (ev.shell) t.shell = true;
         this.endTool(t, ev);
         return true;
       }
@@ -598,7 +628,11 @@ export class Timeline {
           if (reason === "exited") it.error = `${agent} exited`;
         }
         this.dirty.add(it.id);
-      } else if (it.kind === "tool" && (it.status === "pending" || it.status === "running")) {
+      } else if (it.kind === "proposed_plan" && it.streaming) {
+        it.streaming = false;
+        this.dirty.add(it.id);
+      } else if (it.kind === "tool" && (it.status === "pending" || it.status === "running") && !(it.shell && reason !== "exited")) {
+        // A `!command` runs beside the agent's runs: only the agent's exit ends it.
         it.status = "error";
         const note = reason === "exited" ? `${agent} exited before this tool finished.` : reason === "aborted" ? "Aborted." : "This tool did not report a result.";
         this.setToolOutput(it, (this.fullOutput.get(it.id) ?? it.output) + (it.output ? "\n" : "") + note);

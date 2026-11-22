@@ -7,6 +7,7 @@
 // locks and the built-in slash commands.
 import type { ToolDetail, UserSource, StopReason, Usage, NoticeItem, PlanStep } from "../timeline.ts";
 import type { ToolMap } from "../tools.ts";
+import type { DocumentBlock } from "../documents.ts";
 
 export type { ToolDetail, UserSource, StopReason, Usage, PlanStep };
 
@@ -15,6 +16,7 @@ export type ProviderId = "pi" | "claude" | "codex" | (string & {});
 
 /** Base64 image content, as it arrives from the agent. The core saves it to a file. */
 export type ImageBlock = { data: string; mimeType: string };
+export type { DocumentBlock } from "../documents.ts";
 
 /**
  * A skill a user message invokes (host/skill.ts). `command`: what the person
@@ -49,10 +51,33 @@ export type Capabilities = {
   fork: boolean;
   /** The current model takes images. */
   images: boolean;
+  /** PDFs go to the agent as documents, not only as their path (protocol.md v3.8). */
+  documents?: boolean;
   /** usage.cost is meaningful. */
   cost: boolean;
   /** A TUI hand-off exists. */
   tui: boolean;
+  /** A `!command` runs as the person's shell command (`shell`). */
+  shell?: boolean;
+  /** Background tasks are reported (`background` events) and can be stopped (`stopTask`). */
+  background?: boolean;
+};
+
+/**
+ * Work the agent left running: a shell started in the background, a monitor,
+ * a background subagent. `awaited`: the agent waits on it before it finishes.
+ * `callId`: the tool call that started it, when known.
+ */
+export type BackgroundTask = {
+  id: string;
+  kind: "subagent" | "command" | "monitor" | "background_task";
+  description?: string;
+  command?: string;
+  awaited?: boolean;
+  startedAt?: number;
+  callId?: string;
+  /** `taskOutput` can read its output. */
+  output?: boolean;
 };
 
 // ---------------------------------------------------------------- asks
@@ -157,7 +182,8 @@ export type NormalizedEvent = Common &
     | { type: "tool_call_delta"; index: number; delta: string }
     /** The call is complete; not running yet. */
     | { type: "tool_call"; index?: number; callId: string; name: string; args: unknown }
-    | { type: "tool_started"; callId: string; name: string; args?: unknown }
+    /** `shell`: a `!command` the person ran, not the agent's call. */
+    | { type: "tool_started"; callId: string; name: string; args?: unknown; shell?: true }
     /** `output` is the whole output so far, not a delta. */
     | { type: "tool_progress"; callId: string; name: string; args?: unknown; output?: string }
     /**
@@ -166,13 +192,18 @@ export type NormalizedEvent = Common &
      * by a rule. `lostBytes`: the result was too large to receive.
      */
     | {
-        type: "tool_ended"; callId: string; name: string; args?: unknown; isError: boolean; declined?: boolean;
+        type: "tool_ended"; callId: string; name: string; args?: unknown; isError: boolean; declined?: boolean; shell?: true;
         output: string; images?: ImageBlock[]; result?: unknown; durationMs?: number; lostBytes?: number;
       }
     /** The agent's plan: it replaces the chat's plan. No steps: the plan is gone. */
     | { type: "plan"; parent?: undefined; explanation?: string; steps: PlanStep[] }
     /** A subagent's plan: a card in the group of its `parent`, replaced in place per `key`. */
     | { type: "subagent_plan"; key: string; parent: string; explanation?: string; steps: PlanStep[] }
+    /** A plan the agent proposes (Claude Code's ExitPlanMode, Codex's plan item): a card that stays, replaced in place per `key`. */
+    | { type: "proposed_plan"; key: string; text: string; streaming?: boolean }
+
+    /** Every task the agent has running in the background now; it replaces the last list. */
+    | { type: "background"; tasks: BackgroundTask[] }
 
     // ---- asks
     | { type: "ask"; ask: Ask }
@@ -201,10 +232,22 @@ export type NormalizedEvent = Common &
     | { type: "retry"; phase: "start"; attempt: number; maxAttempts: number | null; delayMs: number; error: string }
     | { type: "retry"; phase: "end"; success: boolean; attempt: number | null; error?: string }
 
+    // ---- usage limits (host/limits.ts)
+    /** The account's limit windows as the agent reports them; each replaces the one with its id. */
+    | { type: "usage_limits"; windows: LimitWindow[] }
+    /** The current run hit a usage limit; `resetAt` (epoch ms) when it lifts, null when unknown. */
+    | { type: "limit_reached"; resetAt: number | null }
+
     // ---- lifecycle
     /** The agent process is gone. Reported once; not after `dispose`. */
     | { type: "exited"; code: number | null; signal: string | null; stderrTail: string; spawnError?: string; command?: string }
   );
+
+/**
+ * One usage-limit window of the account (T3 Code's ServerProviderUsageWindow).
+ * `usedPercent` 0–100; `resetsAt` epoch ms; `windowDurationMins` gives the pace.
+ */
+export type LimitWindow = { id: string; kind: "session" | "weekly" | "monthly"; label: string; usedPercent: number; windowDurationMins?: number; resetsAt?: number };
 
 export type EventOf<T extends NormalizedEvent["type"]> = Extract<NormalizedEvent, { type: T }>;
 
@@ -294,7 +337,8 @@ export interface ProviderAdapter {
 
   // ---- turns
   /** `id`: the host's id for this message; the adapter puts it on the message's echo (`user_message.clientId`) and queue entries. */
-  prompt(p: { id: string; text: string; images: ImageBlock[]; mode: PromptMode; busy: boolean }): Promise<{ disposition: Disposition }>;
+  /** `documents`: PDFs for an agent whose capabilities say `documents`; their path lines are already in `text`. */
+  prompt(p: { id: string; text: string; images: ImageBlock[]; documents?: DocumentBlock[]; mode: PromptMode; busy: boolean }): Promise<{ disposition: Disposition }>;
   /** Drops queued messages and returns their text (for the composer). Called before `abort`. */
   clearQueue(): Promise<string[]>;
   /**
@@ -308,6 +352,19 @@ export interface ProviderAdapter {
   abort(): void;
   answer(askId: string, answer: AskAnswer): void;
 
+  // ---- the person's shell and the agent's background work (optional, with `capabilities.shell` / `background`)
+  /**
+   * Runs a `!command` in the session's folder. `id` is the callId of its
+   * `tool_started`/`tool_ended` events (`shell: true`). Resolves once the agent took it.
+   */
+  shell?(p: { id: string; command: string }): Promise<void>;
+  /** A shell command sent while idle is a run of its own (Codex: a turn), so the core expects one. */
+  readonly shellRun?: boolean;
+  /** Stops one background task. */
+  stopTask?(id: string): Promise<void>;
+  /** The end of a background task's output. */
+  taskOutput?(id: string): Promise<{ text: string; truncated: boolean }>;
+
   // ---- queries
   /** The normalized events that rebuild the current session's timeline. */
   history(): Promise<NormalizedEvent[]>;
@@ -317,6 +374,8 @@ export interface ProviderAdapter {
    */
   readonly sessions: SessionSource;
   listModels(): Promise<AgentModel[]>;
+  /** Optional: asks the agent for the account's usage limits now; they arrive as a `usage_limits` event. */
+  refreshLimits?(): Promise<void>;
   commands(): Promise<AgentCommand[]>;
   usage(): Promise<UsageInfo>;
   /**

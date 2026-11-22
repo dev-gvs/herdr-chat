@@ -64,6 +64,7 @@ Text can use these placeholders: `{prompt}`, `{steers}` (the steers folded in so
   - `"background": true`: the call answers `async_launched` at once and the turn goes on. The nested steps run alongside it, and the turn's `result` waits for them.
   - `"background": "outlives"`: the same, but the turn's `result` doesn't wait: the steps go on into the next turns.
 - `{ "todos": [{ "content", "status", "activeForm" }] }`: a `TodoWrite` call.
+- `{ "bgTask": { "id", "tool": "Bash"|"Monitor", "command", "description", "lines", "everyMs", "type", "forever" } }`: a call that leaves a shell running in the background (`run_in_background`). It emits `background_tasks_changed` and `task_started`, then appends a line to the task's output every `everyMs`; it ends (`task_notification`, a new set) after the last line, unless `"forever"`. `get_task_output` reads it and `stop_task` ends it (`task_updated` killed, `task_notification` stopped). A background subagent (`"background": true | "outlives"`) is in the set too.
 
 **Asks**
 - `{ "question": { "questions": [...] } }`: `AskUserQuestion` through `can_use_tool`.
@@ -72,7 +73,7 @@ Text can use these placeholders: `{prompt}`, `{steers}` (the steers folded in so
 **Errors and notices**
 - `{ "apiError": "authentication_failed", "text": "…" }`: a synthetic error message and an `is_error` result.
 - `{ "retry": { "attempt", "max", "delayMs", "error" } }`: `api_retry`.
-- `{ "notice": "…" }`, `{ "rateLimit": "rejected" }`.
+- `{ "notice": "…" }`, `{ "rateLimit": "rejected", "info": {…} }`: a `rate_limit_event` for the five-hour window resetting in an hour (`"resetsIn"`: seconds); `info` adds to or overrides its `rate_limit_info` (`utilization`, `resetsAt`, `unifiedWindows`…).
 - `{ "emit": record }`: writes the record as is (with the session id and uuid), for records no other step makes.
 
 **Failures and other runs**
@@ -90,7 +91,8 @@ Text can use these placeholders: `{prompt}`, `{steers}` (the steers folded in so
   - `/compact [instructions]`: `status compacting`, `compact_boundary`, and a summary record on disk.
   - `/context` and `/cost`: a `<synthetic>` assistant message, an echo of `<command-name>`, and `result.local_command`.
   - `/theme`: "isn't available in this environment".
-- **Other control requests it answers:** `initialize`, `set_model`, `set_permission_mode` (+ `status`), `apply_flag_settings`, `get_context_usage`, `rename_session` (+ `session_title_changed`, `custom-title` on disk), `get_task_output`, `list_models` and `cancel_async_message` (drops a queued message of either priority, `{cancelled: false}` once it started). Anything else gets `subtype: "error"`.
+- **`bash_command`** (stdin, the person's `!command`): `command_lifecycle` started and completed, a `<bash-input>` replay row, then it really runs the command with `/bin/sh -c` in its cwd and replays `<bash-stdout>…</bash-stdout><bash-stderr>…</bash-stderr>` (`<bash-exit-code>` when not 0). No turn.
+- **Other control requests it answers:** `initialize`, `set_model`, `set_permission_mode` (+ `status`), `apply_flag_settings`, `get_context_usage`, `rename_session` (+ `session_title_changed`, `custom-title` on disk), `get_task_output`, `stop_task`, `list_models`, `cancel_async_message` (drops a queued message of either priority, `{cancelled: false}` once it started) and `get_usage` (the scenario's `"usage"`, the CLI's answer as is; without it an error, as an API-key account's probe that fails). Anything else gets `subtype: "error"`.
 
 ## Replay mode
 

@@ -1,0 +1,2805 @@
+{
+ "history": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Why does the group open by itself? Look at defaultOpen"
+    }
+   ],
+   "timestamp": 1700000000000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "`defaultOpen` returns true when any item in the group has status `error` or `declined`, and both `cards.js` and `main.js` fall back to it when you haven't toggled the group.\n\nUpstream t3code has no defaultOpen: every group reads only the set of groups you expanded."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000000000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 0: what next?"
+    }
+   ],
+   "timestamp": 1700000100000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 0 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000100000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 1: what next?"
+    }
+   ],
+   "timestamp": 1700000101000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 1 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000101000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 2: what next?"
+    }
+   ],
+   "timestamp": 1700000102000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 2 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000102000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 3: what next?"
+    }
+   ],
+   "timestamp": 1700000103000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 3 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000103000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 4: what next?"
+    }
+   ],
+   "timestamp": 1700000104000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 4 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000104000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 5: what next?"
+    }
+   ],
+   "timestamp": 1700000105000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 5 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000105000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 6: what next?"
+    }
+   ],
+   "timestamp": 1700000106000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 6 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000106000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 7: what next?"
+    }
+   ],
+   "timestamp": 1700000107000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 7 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000107000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 8: what next?"
+    }
+   ],
+   "timestamp": 1700000108000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 8 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000108000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 9: what next?"
+    }
+   ],
+   "timestamp": 1700000109000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 9 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000109000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 10: what next?"
+    }
+   ],
+   "timestamp": 1700000110000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 10 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000110000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 11: what next?"
+    }
+   ],
+   "timestamp": 1700000111000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 11 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000111000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 12: what next?"
+    }
+   ],
+   "timestamp": 1700000112000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 12 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000112000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 13: what next?"
+    }
+   ],
+   "timestamp": 1700000113000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 13 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000113000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 14: what next?"
+    }
+   ],
+   "timestamp": 1700000114000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 14 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000114000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 15: what next?"
+    }
+   ],
+   "timestamp": 1700000115000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 15 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000115000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 16: what next?"
+    }
+   ],
+   "timestamp": 1700000116000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 16 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000116000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 17: what next?"
+    }
+   ],
+   "timestamp": 1700000117000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 17 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000117000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 18: what next?"
+    }
+   ],
+   "timestamp": 1700000118000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 18 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000118000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 19: what next?"
+    }
+   ],
+   "timestamp": 1700000119000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 19 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000119000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 20: what next?"
+    }
+   ],
+   "timestamp": 1700000120000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 20 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000120000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 21: what next?"
+    }
+   ],
+   "timestamp": 1700000121000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 21 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000121000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 22: what next?"
+    }
+   ],
+   "timestamp": 1700000122000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 22 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000122000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 23: what next?"
+    }
+   ],
+   "timestamp": 1700000123000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 23 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000123000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 24: what next?"
+    }
+   ],
+   "timestamp": 1700000124000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 24 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000124000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 25: what next?"
+    }
+   ],
+   "timestamp": 1700000125000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 25 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000125000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 26: what next?"
+    }
+   ],
+   "timestamp": 1700000126000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 26 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000126000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 27: what next?"
+    }
+   ],
+   "timestamp": 1700000127000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 27 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000127000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 28: what next?"
+    }
+   ],
+   "timestamp": 1700000128000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 28 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000128000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 29: what next?"
+    }
+   ],
+   "timestamp": 1700000129000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 29 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000129000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 30: what next?"
+    }
+   ],
+   "timestamp": 1700000130000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 30 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000130000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 31: what next?"
+    }
+   ],
+   "timestamp": 1700000131000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 31 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000131000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 32: what next?"
+    }
+   ],
+   "timestamp": 1700000132000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 32 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000132000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 33: what next?"
+    }
+   ],
+   "timestamp": 1700000133000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 33 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000133000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 34: what next?"
+    }
+   ],
+   "timestamp": 1700000134000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 34 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000134000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 35: what next?"
+    }
+   ],
+   "timestamp": 1700000135000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 35 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000135000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 36: what next?"
+    }
+   ],
+   "timestamp": 1700000136000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 36 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000136000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 37: what next?"
+    }
+   ],
+   "timestamp": 1700000137000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 37 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000137000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 38: what next?"
+    }
+   ],
+   "timestamp": 1700000138000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 38 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000138000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 39: what next?"
+    }
+   ],
+   "timestamp": 1700000139000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 39 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000139000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 40: what next?"
+    }
+   ],
+   "timestamp": 1700000140000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 40 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000140000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 41: what next?"
+    }
+   ],
+   "timestamp": 1700000141000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 41 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000141000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 42: what next?"
+    }
+   ],
+   "timestamp": 1700000142000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 42 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000142000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 43: what next?"
+    }
+   ],
+   "timestamp": 1700000143000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 43 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000143000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 44: what next?"
+    }
+   ],
+   "timestamp": 1700000144000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 44 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000144000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 45: what next?"
+    }
+   ],
+   "timestamp": 1700000145000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 45 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000145000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 46: what next?"
+    }
+   ],
+   "timestamp": 1700000146000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 46 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000146000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 47: what next?"
+    }
+   ],
+   "timestamp": 1700000147000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 47 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000147000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 48: what next?"
+    }
+   ],
+   "timestamp": 1700000148000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 48 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000148000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 49: what next?"
+    }
+   ],
+   "timestamp": 1700000149000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 49 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000149000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 50: what next?"
+    }
+   ],
+   "timestamp": 1700000150000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 50 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000150000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 51: what next?"
+    }
+   ],
+   "timestamp": 1700000151000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 51 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000151000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 52: what next?"
+    }
+   ],
+   "timestamp": 1700000152000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 52 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000152000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 53: what next?"
+    }
+   ],
+   "timestamp": 1700000153000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 53 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000153000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 54: what next?"
+    }
+   ],
+   "timestamp": 1700000154000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 54 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000154000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 55: what next?"
+    }
+   ],
+   "timestamp": 1700000155000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 55 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000155000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 56: what next?"
+    }
+   ],
+   "timestamp": 1700000156000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 56 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000156000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 57: what next?"
+    }
+   ],
+   "timestamp": 1700000157000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 57 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000157000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 58: what next?"
+    }
+   ],
+   "timestamp": 1700000158000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 58 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000158000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 59: what next?"
+    }
+   ],
+   "timestamp": 1700000159000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 59 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000159000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 60: what next?"
+    }
+   ],
+   "timestamp": 1700000160000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 60 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000160000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 61: what next?"
+    }
+   ],
+   "timestamp": 1700000161000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 61 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000161000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 62: what next?"
+    }
+   ],
+   "timestamp": 1700000162000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 62 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000162000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 63: what next?"
+    }
+   ],
+   "timestamp": 1700000163000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 63 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000163000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 64: what next?"
+    }
+   ],
+   "timestamp": 1700000164000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 64 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000164000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 65: what next?"
+    }
+   ],
+   "timestamp": 1700000165000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 65 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000165000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 66: what next?"
+    }
+   ],
+   "timestamp": 1700000166000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 66 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000166000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 67: what next?"
+    }
+   ],
+   "timestamp": 1700000167000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 67 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000167000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 68: what next?"
+    }
+   ],
+   "timestamp": 1700000168000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 68 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000168000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 69: what next?"
+    }
+   ],
+   "timestamp": 1700000169000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 69 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000169000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 70: what next?"
+    }
+   ],
+   "timestamp": 1700000170000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 70 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000170000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 71: what next?"
+    }
+   ],
+   "timestamp": 1700000171000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 71 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000171000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 72: what next?"
+    }
+   ],
+   "timestamp": 1700000172000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 72 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000172000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 73: what next?"
+    }
+   ],
+   "timestamp": 1700000173000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 73 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000173000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 74: what next?"
+    }
+   ],
+   "timestamp": 1700000174000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 74 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000174000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 75: what next?"
+    }
+   ],
+   "timestamp": 1700000175000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 75 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000175000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 76: what next?"
+    }
+   ],
+   "timestamp": 1700000176000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 76 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000176000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 77: what next?"
+    }
+   ],
+   "timestamp": 1700000177000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 77 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000177000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 78: what next?"
+    }
+   ],
+   "timestamp": 1700000178000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 78 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000178000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 79: what next?"
+    }
+   ],
+   "timestamp": 1700000179000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 79 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000179000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 80: what next?"
+    }
+   ],
+   "timestamp": 1700000180000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 80 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000180000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 81: what next?"
+    }
+   ],
+   "timestamp": 1700000181000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 81 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000181000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 82: what next?"
+    }
+   ],
+   "timestamp": 1700000182000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 82 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000182000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 83: what next?"
+    }
+   ],
+   "timestamp": 1700000183000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 83 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000183000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 84: what next?"
+    }
+   ],
+   "timestamp": 1700000184000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 84 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000184000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 85: what next?"
+    }
+   ],
+   "timestamp": 1700000185000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 85 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000185000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 86: what next?"
+    }
+   ],
+   "timestamp": 1700000186000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 86 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000186000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 87: what next?"
+    }
+   ],
+   "timestamp": 1700000187000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 87 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000187000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 88: what next?"
+    }
+   ],
+   "timestamp": 1700000188000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 88 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000188000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 89: what next?"
+    }
+   ],
+   "timestamp": 1700000189000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 89 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000189000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 90: what next?"
+    }
+   ],
+   "timestamp": 1700000190000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 90 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000190000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 91: what next?"
+    }
+   ],
+   "timestamp": 1700000191000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 91 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000191000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 92: what next?"
+    }
+   ],
+   "timestamp": 1700000192000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 92 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000192000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 93: what next?"
+    }
+   ],
+   "timestamp": 1700000193000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 93 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000193000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 94: what next?"
+    }
+   ],
+   "timestamp": 1700000194000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 94 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000194000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 95: what next?"
+    }
+   ],
+   "timestamp": 1700000195000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 95 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000195000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 96: what next?"
+    }
+   ],
+   "timestamp": 1700000196000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 96 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000196000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 97: what next?"
+    }
+   ],
+   "timestamp": 1700000197000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 97 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000197000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 98: what next?"
+    }
+   ],
+   "timestamp": 1700000198000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 98 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000198000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 99: what next?"
+    }
+   ],
+   "timestamp": 1700000199000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 99 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000199000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 100: what next?"
+    }
+   ],
+   "timestamp": 1700000200000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 100 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000200000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 101: what next?"
+    }
+   ],
+   "timestamp": 1700000201000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 101 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000201000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 102: what next?"
+    }
+   ],
+   "timestamp": 1700000202000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 102 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000202000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 103: what next?"
+    }
+   ],
+   "timestamp": 1700000203000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 103 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000203000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 104: what next?"
+    }
+   ],
+   "timestamp": 1700000204000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 104 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000204000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 105: what next?"
+    }
+   ],
+   "timestamp": 1700000205000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 105 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000205000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 106: what next?"
+    }
+   ],
+   "timestamp": 1700000206000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 106 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000206000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 107: what next?"
+    }
+   ],
+   "timestamp": 1700000207000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 107 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000207000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 108: what next?"
+    }
+   ],
+   "timestamp": 1700000208000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 108 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000208000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 109: what next?"
+    }
+   ],
+   "timestamp": 1700000209000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "Step 109 is done. Nothing else to report for this one, the next step follows."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000209000
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Show the fix"
+    }
+   ],
+   "timestamp": 1700000300000
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "text",
+     "text": "There are two ways to fix it. Either drop `defaultOpen` entirely, or keep it for declined approvals only, since a declined call needs your answer, and close groups that only failed.\n\n```js\nconst defaultOpen = (g) => g.items.some((i) => i.status === \"declined\");\n```\n\nThe second keeps defaultOpen small."
+    }
+   ],
+   "api": "x",
+   "provider": "anthropic",
+   "model": "claude-haiku-4-5",
+   "usage": {},
+   "stopReason": "stop",
+   "timestamp": 1700000300000
+  }
+ ],
+ "historyAlways": true
+}

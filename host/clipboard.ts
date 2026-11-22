@@ -2,6 +2,7 @@
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, statSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, extname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { imageSize } from "./imagesize.ts";
@@ -27,6 +28,24 @@ export function clipboardImage(path: string): Promise<string | null> {
       } else resolve(path);
     });
   });
+}
+
+/** The file a file manager copied (its first, when several): an absolute path, or null. */
+export async function clipboardFile(): Promise<string | null> {
+  let out: string | null = null;
+  if (process.platform === "darwin") out = await run("osascript", ["-e", "POSIX path of (the clipboard as «class furl»)"]);
+  else if (process.platform === "linux") {
+    const list = (process.env.WAYLAND_DISPLAY ? await run("wl-paste", ["--no-newline", "--type", "text/uri-list"]) : null)
+      ?? (process.env.DISPLAY ? await run("xclip", ["-selection", "clipboard", "-target", "text/uri-list", "-out"]) : null);
+    const uri = list?.split(/\r?\n/).find((l) => l.startsWith("file://"));
+    if (uri) {
+      try {
+        out = fileURLToPath(uri);
+      } catch {}
+    }
+  }
+  const p = out?.trim();
+  return p && p.startsWith("/") && existsSync(p) ? p : null;
 }
 
 function pngFrom(cmd: string, args: string[]): Promise<Buffer | null> {

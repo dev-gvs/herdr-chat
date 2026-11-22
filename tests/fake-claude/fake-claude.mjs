@@ -7,6 +7,7 @@ import { readFileSync, appendFileSync, existsSync, mkdirSync, realpathSync, writ
 import { randomUUID } from "node:crypto";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
+import { execFile } from "node:child_process";
 
 const VERSION = "2.1.303";
 const argv = process.argv.slice(2);
@@ -325,6 +326,65 @@ async function runTool(step, ctx) {
   foldSteers(ctx);
 }
 
+// ---------- background tasks (background_tasks_changed is the whole live set) ----------
+const bgLive = new Map(); // task_id -> { task_type, description, timer, tool_use_id }
+function bgChanged() {
+  out({ type: "system", subtype: "background_tasks_changed", tasks: [...bgLive].map(([task_id, t]) => ({ task_id, task_type: t.task_type, description: t.description })), ...base() });
+}
+function bgEnd(taskId, status) {
+  const t = bgLive.get(taskId);
+  if (!t) return false;
+  clearTimeout(t.timer);
+  bgLive.delete(taskId);
+  if (status === "stopped") out({ type: "system", subtype: "task_updated", task_id: taskId, patch: { status: "killed", end_time: Date.now() }, ...base() });
+  out({ type: "system", subtype: "task_notification", task_id: taskId, tool_use_id: t.tool_use_id, status, summary: t.description, ...base() });
+  bgChanged();
+  return true;
+}
+/** `bgTask: {tool?: "Bash"|"Monitor", description, command, lines, everyMs, type?}`: a shell left running after its call returns. */
+async function runBgTask(b, ctx) {
+  const tool = b.tool ?? "Bash";
+  const input = { command: b.command ?? "sleep 60", description: b.description ?? "Background task", ...(tool === "Bash" ? { run_in_background: true } : {}) };
+  const id = await toolUseBlock(tool, input);
+  closeMessage("tool_use");
+  const taskId = b.id ?? `bbg${++msgIndex}`;
+  const t = { output: "", done: false };
+  tasks.set(taskId, t);
+  const live = { task_type: b.type ?? "local_bash", description: input.description, tool_use_id: id, timer: null };
+  bgLive.set(taskId, live);
+  bgChanged();
+  out({ type: "system", subtype: "task_started", task_id: taskId, tool_use_id: id, description: input.description, is_backgrounded: true, task_type: live.task_type, ...base() });
+  toolResult(id, `Command running in background with ID: ${taskId}.`, false, { stdout: "", stderr: "", interrupted: false, backgroundTaskId: taskId }, { permission_decision: { decision: "accept", source: "config" } });
+  const lines = [...(b.lines ?? [])];
+  const next = () => {
+    if (!lines.length) {
+      if (!b.forever) bgEnd(taskId, "completed");
+      return;
+    }
+    t.output += lines.shift() + "\n";
+    live.timer = setTimeout(next, (b.everyMs ?? 300) / SPEED);
+  };
+  live.timer = setTimeout(next, (b.everyMs ?? 300) / SPEED);
+}
+
+// ---------- the person's `!command` (bash_command: beside the conversation, no turn) ----------
+const escXml = (x) => x.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function bashCommand(rec) {
+  const cmd = String(rec.command ?? "");
+  lifecycle(rec.uuid, "started");
+  lifecycle(rec.uuid, "completed");
+  if (!cmd.trim()) {
+    out({ type: "user", message: { role: "user", content: "<bash-stderr>Not run: the command is empty.</bash-stderr>" }, parent_tool_use_id: null, ...base(), timestamp: now(), isReplay: true });
+    return;
+  }
+  out({ type: "user", message: { role: "user", content: `<bash-input>${escXml(cmd)}</bash-input>` }, parent_tool_use_id: null, ...base(), timestamp: now(), isReplay: true });
+  execFile("/bin/sh", ["-c", cmd], { cwd: process.cwd() }, (err, stdout, stderr) => {
+    const code = err ? (typeof err.code === "number" ? err.code : 1) : 0;
+    const exit = code ? `<bash-exit-code>${code}</bash-exit-code>` : "";
+    out({ type: "user", message: { role: "user", content: `<bash-stdout>${escXml(stdout.replace(/\n$/, ""))}</bash-stdout><bash-stderr>${escXml(stderr.replace(/\n$/, ""))}</bash-stderr>${exit}` }, parent_tool_use_id: null, ...base(), timestamp: now(), isReplay: true });
+  });
+}
+
 async function runSubagent(step, ctx) {
   const s = step.subagent;
   const input = { description: s.description ?? "Subagent", prompt: s.prompt ?? "Do the thing", subagent_type: s.type ?? "general-purpose" };
@@ -338,7 +398,14 @@ async function runSubagent(step, ctx) {
   const accept = { permission_decision: { decision: "accept", source: "config" } };
   if (s.background) {
     toolResult(id, `Async agent launched successfully.\nagentId: ${agentId}`, false, { isAsync: true, status: "async_launched", agentId, description: input.description, prompt: input.prompt, outputFile: "" }, accept);
-    const run = subagentSteps(s, id, agentId, agentFile).then(() => out({ type: "system", subtype: "task_notification", task_id: agentId, tool_use_id: id, status: "completed", summary: s.report ?? "Done.", ...base() }));
+    bgLive.set(agentId, { task_type: "local_agent", description: input.description, tool_use_id: id, timer: null });
+    bgChanged();
+    const run = subagentSteps(s, id, agentId, agentFile).then(() => {
+      if (!bgLive.has(agentId)) return; // stopped
+      bgLive.delete(agentId);
+      out({ type: "system", subtype: "task_notification", task_id: agentId, tool_use_id: id, status: "completed", summary: s.report ?? "Done.", ...base() });
+      bgChanged();
+    });
     if (s.background !== "outlives") ctx.background.push(run);
     return;
   }
@@ -528,6 +595,7 @@ async function turnBody(first, ctx) {
         ctx.lastText = t;
       } else if (step.tool) await runTool(step, ctx);
       else if (step.subagent) await runSubagent(step, ctx);
+      else if (step.bgTask) await runBgTask(step.bgTask, ctx);
       else if (step.question) await runQuestion(step, ctx);
       else if (step.plan) await runPlan(step);
       else if (step.todos) await runTool({ tool: "TodoWrite", input: { todos: step.todos }, ask: false, result: { content: "Todos have been modified successfully.", tool_use_result: { oldTodos: [], newTodos: step.todos } } }, ctx);
@@ -536,7 +604,7 @@ async function turnBody(first, ctx) {
         await sleep(step.retry.delayMs ?? 500);
       } else if (step.emit) out({ ...step.emit, ...base() });
       else if (step.notice) out({ type: "system", subtype: "notification", key: "n", text: step.notice, priority: step.priority ?? "low", ...base() });
-      else if (step.rateLimit) out({ type: "rate_limit_event", rate_limit_info: { status: step.rateLimit, rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + 3600 }, ...base() });
+      else if (step.rateLimit) out({ type: "rate_limit_event", rate_limit_info: { status: step.rateLimit, rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + (step.resetsIn ?? 3600), ...step.info }, ...base() });
       else if (step.apiError) {
         closeMessage("end_turn");
         out({ type: "assistant", message: { id: uuid(), model: "<synthetic>", role: "assistant", content: [{ type: "text", text: step.text ?? "API Error: " + step.apiError }] }, error: step.apiError, parent_tool_use_id: null, ...base() });
@@ -697,6 +765,11 @@ async function control(rec) {
     }
     case "list_models":
       return ok({ models: MODELS });
+    case "stop_task":
+      if (!bgEnd(request.task_id, "stopped")) return fail(`No task found with ID: ${request.task_id}`);
+      return ok();
+    case "get_usage":
+      return scenario.usage ? ok(scenario.usage) : fail("Unsupported control request subtype: get_usage");
     case "cancel_async_message": {
       // "Drops a pending async user message from the command queue by uuid. No-op if already dequeued" (sdk.d.ts): either priority.
       let found = false;
@@ -732,6 +805,7 @@ process.stdin.on("data", (chunk) => {
     }
     log(rec);
     if (rec.type === "control_request") void control(rec);
+    else if (rec.type === "bash_command") bashCommand(rec);
     else if (rec.type === "control_response") {
       const w = waiting.get(rec.response?.request_id);
       // The CLI echoes the answers it gets (with --replay-user-messages).

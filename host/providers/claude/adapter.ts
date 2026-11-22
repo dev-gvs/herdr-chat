@@ -16,6 +16,10 @@ import type {
   AgentCommand, AgentModel, SessionSource, UsageInfo, PromptMode, Disposition, PermissionMode, PermissionChoice, ForkPoint, Question,
 } from "../types.ts";
 import { CLAUDE_TOOLS } from "./tools.ts";
+import { DocumentBudget, type DocumentBlock } from "../../documents.ts";
+import { ClaudeShell } from "./shell.ts";
+import { ClaudeBackground } from "./background.ts";
+import { usageWindows } from "./limits.ts";
 
 type Rec = Record<string, any>;
 
@@ -47,12 +51,16 @@ export class ClaudeAdapter implements ProviderAdapter {
   readonly tools = CLAUDE_TOOLS;
   readonly capabilities: Capabilities = {
     steer: true, followUp: true, thinkingLevels: EFFORT_LEVELS, permissions: true, permissionModes: CLAUDE_PERMISSION_MODES,
-    extensionUi: false, compact: true, compactInstructions: true, rename: true, fork: true, images: true, cost: true, tui: true,
+    extensionUi: false, compact: true, compactInstructions: true, rename: true, fork: true, images: true, cost: true, tui: true, documents: true,
+    shell: true, background: true,
   };
   private opts: AdapterOptions;
   private proc: ClaudeProcess | null = null;
   private host: AdapterHost | null = null;
   private mapper = new ClaudeMapper();
+  private documents = new DocumentBudget();
+  private shellRuns = new ClaudeShell();
+  private bg = new ClaudeBackground();
   private mcpReported = new Set<string>();
   private sessionId: string | null = null;
   private file: string | null = null;
@@ -115,7 +123,10 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   async start(session: string | null, host: AdapterHost): Promise<StartInfo> {
     this.host = host;
+    if (session === null || session !== this.file) this.documents.reset();
     this.mapper = new ClaudeMapper();
+    this.shellRuns.reset();
+    this.emit(this.bg.reset());
     this.mapper.permissionMode = this.permissionMode;
     let id: string;
     let resume = false;
@@ -189,6 +200,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     } else this.emit({ type: "permission_mode", mode: this.permissionMode });
     this.emitModel();
     if (this.effort) this.emit({ type: "thinking", level: this.effort });
+    this.refreshLimits().catch((e) => host.log(`get_usage failed: ${e instanceof Error ? e.message : e}`));
     const other = liveHolder(id, p.pid);
     if (other) this.emit({ type: "notice", level: "warning", source: "host", text: `This session is also open in another Claude Code process (pid ${other.pid}${other.kind ? `, ${other.kind}` : ""}). Two writers on one session can lose turns.` });
     return { streaming: false, hasHistory: Boolean(fork) || (resume && hasMessages(this.file)) };
@@ -222,6 +234,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (!p) return;
     this.proc = null;
     this.stopTimers();
+    for (const ev of this.shellRuns.reset()) this.emit(ev);
     this.costBase += this.mapper.totalCost;
     this.mapper.totalCost = 0;
     await p.stop();
@@ -288,6 +301,15 @@ export class ClaudeAdapter implements ProviderAdapter {
       case "system":
         this.onSystem(rec);
         break;
+      case "user": {
+        const c = rec.message?.content;
+        const shell = rec.isReplay && typeof c === "string" ? this.shellRuns.onReplay(c) : null;
+        if (shell) {
+          for (const ev of shell) this.emit(ev);
+          return;
+        }
+        break;
+      }
     }
     const before = this.mapper.running;
     for (const ev of this.mapper.map(rec)) this.forward(ev);
@@ -311,13 +333,15 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   private forward(ev: NormalizedEvent): void {
     if (ev.type === "tool_ended") {
-      this.stopTask(ev.callId);
+      this.stopPolling(ev.callId);
       const live = this.liveOutput.get(ev.callId);
       this.liveOutput.delete(ev.callId);
       // An interrupted Bash ends with only the CLI's rejection: keep the output the card showed above it, as Pi and Codex do.
       if (live && this.mapper.aborting && !ev.output.includes(live)) ev = { ...ev, output: `${live.replace(/\n?$/, "\n")}${ev.output}` };
     }
+    if (ev.type === "compaction" && ev.phase === "start") this.documents.compactionStarted();
     if (ev.type === "compaction" && ev.phase === "end") {
+      this.documents.compactionEnded(ev.outcome === "done");
       this.mapper.compactOwn = false;
       const w = this.compactWaiter;
       this.compactWaiter = null;
@@ -330,6 +354,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   private onSystem(rec: Rec): void {
+    const bg = this.bg.onSystem(rec, (id) => this.mapper.toolNames.get(id));
+    if (bg) this.emit(bg);
     switch (rec.subtype) {
       case "init": {
         if (typeof rec.model === "string" && rec.model !== this.mapper.initModel) {
@@ -381,7 +407,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.tasks.set(taskId, { callId, name, timer });
   }
 
-  private stopTask(callId: string): void {
+  private stopPolling(callId: string): void {
     for (const [id, t] of this.tasks) {
       if (t.callId !== callId) continue;
       clearInterval(t.timer);
@@ -495,14 +521,17 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   // ---------------------------------------------------------------- commands
 
-  async prompt(p: { id: string; text: string; images: ImageBlock[]; mode: PromptMode; busy: boolean }): Promise<{ disposition: Disposition }> {
+  async prompt(p: { id: string; text: string; images: ImageBlock[]; documents?: DocumentBlock[]; mode: PromptMode; busy: boolean }): Promise<{ disposition: Disposition }> {
     const proc = this.require();
     const uuid = p.id; // the CLI replays it on the echo
     // The CLI's default priority sits behind a feature flag: always set it.
     const priority: Priority = p.busy && p.mode === "followUp" ? "later" : "next";
     this.mapper.sent.set(uuid, { uuid, text: p.text, images: p.images, priority, queued: p.busy, echoed: false, cancelled: false });
-    const content = p.images.length
-      ? [...p.images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.mimeType, data: i.data } })), ...(p.text ? [{ type: "text", text: p.text }] : [])]
+    const docs = this.documents.take(Buffer.byteLength(p.text), p.images.reduce((n, i) => n + i.data.length, 0), p.documents ?? []);
+    const shell = this.shellRuns.take().map((text) => ({ type: "text", text }));
+    const content = p.images.length || docs.length || shell.length
+      ? [...shell, ...docs.map((d) => ({ type: "document", source: { type: "base64", media_type: d.mimeType, data: d.data } })),
+        ...p.images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.mimeType, data: i.data } })), ...(p.text ? [{ type: "text", text: p.text }] : [])]
       : p.text;
     if (!proc.write({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, uuid, priority })) throw new Error("Claude Code is not running");
     if (p.busy) this.emit(this.mapper.queueEvent());
@@ -557,6 +586,21 @@ export class ClaudeAdapter implements ProviderAdapter {
     }, INTERRUPT_MS());
   }
 
+  async shell(p: { id: string; command: string }): Promise<void> {
+    const { record, event } = this.shellRuns.start(p.id, p.command);
+    if (!this.require().write(record)) throw new Error("Claude Code is not running");
+    this.emit(event);
+  }
+
+  async stopTask(id: string): Promise<void> {
+    await this.require().control({ subtype: "stop_task", task_id: id }, 10_000);
+  }
+
+  async taskOutput(id: string): Promise<{ text: string; truncated: boolean }> {
+    const r: Rec = await this.require().control({ subtype: "get_task_output", task_id: id }, 10_000);
+    return { text: typeof r.output === "string" ? r.output : "", truncated: r.truncated === true };
+  }
+
   async history(): Promise<NormalizedEvent[]> {
     if (this.file && existsSync(this.file)) return this.mapper.resume(historyEvents(this.file));
     if (this.forked && this.forked.file === this.file) return this.mapper.resume(historyEvents(this.forked.fromFile, this.forked.at));
@@ -591,6 +635,13 @@ export class ClaudeAdapter implements ProviderAdapter {
     const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
     const cost = this.costBase + this.mapper.totalCost;
     return { contextTokens: n(r.totalTokens), contextWindow: n(r.maxTokens), percent: n(r.percentage), cost: cost > 0 ? cost : null };
+  }
+
+  /** `get_usage`: the plan's windows, as T3 Code reads them. An API-key account has none. */
+  async refreshLimits(): Promise<void> {
+    const r: Rec = await this.require().control({ subtype: "get_usage" }, 15_000);
+    const windows = usageWindows(r);
+    if (windows?.length) this.emit({ type: "usage_limits", windows });
   }
 
   /** Claude Code's own guard: its live-process registry (~/.claude/sessions/<pid>.json). */
