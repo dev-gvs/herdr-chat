@@ -27,6 +27,13 @@ export function usageOf(u: Rec | undefined): Usage | undefined {
   return { input: n(u.input_tokens), output: n(u.output_tokens), cacheRead: n(u.cache_read_input_tokens), cacheWrite: n(u.cache_creation_input_tokens), cost: null };
 }
 
+// Claude's stream can send a delta with null or missing counts (T3 Code #40804): they mustn't wipe known ones.
+function mergeUsage(current: Rec | undefined, delta: Rec): Rec {
+  const out: Rec = { ...current };
+  for (const [k, v] of Object.entries(delta)) if (v != null && (typeof v !== "number" || (Number.isFinite(v) && v >= 0))) out[k] = v;
+  return out;
+}
+
 export function imagesOf(content: unknown): ImageBlock[] {
   if (!Array.isArray(content)) return [];
   return content
@@ -258,7 +265,7 @@ export class ClaudeMapper {
       case "message_delta": {
         if (!this.msg) return [];
         if (typeof e.delta?.stop_reason === "string") this.msg.stop = e.delta.stop_reason;
-        if (e.usage) this.msg.usage = { ...this.msg.usage, ...e.usage };
+        if (e.usage && typeof e.usage === "object") this.msg.usage = mergeUsage(this.msg.usage, e.usage);
         return [];
       }
       case "message_stop":

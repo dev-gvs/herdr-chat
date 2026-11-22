@@ -9,7 +9,7 @@ import { Timeline, toWire } from "./timeline.ts";
 import type { Item, WireItem, UserSource, ImageBlock, ToolDetail, NoticeItem, Plan } from "./timeline.ts";
 import { toSpans, toSpanLines, stripAnsi } from "./ansi.ts";
 import type { Span } from "./ansi.ts";
-import { mergeCommands, parseBuiltin, builtins } from "./commands.ts";
+import { mergeCommands, parseBuiltin, builtins, isSlashCommand } from "./commands.ts";
 import { splitSkills, typedText } from "./skill.ts";
 import type { SkillLead, SkillRef } from "./skill.ts";
 import type { Command } from "./commands.ts";
@@ -1144,7 +1144,7 @@ export class Chat {
   }
 
   /** `onRejected`: the agent refused the message after it was sent (the timeline item is gone again). */
-  async send(args: { text?: string; images?: string[]; mode?: string; source?: UserSource; from?: string; decline?: boolean }, opts: { onRejected?: () => void } = {}): Promise<{ disposition: string }> {
+  async send(args: { text?: string; images?: string[]; mode?: string; source?: UserSource; from?: string; decline?: boolean; front?: boolean }, opts: { onRejected?: () => void } = {}): Promise<{ disposition: string }> {
     const text = String(args.text ?? "");
     const imagePaths = Array.isArray(args.images) ? args.images.map(String) : [];
     if (!text.trim() && !imagePaths.length) throw new Error("Nothing to send");
@@ -1157,6 +1157,15 @@ export class Chat {
       return { disposition: "queued" };
     }
     const builtin = imagePaths.length ? null : parseBuiltin(text, this.state.commands.filter((c) => c.source === "builtin"));
+    // As T3 Code: the agent runs a command steered into a run in place of the run's task, so it
+    // waits for the run's end. The host's own commands still run at once, except /compact.
+    if (this.busy && this.adapter.alive && isSlashCommand(text, imagePaths) && (!builtin || builtin.name === "compact")) {
+      const h = { id: randomUUID(), text, images: imagePaths, ...(args.from ? { from: args.from } : {}) };
+      if (args.front) this.held.unshift(h);
+      else this.held.push(h);
+      this.publishQueue();
+      return { disposition: "queued" };
+    }
     if (builtin) {
       await this.runBuiltin(builtin.name, builtin.rest);
       // No run, so no settle sends the next follow-up (a compaction's end does).
@@ -1335,7 +1344,7 @@ export class Chat {
     if (inLane) return {};
     const m = await this.takeQueued(id);
     const args = { text: m.text, images: m.images, ...(m.from ? { from: m.from } : {}) };
-    if (to === "steer") await this.send({ ...args, mode: "steer" });
+    if (to === "steer") await this.send({ ...args, mode: "steer", front: true });
     else await this.send({ ...args, mode: "followUp" }); // held while working; sent now if the run just ended
     return {};
   }

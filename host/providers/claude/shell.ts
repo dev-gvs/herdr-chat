@@ -6,6 +6,7 @@
 // A transcript holds them that way (or, from the TUI, as rows of their own),
 // so history turns both back into shell cards.
 import type { NormalizedEvent } from "../types.ts";
+import { isLostWorkNote } from "./background.ts";
 
 /**
  * One `!command` and what it printed. `code`: null when it didn't run
@@ -44,6 +45,10 @@ export function splitShellBlocks(texts: string[]): { runs: ShellRun[]; rest: str
   const runs: ShellRun[] = [];
   let i = 0;
   while (i < texts.length) {
+    if (isLostWorkNote(texts[i]!)) {
+      i++;
+      continue;
+    }
     const command = shellInput(texts[i]!);
     if (command === null) break;
     const out = i + 1 < texts.length ? shellOutput(texts[i + 1]!) : null;

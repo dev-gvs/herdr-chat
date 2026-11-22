@@ -32,6 +32,12 @@ export class ClaudeBackground {
     return null;
   }
 
+  /** What was still running, as the note to the agent lists it: `<kind>: <label>`. */
+  running(): string[] {
+    const ev = this.event(() => undefined);
+    return ev.type === "background" ? ev.tasks.map((t) => `${t.kind}: ${t.description ?? t.id}`) : [];
+  }
+
   /** A new process: its set starts empty. */
   reset(): NormalizedEvent {
     this.live = [];
@@ -57,4 +63,27 @@ export class ClaudeBackground {
     });
     return { type: "background", tasks };
   }
+}
+
+const LOST_TAG = "background-work-lost";
+const MAX_NOTE_ENTRIES = 10;
+
+/**
+ * The text block the next prompt leads with after Claude Code died with work
+ * still running (T3 Code #40170, #30214): that work can't report back, and
+ * without being told the agent would go on waiting for it.
+ */
+export function lostWorkNote(work: string[]): string {
+  const omitted = work.length - MAX_NOTE_ENTRIES;
+  return [
+    `<${LOST_TAG}>`,
+    "Note: the agent runtime process exited, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:",
+    ...work.slice(0, MAX_NOTE_ENTRIES).map((w) => `- ${w}`),
+    ...(omitted > 0 ? [`- and ${omitted} more`] : []),
+    `</${LOST_TAG}>`,
+  ].join("\n");
+}
+
+export function isLostWorkNote(text: string): boolean {
+  return text.trimStart().startsWith(`<${LOST_TAG}>`);
 }

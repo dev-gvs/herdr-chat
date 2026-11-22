@@ -558,6 +558,12 @@ same for every provider, so remove, edit and move work alike.
   composer).
 - **Idle:** `mode: "followUp"` just sends. A held command (`/compact`, `/name …`)
   runs when its turn comes; one that answers without a run lets the next go.
+- **Commands while working (fork, from T3 Code):** a message that is only a slash
+  command (`/context all`, not `/src/a.ts`, no attachments) is held as a
+  follow-up whatever its mode, because the agent runs a steered command in place
+  of the run's task. The host's own commands still run at once, except
+  `/compact`. `queue_move` to `steer` puts such a command first among the
+  follow-ups instead.
 - **Reconnect:** the held follow-ups are in `state.queue`, so a snapshot has them.
 - **Host restart:** they live in the host's memory only and are lost, like the
   steers in the agent's queue (the agent restarts too).
@@ -752,6 +758,11 @@ It lasts past the end of the turn, and is emptied when the agent restarts or exi
 - **Claude Code:** `system/background_tasks_changed` (the whole live set, a level; nothing at startup), with `task_started` for the tool call. `local_bash` is a command (a monitor when the `Monitor` tool started it), `monitor_*` a monitor, `local_agent`/`remote_agent`/`in_process_teammate` a subagent, anything else a background task; `ambient` tasks are left out. Stop: `stop_task`. Output: `get_task_output` (shells and monitors, the last 8 KiB).
 - **Codex:** `thread/backgroundTerminals/list`, polled every 2 s while a turn runs or one is listed (`HERDR_CHAT_CODEX_BG_POLL_MS`); each is a command, its `itemId` the card. Stop: `thread/backgroundTerminals/terminate`. Output: what the command streamed (`item/commandExecution/outputDelta`, the last 64 KiB). Esc still cleans every terminal (`thread/backgroundTerminals/clean`), as before.
 - **Pi:** none.
+- **Lost work (Claude Code, from T3 Code):** when the process dies with tasks still
+  listed (not a stop the host asked for), the next prompt in the same session
+  leads with a text block `<background-work-lost>`: T3 Code's note that the work
+  was cancelled and won't report back, and a line `- <kind>: <description>` per
+  task (10 at most). History drops that block from the user message.
 
 ### Items
 

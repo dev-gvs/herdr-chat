@@ -84,6 +84,11 @@ export function mergeCommands(builtin: Command[], agentCommands: unknown): Comma
 }
 
 /** "/name rest" → {name, rest} when the name is one of the offered built-ins, else null. */
+/** A message that only invokes a slash command (`/context all`), not a path like `/src/a.ts`; T3 Code's test. */
+export function isSlashCommand(text: string, attachments: string[]): boolean {
+  return attachments.length === 0 && /^\/[\w:-]+(?:\s|$)/u.test(text.trim());
+}
+
 export function parseBuiltin(text: string, builtin: Command[]): { name: string; rest: string; command: Command } | null {
   const m = /^\/([A-Za-z][\w:-]*)(?:\s+([\s\S]*))?$/.exec(text.trim());
   if (!m) return null;

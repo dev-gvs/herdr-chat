@@ -18,7 +18,7 @@ import type {
 import { CLAUDE_TOOLS } from "./tools.ts";
 import { DocumentBudget, type DocumentBlock } from "../../documents.ts";
 import { ClaudeShell } from "./shell.ts";
-import { ClaudeBackground } from "./background.ts";
+import { ClaudeBackground, lostWorkNote } from "./background.ts";
 import { usageWindows } from "./limits.ts";
 import { asSent } from "./skills.ts";
 
@@ -62,6 +62,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   private documents = new DocumentBudget();
   private shellRuns = new ClaudeShell();
   private bg = new ClaudeBackground();
+  /** Background work the last process died with, told to the agent with the next prompt. */
+  private lostWork: string[] = [];
   private mcpReported = new Set<string>();
   private sessionId: string | null = null;
   private file: string | null = null;
@@ -124,7 +126,10 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   async start(session: string | null, host: AdapterHost): Promise<StartInfo> {
     this.host = host;
-    if (session === null || session !== this.file) this.documents.reset();
+    if (session === null || session !== this.file) {
+      this.documents.reset();
+      this.lostWork = [];
+    }
     this.mapper = new ClaudeMapper();
     this.shellRuns.reset();
     this.emit(this.bg.reset());
@@ -179,6 +184,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     p.onExit = (info) => {
       if (this.proc !== p) return;
       this.proc = null;
+      this.lostWork = this.bg.running();
       this.stopTimers();
       host.emit({ type: "exited", code: info.code, signal: info.signal, stderrTail: info.stderr, ...(info.spawnError ? { spawnError: info.spawnError } : {}), command: this.opts.command });
     };
@@ -530,7 +536,8 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.mapper.sent.set(uuid, { uuid, text: p.text, images: p.images, priority, queued: p.busy, echoed: false, cancelled: false });
     const text = asSent(p);
     const docs = this.documents.take(Buffer.byteLength(text), p.images.reduce((n, i) => n + i.data.length, 0), p.documents ?? []);
-    const shell = this.shellRuns.take().map((text) => ({ type: "text", text }));
+    const shell = [...(this.lostWork.length ? [lostWorkNote(this.lostWork)] : []), ...this.shellRuns.take()].map((text) => ({ type: "text", text }));
+    this.lostWork = [];
     const content = p.images.length || docs.length || shell.length
       ? [...shell, ...docs.map((d) => ({ type: "document", source: { type: "base64", media_type: d.mimeType, data: d.data } })),
         ...p.images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.mimeType, data: i.data } })), ...(text ? [{ type: "text", text }] : [])]
