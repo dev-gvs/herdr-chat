@@ -7,7 +7,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { exec } from "herdr";
 import { alpha, icon } from "./util.js";
-import { isMac } from "./shortcuts.js";
+import { PLATFORM } from "./platform.js";
 
 export const isPdf = (path) => /\.pdf$/i.test(path ?? "");
 
@@ -59,14 +59,14 @@ export function attachButton(t, onClick) {
 
 /** The system's viewer for a file (Preview, the desktop's default). */
 export async function openWithSystem(path) {
-  const r = await exec(isMac() ? "open" : "xdg-open", [path]);
+  const r = await exec(PLATFORM.mac ? "open" : "xdg-open", [path]);
   if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `can't open ${path}`);
 }
 
 /** The system's file dialog, several files at once. [] when cancelled. */
 export async function pickFiles(cwd) {
   const opts = { timeout: 600_000, ...(cwd ? { cwd } : {}) };
-  if (isMac()) {
+  if (PLATFORM.mac) {
     const script = [
       'set picked to choose file with prompt "Attach files" with multiple selections allowed',
       "set out to {}",
