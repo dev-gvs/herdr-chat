@@ -366,7 +366,7 @@ export default class HerdrChat extends View {
     if (shown) this.markSeen(me, cx);
     this.syncWatched(shown && Boolean(appWindow()?.active) && !this.sub, cx);
     if (this.sub && this.subKey() !== this.lastSubKey) { this.lastSubKey = this.subKey(); changed = true; } // the header bar
-    if (this.childApprovals.sync(hostTerminal(this.chat)?.address, cx)) changed = true;
+    if (this.childApprovals.sync(this.conn.hostTerminal()?.address, cx)) changed = true;
     // The hand-off's terminal (in its dialog): finished, back to the chat (the
     // host resumes the agent by itself).
     if (this.handoff?.terminal) {
