@@ -386,6 +386,8 @@ export interface ProviderAdapter {
   // ---- queries
   /** The normalized events that rebuild the current session's timeline. */
   history(): Promise<NormalizedEvent[]>;
+  /** Another session's history, read without starting it, so a switch can show it before the agent is up. */
+  historyOf?(path: string): Promise<NormalizedEvent[]>;
   /**
    * /resume's sessions: this cwd's, or with `all` every folder's. The core keeps only
    * this folder's for `cwd`, by `SessionInfo.cwd` (a Pi --session-dir holds every folder's).

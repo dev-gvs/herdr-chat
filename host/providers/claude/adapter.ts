@@ -618,6 +618,10 @@ export class ClaudeAdapter implements ProviderAdapter {
     return [];
   }
 
+  async historyOf(path: string): Promise<NormalizedEvent[]> {
+    return existsSync(path) ? new ClaudeMapper().resume(historyEvents(path)) : [];
+  }
+
   readonly sessions: SessionSource = { kind: "files", files: (_current, scope) => sessionFiles(this.opts.cwd, scope), describe: describeSession };
 
   async listModels(): Promise<AgentModel[]> {
@@ -725,7 +729,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   async switchSession(path: string): Promise<void> {
-    await this.restart(path);
+    // Only the same session needs the old process gone first: two writers on one file lose turns.
+    await this.restart(path, path === this.file);
   }
 
   async setName(name: string): Promise<void> {

@@ -1446,15 +1446,18 @@ export class Chat {
     });
   }
 
-  private async afterSessionChange(): Promise<void> {
+  /** `shown`: the timeline already holds this session, so it isn't sent again (history() still primes the adapter). */
+  private async afterSessionChange(shown = false): Promise<void> {
     let events: NormalizedEvent[] = [];
     try {
       events = await this.requireAgent().history();
     } catch {}
-    const t = this.newTimeline();
-    t.load(this.historyWithSkills(events));
-    // Extension statuses and widgets are UI state; they survive a session change like in the TUI.
-    this.replaceTimeline(t);
+    if (!shown) {
+      const t = this.newTimeline();
+      t.load(this.historyWithSkills(events));
+      // Extension statuses and widgets are UI state; they survive a session change like in the TUI.
+      this.replaceTimeline(t);
+    }
     this.limitKeeper.reset();
     this.set({ usage: null, editorText: null, phase: "idle" });
     this.refreshCommands();
@@ -1470,8 +1473,10 @@ export class Chat {
     }
     const agent = this.requireAgent();
     if (this.runActive) await this.abort();
+    // Claude Code takes up to a second to start; the empty session shows while it does.
+    this.replaceTimeline(this.newTimeline());
     await agent.newSession();
-    await this.afterSessionChange();
+    await this.afterSessionChange(true);
   }
 
   async switchSession(path: string): Promise<void> {
@@ -1491,6 +1496,15 @@ export class Chat {
       return;
     }
     if (this.runActive) await this.abort();
+    let shown = false;
+    if (agent.historyOf && path !== this.state.sessionFile) {
+      try {
+        const t = this.newTimeline();
+        t.load(this.historyWithSkills(await agent.historyOf(path)));
+        this.replaceTimeline(t);
+        shown = true;
+      } catch {}
+    }
     try {
       await agent.switchSession(path);
     } catch (e) {
@@ -1499,7 +1513,7 @@ export class Chat {
       this.enterConflict(path, this.lockHolder(path) ?? { chat: null, terminal: null, pid: null }, errText(e));
       return;
     }
-    await this.afterSessionChange();
+    await this.afterSessionChange(shown);
   }
 
   async setName(name: string): Promise<void> {
