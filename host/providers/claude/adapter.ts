@@ -236,7 +236,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.emit({ type: "capabilities", capabilities: { thinkingLevels: levels } });
   }
 
-  async dispose(): Promise<void> {
+  async dispose(waitExit = true): Promise<void> {
     const p = this.proc;
     if (!p) return;
     this.proc = null;
@@ -244,7 +244,9 @@ export class ClaudeAdapter implements ProviderAdapter {
     for (const ev of this.shellRuns.reset()) this.emit(ev);
     this.costBase += this.mapper.totalCost;
     this.mapper.totalCost = 0;
-    await p.stop();
+    const stopped = p.stop();
+    if (waitExit) await stopped;
+    else stopped.catch((e) => this.host?.log(`stopping the previous Claude Code failed: ${e instanceof Error ? e.message : e}`));
   }
 
   kill(): void {
@@ -278,10 +280,10 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.watchdog.unref();
   }
 
-  private async restart(session: string | null): Promise<void> {
+  private async restart(session: string | null, waitExit = true): Promise<void> {
     const host = this.host;
     if (!host) throw new Error("Claude Code is not running");
-    await this.dispose();
+    await this.dispose(waitExit);
     await this.start(session, host);
   }
 
@@ -718,7 +720,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   async newSession(): Promise<void> {
-    await this.restart(null);
+    // Claude takes over a second to exit once its stdin closes, and a fresh session id shares no file with the old process.
+    await this.restart(null, false);
   }
 
   async switchSession(path: string): Promise<void> {
