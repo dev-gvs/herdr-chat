@@ -13,7 +13,6 @@ kids = " ".join(f"{i + 3} 0 R" for i in range(3))
 open(sys.argv[1], "w").write("\n".join(["%PDF-1.4", "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
   f"2 0 obj << /Type /Pages /Kids [{kids}] /Count 3 >> endobj", *pages, "trailer << /Root 1 0 R >>", "%%EOF"]))
 EOF
-  visible
   cmd "drop:$PROJ/spec.pdf"
   expect '[ "$(d "len(d[\"composer\"][\"chips\"])")" = 1 ] && [ "$(d "d[\"composer\"].get(\"pending\", 0)")" = 0 ]' "the drop made one chip, copied" 5
   ATT=$(d 'd["composer"]["chips"][0]')
@@ -27,7 +26,6 @@ EOF
   python3 -c 'import json,sys; u=[i for i in json.load(open(sys.argv[1]))["items"] if i["kind"]=="user"][-1]; sys.exit(0 if u["text"]=="what does it say" and u.get("files",[{}])[0].get("name")=="spec.pdf" else 1)' "$ART/pdf-host.json" \
     && ok "the message shows the typed text and the file (not the attachment line)" || fail "user item $(python3 -c 'import json,sys; print([i for i in json.load(open(sys.argv[1]))["items"] if i["kind"]=="user"][-1])' "$ART/pdf-host.json")"
   shot pdf-2-sent 1
-  hidden
 fi
 
 # --- flow: a finished run's changed files, as a tree under its answer; a click opens its diff ------
@@ -35,7 +33,6 @@ if want changed; then
   step "changed: a run that edited files ends with their tree under its answer"
   CHAT=$(open_chat_p changed claude files)
   ready
-  visible
   cmd "type:change the files"
   cmd click:send
   expect '[ "$(phase)" = idle ] && [ "$(d "[r.get(\"changed\") is not None for r in d[\"rows\"]].count(True)")" = 1 ]' "one changed-files card" 15
@@ -58,5 +55,4 @@ if want changed; then
   expect '[ "$(dbg turndiff "len(d[\"turndiff\"][\"files\"])")" = 4 ]' "it shows the four files" 5
   shot changed-3-diff 1.2
   do_ overlay.close
-  hidden
 fi
