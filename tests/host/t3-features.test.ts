@@ -18,7 +18,7 @@ test("claude: the plan's windows from get_usage and the stream; a run stopped on
   const h = await startClaude({
     name: "t3-claude-limits", speed: 4,
     scenario: {
-      usage: { rate_limits_available: true, rate_limits: { five_hour: { utilization: 40, resets_at: reset }, seven_day: { utilization: 12, resets_at: reset } } },
+      usage: { rate_limits_available: true, rate_limits: { five_hour: { utilization: 40, resets_at: reset }, seven_day: { utilization: 12, resets_at: reset }, model_scoped: [{ display_name: "Fable", utilization: 30, resets_at: reset }] } },
       turns: [
         { match: "heavy", steps: [{ rateLimit: "allowed", info: { utilization: 0.62 } }, { text: "Done." }] },
         { match: "limit", steps: [{ rateLimit: "rejected", resetsIn: 3, info: { utilization: 1 } }, { apiError: "rate_limit", text: "You've hit your limit" }] },
@@ -28,16 +28,17 @@ test("claude: the plan's windows from get_usage and the stream; a run stopped on
   try {
     const c = h.client;
     await c.waitFor(idle, 10_000);
-    await c.waitFor((x) => x.state.limits?.windows.length === 2, 5000, "get_usage's windows");
+    await c.waitFor((x) => x.state.limits?.windows.length === 3, 5000, "get_usage's windows");
     assert.deepEqual(c.state.limits.windows.map((w: any) => [w.id, w.kind, w.label, w.usedPercent, w.windowDurationMins, w.resetsAt]), [
       ["five_hour", "session", "Session", 40, 300, Date.parse(reset)],
       ["seven_day", "weekly", "Weekly", 12, 10080, Date.parse(reset)],
+      ["seven_day_model:fable", "weekly", "Weekly · Fable", 30, 10080, Date.parse(reset)],
     ]);
 
     await c.req("send", { text: "heavy work" });
     await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "Done."), 5000);
     assert.equal(c.state.limits.windows.find((w: any) => w.id === "five_hour").usedPercent, 62, "the stream's event updates its window, the other stays");
-    assert.equal(c.state.limits.windows.length, 2);
+    assert.equal(c.state.limits.windows.length, 3);
     assert.equal(c.state.limitStop, null, "an allowed run leaves no stop");
 
     await c.req("send", { text: "hit the limit" });

@@ -108,7 +108,7 @@ function limitsPanel(v, t) {
       .when(timeLeft !== null, (e) => e.child(div().absolute().top(5).h(14).w(2).rounded(1).bg(t.foreground)
         .left(Math.max(2, Math.min(106, (110 * timeLeft) / 100) - 1))));
     return h_flex().id(`limit-${w.id}`).h(26).gap(12).items_center()
-      .child(h_flex().w(150).flex_none().gap(8).items_center().text_size(12)
+      .child(h_flex().w(180).flex_none().gap(8).items_center().text_size(12)
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(w.label))
         .child(div().flex_none().font_medium().text_color(t.foreground).child(`${left}% left`)))
       .child(bar)
@@ -116,7 +116,7 @@ function limitsPanel(v, t) {
         .when(Boolean(pace), (e) => e.child(div().id(`limit-pace-${w.id}`).tooltip(PACE[pace].label).child(icon(PACE[pace].icon, 13))))
         .child(div().flex_1()).child(div().flex_none().child(reset ?? "")));
   });
-  return v_flex().w(430).p(12).gap(6).rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_md()
+  return v_flex().w(460).p(12).gap(6).rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_md()
     .child(h_flex().gap(8).items_center().pb(2)
       .child(icon("gauge", 13).text_color(t.muted))
       .child(div().flex_1().text_size(12.5).font_medium().text_color(t.foreground).child("Usage limits"))

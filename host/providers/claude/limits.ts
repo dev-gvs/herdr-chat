@@ -2,7 +2,8 @@
 // claudeUsageLimits.ts and ClaudeAdapterV2's rate_limit_event handling).
 // A `rate_limit_event` carries the window it is about (`rateLimitType`,
 // `utilization` 0–1, `resetsAt` epoch s) and, in 2.1.x, `unifiedWindows` with
-// each window's own; `get_usage` answers all of them (utilization 0–100).
+// each window's own; `get_usage` answers all of them (utilization 0–100),
+// with a plan's per-model weekly windows (Fable on Max) only in `model_scoped`.
 import type { NormalizedEvent, LimitWindow } from "../types.ts";
 
 type Rec = Record<string, any>;
@@ -56,6 +57,13 @@ export function usageWindows(r: Rec): LimitWindow[] | null {
     if (typeof w?.utilization !== "number") continue;
     const win = windowOf(id, w.utilization, isoMs(w.resets_at));
     if (win) out.push(win);
+  }
+  const scoped: Rec[] = Array.isArray(r.rate_limits.model_scoped) ? r.rate_limits.model_scoped : [];
+  for (const m of scoped) {
+    const name = typeof m?.display_name === "string" ? m.display_name.trim() : "";
+    if (!name || typeof m.utilization !== "number" || !Number.isFinite(m.utilization)) continue;
+    const resetsAt = isoMs(m.resets_at);
+    out.push({ id: `seven_day_model:${name.toLowerCase()}`, kind: "weekly", label: `Weekly · ${name}`, windowDurationMins: WEEK_MINS, usedPercent: m.utilization, ...(resetsAt ? { resetsAt } : {}) });
   }
   return out;
 }

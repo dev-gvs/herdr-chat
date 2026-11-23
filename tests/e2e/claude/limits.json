@@ -9,7 +9,14 @@
    "seven_day": {
     "utilization": 41,
     "resets_at": "__RESET_7D__"
-   }
+   },
+   "model_scoped": [
+    {
+     "display_name": "Fable",
+     "utilization": 30,
+     "resets_at": "__RESET_7D__"
+    }
+   ]
   }
  },
  "turns": [

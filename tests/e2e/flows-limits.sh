@@ -16,7 +16,7 @@ EOF
   do_ pane.focus --terminal "$SHELL_T"; keys 56:shift
   "$APP" do tab.new "{\"name\":\"claude limits\",\"space\":\"$SPACE\",\"mod\":\"chat\",\"props\":{\"chat\":\"$CHAT\",\"provider\":\"claude\",\"cwd\":\"$PROJ\",\"hostEnv\":{\"FAKE_CLAUDE_SCENARIO\":\"$LIMITS_SCEN\"}}}" >>"$LOG" 2>&1 || fail "tab.new claude limits"
   ready
-  expect '[ "$(d "[w[\"id\"] for w in (d[\"limits\"] or {}).get(\"windows\", [])]")" = "[\"five_hour\", \"seven_day\"]" ]' "get_usage's windows reach the chat" 10
+  expect '[ "$(d "[w[\"id\"] for w in (d[\"limits\"] or {}).get(\"windows\", [])]")" = "[\"five_hour\", \"seven_day\", \"seven_day_model:fable\"]" ]' "get_usage's windows reach the chat" 10
   if needs_frames "the footer's limits chip (drawn)"; then
     expect '[ "$(d "\"limits\" in (d[\"footerChips\"] or [])")" = true ]' "the footer draws the limits chip" 5
   fi
