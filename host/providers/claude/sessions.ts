@@ -190,7 +190,14 @@ export function liveHolder(sessionId: string, exceptPid?: number): { pid: number
 /** `effortLevel` and `permissions.defaultMode` from the user's settings, if set. */
 export function readUserSettings(): { effortLevel?: string; defaultMode?: string } {
   try {
-    const s = JSON.parse(readFileSync(join(configDir(), "settings.json"), "utf8"));
+    const text = readFileSync(join(configDir(), "settings.json"), "utf8");
+    // Claude Code accepts trailing commas here; a strict parse would drop the user's defaultMode and effort.
+    let s;
+    try {
+      s = JSON.parse(text);
+    } catch {
+      s = JSON.parse(text.replace(/,(\s*[}\]])/g, "$1"));
+    }
     return {
       ...(typeof s?.effortLevel === "string" ? { effortLevel: s.effortLevel } : {}),
       ...(typeof s?.permissions?.defaultMode === "string" ? { defaultMode: s.permissions.defaultMode } : {}),
