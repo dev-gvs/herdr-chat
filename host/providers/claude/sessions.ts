@@ -101,6 +101,19 @@ export function lastPicks(path: string): { model?: string; effort?: string } {
   return {};
 }
 
+/**
+ * A slash command's transcript text → `/name args`; null for other text.
+ * Claude Code has written `<command-message>` both before and after `<command-name>`.
+ */
+export function commandPrompt(text: string): string | null {
+  const t = text.trim();
+  if (!/^<command-(name|message)>/.test(t)) return null;
+  const name = /<command-name>\/?([^<]*)<\/command-name>/.exec(t)?.[1]?.trim();
+  if (!name) return null;
+  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(t)?.[1]?.trim();
+  return `/${name}${args ? " " + args : ""}`;
+}
+
 /** A user record that a person typed (not a tool result, a CLI marker or a meta record). */
 export function promptText(r: Rec): string | null {
   if (r.type !== "user" || r.isSidechain || r.isMeta || r.isCompactSummary) return null;
@@ -115,8 +128,8 @@ export function promptText(r: Rec): string | null {
     text = splitShellBlocks(c.filter((b: Rec) => b?.type === "text").map((b: Rec) => String(b.text))).rest.join("\n");
     if (!text && !c.some((b: Rec) => b?.type === "image")) return null;
   } else return null;
-  const cmd = /^<command-name>\/?([^<]*)<\/command-name>[\s\S]*?(?:<command-args>([\s\S]*?)<\/command-args>)?/.exec(text.trim());
-  if (cmd) return `/${cmd[1]!.trim()}${cmd[2]?.trim() ? " " + cmd[2].trim() : ""}`;
+  const cmd = commandPrompt(text);
+  if (cmd) return cmd;
   if (/^<local-command-(stdout|stderr|caveat)>/.test(text.trim())) return null;
   if (/^\[Request interrupted by user/.test(text.trim())) return null;
   return typedSkills(text);

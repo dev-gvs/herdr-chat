@@ -291,11 +291,16 @@ export default class HerdrChat extends View {
     if (!me || name === "New chat") return;
     const tab = spaces().flatMap((sp) => sp.tabs).find((t) => t.id === me.tab);
     if (!tab || tab.name === name) return;
+    // The name we gave is kept per chat: a mod reload (an update, a reinstall)
+    // would otherwise forget it, and a later session's name never replaced it.
+    const key = `herdr-chat.tabname.${this.chat}`;
+    this.tabName ??= localStorage.getItem(key);
     const ours = PROVIDERS.includes(tab.name) || tab.name === this.tabName || !tab.named; // the launcher names it after the agent
     if (!ours) return;
     const short = name.length > 32 ? name.slice(0, 31).trimEnd() + "…" : name;
     if (tab.name === short) return;
     this.tabName = short;
+    localStorage.setItem(key, short);
     run("tab.rename", { id: me.tab, name: short });
   }
 

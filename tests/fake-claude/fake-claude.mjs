@@ -511,8 +511,8 @@ async function localCommand(prompt, ctx) {
     out({ type: "system", subtype: "init", ...initFields(), ...base() });
     const text = name === "context" ? `## Context Usage\n\n**Model:** ${resolved()}\n**Tokens:** ${Math.round(contextTokens / 1000)}k / 1m` : "You are currently using your subscription.";
     out({ type: "assistant", message: { id: uuid(), model: "<synthetic>", role: "assistant", type: "message", stop_reason: "end_turn", content: [{ type: "text", text }] }, parent_tool_use_id: null, ...base() });
-    if (REPLAY) out({ type: "user", message: { role: "user", content: `<command-name>/${name}</command-name>\n            <command-message>${name}</command-message>\n            <command-args>${rest}</command-args>` }, ...base(), uuid: ctx.uuid ?? uuid(), parent_tool_use_id: null, isReplay: true });
-    disk({ type: "user", message: { role: "user", content: `<command-name>/${name}</command-name>\n            <command-message>${name}</command-message>\n            <command-args>${rest}</command-args>` } });
+    if (REPLAY) out({ type: "user", message: { role: "user", content: `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>\n<command-args>${rest}</command-args>` }, ...base(), uuid: ctx.uuid ?? uuid(), parent_tool_use_id: null, isReplay: true });
+    disk({ type: "user", message: { role: "user", content: `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>\n<command-args>${rest}</command-args>` } });
     disk({ type: "system", subtype: "local_command", content: `<local-command-stdout>${text}</local-command-stdout>`, level: "info" });
     result(ctx, { num_turns: 0, result: text, stop_reason: null, local_command: name });
     return true;

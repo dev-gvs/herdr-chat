@@ -382,7 +382,7 @@ export class ClaudeMapper {
       const s = typeof rec.uuid === "string" ? this.sent.get(rec.uuid) : undefined;
       if (s) return this.echo(s);
       const text = typeof c === "string" ? c : textOf(c);
-      if (/^\s*<(local-command-stdout|local-command-stderr|command-name|local-command-caveat)>/.test(text)) return [];
+      if (/^\s*<(local-command-stdout|local-command-stderr|command-name|command-message|local-command-caveat)>/.test(text)) return [];
       // Not one we sent (the CLI replays our uuid): the agent's own.
       const images = imagesOf(c);
       const echo: NormalizedEvent = { type: "user_message", text, images: images.length, ...(images.length ? { imageBlocks: images } : {}) };
