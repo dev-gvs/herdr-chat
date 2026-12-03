@@ -1534,6 +1534,7 @@ export default class HerdrChat extends View {
 
   askAction(a, d, cx) {
     const digit = /^herdrchat_digit_(\d)$/.exec(a);
+    if (digit && this.composer.repeatedDigit(digit[1])) return true;
     if (d.method === "permission") {
       const n = (d.choices ?? []).length;
       if (digit) return this.answer("choice", this.dialog.choiceFor(d, Number(digit[1])), cx), true;

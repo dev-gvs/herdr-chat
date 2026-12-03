@@ -109,12 +109,15 @@ def press_specs(specs):
         key = MAC_TO_EVDEV.get(int(code))
         if key is None:
             sys.exit(f"no evdev code for macOS keycode {code}")
-        held = [MODS[m] for m in filter(None, mods.split(",")) if MODS[m] != key]
+        tokens = list(filter(None, mods.split(",")))
+        # `hold=<ms>`: the key stays down that long, so the client's key repeat runs.
+        hold = next((int(m[5:]) for m in tokens if m.startswith("hold=")), 30)
+        held = [MODS[m] for m in tokens if not m.startswith("hold=") and MODS[m] != key]
         for m in held:
             wl.key(m, True)
             time.sleep(0.012)
         wl.key(key, True)
-        time.sleep(0.03)
+        time.sleep(hold / 1000)
         wl.key(key, False)
         for m in reversed(held):
             time.sleep(0.012)

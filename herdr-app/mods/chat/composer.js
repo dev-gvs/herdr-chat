@@ -90,6 +90,7 @@ export class Composer {
     this.menu = null; // {kind: "slash"|"files", query, items, sel, start}
     this.history = null; // {list, i, text}
     this.focused = false;
+    this.held = null; // {digit, at}: the digit key a card took, until its key-up
     this.ta.on("change", (_e, cx) => {
       const before = this.value;
       this.value = this.ta.value();
@@ -114,6 +115,16 @@ export class Composer {
 
   focus() {
     this.ta.focus();
+  }
+
+  // Whether a digit action is the key's auto-repeat (t3code: a held digit answers once). GPUI runs a
+  // bound action before any on_key_down and stops there, so the action can't see `is_held`: the digit
+  // counts as held until its key-up, or a second without a repeat if the key-up went elsewhere.
+  repeatedDigit(digit) {
+    const now = Date.now();
+    const held = this.held?.digit === digit && now - this.held.at < 1000;
+    this.held = { digit, at: now };
+    return held;
   }
 
   // The text, with its skill commands as pills.
@@ -297,6 +308,10 @@ export class Composer {
     let wrap = div().id("composer-box").w_full().min_w(0).key_context(this.context());
     for (const a of ACTIONS) wrap = wrap.on_action(a, (_e, cx) => c.action(a, cx));
     if (PLATFORM.pasteChords.length) wrap = wrap.on_action("herdrchat_paste", (_e, cx) => this.pasteKey(cx));
+    // A digit still held once its card has closed isn't bound any more: its repeats would type it.
+    wrap = wrap.on_key_down((e, cx) => {
+      if (e.is_held && e.key === this.held?.digit) { this.held.at = Date.now(); cx.stop_propagation(); }
+    }).on_key_up((e) => { if (e.key === this.held?.digit) this.held = null; });
     wrap = wrap.child(Textarea.new(this.ta).w_full().px(16).pt(14).pb(4).text_size(14).text_color(t.foreground).bg(alpha(t.background, 0))
       .token((tok, _cx) => skillPillEl(tok, t) ?? quoteChip(tok, t)));
     const working = c.working;

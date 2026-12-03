@@ -73,6 +73,10 @@ With nothing typed in the composer, a card the agent waits on takes the keys:
   single-select question an option and Other text exclude each other: the
   card shows what it sends. Esc in the composer cancels the card.
 
+A digit held down counts once (T3 Code): its repeats don't toggle an option
+back and forth or answer the next card, and once its card has closed they
+don't type the digit into the composer.
+
 ## The queue
 
 The lanes above the composer hold what you sent while the agent works, oldest

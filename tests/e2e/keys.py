@@ -1,6 +1,7 @@
 """Press keys in one process only: `keys.py PID SPEC...`, SPEC = macOS virtual
 keycode, optionally `:cmd,shift,ctrl,alt`, or a key name (`enter`, `esc`,
-`backslash`, `up`, `down`, `tab`), or `text:<letters and spaces>` (US layout). The events go to that process
+`backslash`, `up`, `down`, `tab`), or `text:<letters and spaces>` (US layout).
+On Linux a `hold=<ms>` modifier keeps the key down that long (its auto-repeat). The events go to that process
 (CGEventPostToPid), not to the focused app, so the person's own window never
 receives them and the pointer never moves. Needs pyobjc (Quartz).
 
