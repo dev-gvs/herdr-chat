@@ -74,6 +74,7 @@ Text can use these placeholders: `{prompt}`, `{steers}` (the steers folded in so
 - `{ "apiError": "authentication_failed", "text": "…" }`: a synthetic error message and an `is_error` result.
 - `{ "retry": { "attempt", "max", "delayMs", "error" } }`: `api_retry`.
 - `{ "notice": "…" }`, `{ "rateLimit": "rejected", "info": {…} }`: a `rate_limit_event` for the five-hour window resetting in an hour (`"resetsIn"`: seconds); `info` adds to or overrides its `rate_limit_info` (`utilization`, `resetsAt`, `unifiedWindows`…).
+- `{ "stopHook": "reason" }`: a blocking Stop hook. The reply so far ends, the feedback comes back as a synthetic `user` record (`isMeta` on disk), with the CLI's "stop hook problem" notification.
 - `{ "emit": record }`: writes the record as is (with the session id and uuid), for records no other step makes.
 
 **Failures and other runs**

@@ -192,7 +192,7 @@ The wire is one JSON object per line, and the types are `SDKMessage` (`sdk.d.ts:
 
 Auto-compaction follows the same path with `trigger:"auto"`. The threshold is `get_context_usage.autoCompactThreshold`.
 
-**Hooks and decorations.** The user's hooks run, and their events are on the wire even without `--include-hook-events`: `system/hook_started` and `hook_response {hook_name, output, exit_code, outcome}` (`main.jsonl:3-10`). Map them to `status {key:"hook"}` while they run. Their output can be large.
+**Hooks and decorations.** The user's hooks run, and their events are on the wire even without `--include-hook-events`: `system/hook_started` and `hook_response {hook_name, output, exit_code, outcome}` (`main.jsonl:3-10`). Map them to `status {key:"hook"}` while they run. Their output can be large. A blocking Stop hook (2.1.335) sends Claude its reason as a root `user` record with `isSynthetic: true` and the text `Stop hook feedback:\n<reason>` (`isMeta: true` on disk), then a `notification` keyed `stop-hook-error` ("stop hook problem · ctrl+o to see"), and Claude replies again in the same run. The chat shows the feedback as a host notice, "Stop hook asked Claude to continue: <reason>", and drops that notification; the notice keeps the reply before it out of the run's "Worked for" fold, since Claude had ended its turn on it.
 
 ## 3. Commands
 

@@ -48,6 +48,20 @@ export function textOf(content: unknown): string {
 }
 
 /**
+ * A blocking Stop hook's message to Claude, as the notice that says why the
+ * run went on: Claude had ended its turn on the reply before it, so that reply
+ * is an answer, not commentary (rows.js). Live the record is `isSynthetic`, on
+ * disk `isMeta`.
+ */
+export function stopHookNotice(rec: Rec): EventOf<"notice"> | null {
+  if (rec.type !== "user" || rec.parent_tool_use_id || !(rec.isSynthetic || rec.isMeta)) return null;
+  const text = textOf(rec.message?.content);
+  const prefix = "Stop hook feedback:\n";
+  if (!text.startsWith(prefix)) return null;
+  return { type: "notice", level: "info", source: "host", text: `Stop hook asked Claude to continue: ${text.slice(prefix.length).trim()}` };
+}
+
+/**
  * One `tool_result` block → `tool_ended`. `tur` is the record's structured
  * tool output (`tool_use_result` live, `toolUseResult` on disk); `declined`
  * comes from the permission metadata.
@@ -92,6 +106,7 @@ export class ClaudeMapper {
   private turnText = false;
   private turnError = false;
   private suppressRun = false;
+  private stopHooked = false;
 
   /** Records that ended a turn (`result`), for the adapter's settle fallback. */
   lastResultAt = 0;
@@ -389,6 +404,11 @@ export class ClaudeMapper {
       // A background task (Bash run_in_background, Monitor) woke the agent.
       return /^\s*<task-notification>/.test(text) ? [{ type: "run_cause", text: "Started by a background task." }, echo] : [echo];
     }
+    const hook = stopHookNotice(rec);
+    if (hook) {
+      this.stopHooked = true;
+      return [hook];
+    }
     if (!Array.isArray(c)) return [];
     const meta: Rec[] = Array.isArray(rec.tool_result_meta) ? rec.tool_result_meta : [];
     const out: NormalizedEvent[] = [];
@@ -488,6 +508,11 @@ export class ClaudeMapper {
       case "session_title_changed":
         return typeof rec.title === "string" ? [{ type: "session", name: rec.title || null }] : [];
       case "notification":
+        // The CLI follows a blocking Stop hook with "stop hook problem"; the hook's notice already says what happened.
+        if (rec.key === "stop-hook-error" && this.stopHooked) {
+          this.stopHooked = false;
+          return [];
+        }
         return typeof rec.text === "string" && rec.text ? [{ type: "notice", level: rec.priority === "high" || rec.priority === "immediate" ? "warning" : "info", source: "notify", text: rec.text }] : [];
       case "informational": {
         const text = str(rec.content) ?? str(rec.text);

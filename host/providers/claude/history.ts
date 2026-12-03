@@ -6,7 +6,7 @@
 import { existsSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
 import { readTranscript, promptText } from "./sessions.ts";
-import { imagesOf, textOf, toolEnded, usageOf } from "./mapper.ts";
+import { imagesOf, stopHookNotice, textOf, toolEnded, usageOf } from "./mapper.ts";
 import { shellEvents, shellOutput, splitShellBlocks } from "./shell.ts";
 import type { NormalizedEvent, AssistantBlock, StopReason } from "../types.ts";
 
@@ -173,6 +173,11 @@ function emitRecords(records: Rec[], ctx: Ctx, parent?: string): void {
       continue;
     }
     if (parent) continue;
+    const hook = stopHookNotice(r);
+    if (hook) {
+      ctx.out.push({ ...hook, ...t });
+      continue;
+    }
     if (!r.isMeta && !r.isCompactSummary) emitShell(r, ctx, ts);
     const text = promptText(r);
     // Our /compact isn't a prompt (live it's a compaction, shown by the boundary's notice).
