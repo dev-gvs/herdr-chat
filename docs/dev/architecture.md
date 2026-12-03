@@ -21,7 +21,7 @@ Herdr tab
 - Runs in a herdr-core terminal, so it keeps running when the window closes,
   and Herdr lists it as an agent: status, notifications, `hc send`, `hc read`.
 - A provider-neutral core (`chat.ts`, `timeline.ts`, `commands.ts`) sits on
-  one adapter per agent (`host/providers/pi|claude|codex/`). An adapter turns
+  one adapter per agent (`host/providers/pi|claude|codex|agy/`). An adapter turns
   its agent's protocol into normalized events; the core turns those into the
   same timeline for every agent. The seam is
   [`host/providers/types.ts`](../../host/providers/types.ts); the design is
@@ -100,7 +100,7 @@ first is answered.
 ## Continue as chat
 
 `chat-menu` offers **Continue as chat** on an agent's TUI (Herdr reports the
-agent: Pi, Claude Code or Codex) that is idle or done. `new-chat`
+agent: Pi, Claude Code, Codex or Antigravity) that is idle or done. `new-chat`
 asks the host for the TUI's process and the session it has open,
 `herdr-chat-host tui-session --provider <agent> --terminal <hc get json>`.
 The process (`host/providers/tui.ts` `tuiProcess`) is the foreground when
@@ -124,6 +124,12 @@ finds the session its own way (`host/providers/<agent>/tui.ts`):
   the newest rollout in its folder written since it started (a TUI on the
   shared daemon leaves the file to the daemon); the model and effort are the
   last `turn_context`'s.
+- **Antigravity:** the conversation database the TUI's process tree has open
+  (`~/.gemini/antigravity-cli/conversations/<id>.db`, or its SQLite `-wal`,
+  `-shm` or `-journal` file). No guess from the newest one: its folder is
+  inside agy's database, so a guess could take another TUI's conversation.
+  None open (no message yet) or two open: it says why. Windows lists no open
+  files, so there the menu shows the item disabled ("Not on Windows").
 
 Then:
 
@@ -160,6 +166,9 @@ Each change is recorded under `data/herdr-chat/` in the app home, so
   `--take-agents-slot` / `--take-menu`;
 - `keys.ts`: the global keys in Herdr's `keys.json`, the file rewritten only
   if unchanged since it was read;
+- `file.ts`: how `layout.ts` and `keys.ts` replace a file whole: a copy
+  renamed over it, at the end of its symlink chain, so a `keys.json` or layout
+  linked from dotfiles stays a link and the dotfiles copy gets the change;
 - `instructions.ts`: the marked sub-agents block
   (`<!-- herdr-chat:subagents begin -->` … `end -->`) in each installed
   agent's instruction file; uninstall leaves each file byte for byte as it

@@ -16,7 +16,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
-import { alpha, fileChip, icon, thumbnail } from "./util.js";
+import { alpha, baseName, fileChip, icon, thumbnail } from "./util.js";
 import { attachButton, composerFileRows, fileName, isPdf } from "./attach.js";
 import { follow } from "./menus.js";
 import { keyHint } from "./shortcuts.js";
@@ -196,7 +196,7 @@ export class Composer {
   // A PDF (attach.js) is a row of the file list: `bytes` its size when the host says.
   addChip(path, { pending = false, size = null, bytes = null } = {}) {
     const pdf = isPdf(path);
-    const chip = { path, size, label: pdf ? fileName(path) : path.split("/").pop(), pending, ...(pdf ? { pdf, bytes } : {}) };
+    const chip = { path, size, label: pdf ? fileName(path) : baseName(path), pending, ...(pdf ? { pdf, bytes } : {}) };
     this.chips.push(chip);
     return chip;
   }

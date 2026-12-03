@@ -10,7 +10,7 @@ import { mcpFailureNotice } from "../mcp.ts";
 import { agentEnv } from "../env.ts";
 import type { Priority } from "./mapper.ts";
 import { historyEvents, hasMessages, forkPoints } from "./history.ts";
-import { sessionPath, sessionIdOf, sessionFiles, describeSession, liveHolder, readUserSettings, lastPicks } from "./sessions.ts";
+import { sessionPath, sessionIdOf, sessionFiles, describeSession, liveHolder, readUserSettings, lastPicks, codeModeSession } from "./sessions.ts";
 import type {
   ProviderAdapter, AdapterHost, AdapterOptions, Capabilities, StartInfo, NormalizedEvent, AskAnswer, ImageBlock, ModelInfo,
   AgentCommand, AgentModel, SessionSource, UsageInfo, Prompt, Disposition, PermissionMode, PermissionChoice, ForkPoint, Question,
@@ -43,6 +43,12 @@ const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v
 const STALL_MS = () => num(process.env.HERDR_CHAT_CLAUDE_STALL_MS, 90_000);
 const INTERRUPT_MS = () => num(process.env.HERDR_CHAT_CLAUDE_INTERRUPT_MS, 8_000);
 const POLL_MS = () => num(process.env.HERDR_CHAT_CLAUDE_POLL_MS, 1_000);
+/** A model without its context suffix: `opus[1m]` → `opus`, `claude-opus-5-5[1m]` → `claude-opus-5-5`. */
+const withoutContext = (model: string) => model.replace(/\[[^\]]+\]$/, "");
+/** A supportedModels entry's name as the chip and picker show it: "Sonnet 5.5 (recommended)" → "Sonnet 5.5". */
+const displayName = (m: Rec) => String(m.displayName ?? m.value).replace(/\s*\(recommended\)\s*$/i, "");
+/** Claude Code's alias that runs Opus in plan mode and Sonnet otherwise (supportedModels may not list it). */
+const OPUSPLAN = "opusplan";
 
 type PendingAsk = { requestId: string; kind: "permission" | "plan" | "questions"; request: Rec };
 
@@ -77,6 +83,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   private commandList: Rec[] = [];
   /** The model alias we launch with (`--model`), once the user picked one. */
   private modelValue: string | null = null;
+  /** The model Claude Code starts on without `--model` (settings or `ANTHROPIC_MODEL`), read at each start. */
+  private configuredModel: string | null = null;
   private effort: string | null;
   /** The session this adapter last started: a /reload of it keeps the picks made since, a switch restores the other's. */
   private ran: string | null = null;
@@ -130,6 +138,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       this.documents.reset();
       this.lostWork = [];
     }
+    this.configuredModel = readUserSettings().model ?? null;
     this.mapper = new ClaudeMapper();
     this.shellRuns.reset();
     this.emit(this.bg.reset());
@@ -213,19 +222,55 @@ export class ClaudeAdapter implements ProviderAdapter {
     return { streaming: false, hasHistory: Boolean(fork) || (resume && hasMessages(this.file)) };
   }
 
-  /** ModelInfo for the current model: the alias we launched with, else the one init reported. */
+  /**
+   * ModelInfo for the current model: the alias we launched with, else the one the
+   * user's config names, else "default"; once init reports a model that isn't that
+   * one (a project setting we don't read, a pinned id), init's wins.
+   */
   private currentModel(): ModelInfo {
-    const want = this.modelValue ?? "default";
+    const want = this.wantedModel();
     const live = this.mapper.initModel;
-    let m = this.models.find((x) => x.value === want);
-    if (live && m && m.resolvedModel !== live && m.value !== live) {
-      m = this.models.find((x) => x.value === live) ?? this.models.find((x) => x.resolvedModel === live && x.value !== "default") ?? undefined;
+    // An exact alias first; `opus[1m]` falls back to `opus` only when the list has no `opus[1m]`.
+    let m = this.models.find((x) => x.value === want) ?? this.models.find((x) => x.value === withoutContext(want));
+    // opusplan's turns report its Opus or Sonnet: that is still opusplan, any other model is a pin we didn't see.
+    const opusplan = want === OPUSPLAN && (!live || this.opusplanRuns(live));
+    if (live && !opusplan && m?.resolvedModel !== withoutContext(live) && m?.value !== live) {
+      m = this.models.find((x) => x.value === live) ?? this.models.find((x) => x.resolvedModel === live && x.value !== "default");
     }
-    const id = m ? String(m.value) : live ?? want;
+    const id = opusplan ? OPUSPLAN : m ? String(m.value) : live ?? want;
     return {
-      provider: "anthropic", id, name: m ? String(m.displayName ?? m.value).replace(/\s*\(recommended\)\s*$/i, "") : id,
+      provider: "anthropic", id, name: opusplan ? this.opusplanName(m) : m ? displayName(m) : id,
       reasoning: m ? m.supportsEffort === true : true, contextWindow: this.mapper.contextWindow, input: ["text", "image"],
     };
+  }
+
+  /** The alias we launched with, else the one the user's config names, else "default". */
+  private wantedModel(): string {
+    return this.modelValue ?? this.configuredModel ?? "default";
+  }
+
+  /** opusplan's model for the permission mode: its Opus entry while planning, its Sonnet entry otherwise. */
+  private opusplanTarget(): Rec | undefined {
+    return this.models.find((x) => x.value === (this.mapper.permissionMode === "plan" ? "opus" : "sonnet"));
+  }
+
+  /** Whether init's model is one opusplan runs (the alias itself, or its Opus or Sonnet). */
+  private opusplanRuns(live: string): boolean {
+    const model = withoutContext(live);
+    return model === OPUSPLAN || this.models.some((x) => (x.value === "opus" || x.value === "sonnet") && (x.value === model || x.resolvedModel === model));
+  }
+
+  /** The model in use, with the alias as a tag: "Opus 5.5 · opusplan" while planning. */
+  private opusplanName(alias: Rec | undefined): string {
+    const target = this.opusplanTarget();
+    if (target) return `${displayName(target)} · ${OPUSPLAN}`;
+    return alias ? displayName(alias) : OPUSPLAN;
+  }
+
+  /** A permission-mode change, from the chat or the CLI: opusplan's model follows it. */
+  private emitPermissionMode(mode: string | null): void {
+    this.emit({ type: "permission_mode", mode });
+    if (this.wantedModel() === OPUSPLAN) this.emitModel();
   }
 
   private emitModel(): void {
@@ -359,7 +404,8 @@ export class ClaudeAdapter implements ProviderAdapter {
         else w.resolve();
       }
     }
-    this.emit(ev);
+    if (ev.type === "permission_mode") this.emitPermissionMode(ev.mode);
+    else this.emit(ev);
   }
 
   private onSystem(rec: Rec): void {
@@ -469,7 +515,7 @@ export class ClaudeAdapter implements ProviderAdapter {
           choices: [
             { id: "approve", label: "Approve", kind: "allow", description: "Leave plan mode and start; ask before edits" },
             { id: "approve_edits", label: "Approve, accept edits", kind: "other", description: "Leave plan mode and edit without asking" },
-            { id: "keep", label: "Keep planning", kind: "deny", description: "Tell Claude what to change" },
+            { id: "keep", label: "Keep planning", kind: "deny", description: "Tell Claude what to change", reasonPrompt: "What should change?" },
           ],
         },
       });
@@ -631,7 +677,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       if (Array.isArray(r.models) && r.models.length) this.models = r.models;
     } catch {}
     return this.models.map((m) => ({
-      provider: "anthropic", id: String(m.value), name: String(m.displayName ?? m.value).replace(/\s*\(recommended\)\s*$/i, ""), reasoning: m.supportsEffort === true, enabled: true,
+      provider: "anthropic", id: String(m.value), name: displayName(m), reasoning: m.supportsEffort === true, enabled: true,
     }));
   }
 
@@ -710,7 +756,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     const r: Rec = await this.require().control({ subtype: "set_permission_mode", mode }, 15_000);
     this.permissionMode = typeof r.mode === "string" ? r.mode : mode;
     this.mapper.permissionMode = this.permissionMode;
-    this.emit({ type: "permission_mode", mode: this.permissionMode });
+    this.emitPermissionMode(this.permissionMode);
   }
 
   compact(instructions?: string): Promise<void> {
@@ -726,6 +772,11 @@ export class ClaudeAdapter implements ProviderAdapter {
   async newSession(): Promise<void> {
     // Claude takes over a second to exit once its stdin closes, and a fresh session id shares no file with the old process.
     await this.restart(null, false);
+  }
+
+  /** Claude Code would refuse it (`claude -p --resume` exits 1), and only once this chat's own agent had stopped. */
+  cantResume(path: string): string | null {
+    return codeModeSession(path) ? `That session ran in Code Mode, which Claude Code resumes only in its terminal for now: CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 claude --resume ${sessionIdOf(path)}` : null;
   }
 
   async switchSession(path: string): Promise<void> {

@@ -51,6 +51,13 @@ export async function readRegistry(chat) {
 // herdr-core restarts, it brings a kept terminal back as a login shell with
 // the same labels: that shell is no host.
 const HOST_BIN = /herdr-chat-(host|subagent)\b/;
+
+// The host's argv with NAME=value env first: /usr/bin/env and the sh shim on macOS and Linux;
+// on Windows (no sh) the install names bin/herdr-chat-host.mjs, which node runs and which
+// takes the NAME=value arguments itself.
+export function hostArgv(cfg, host, env = []) {
+  return /\.mjs$/.test(host) ? [cfg.node || "node", host, ...env] : ["/usr/bin/env", ...env, host];
+}
 export function runsHost(t) {
   return !Array.isArray(t.argv) || t.argv.some((a) => HOST_BIN.test(a));
 }
@@ -82,6 +89,10 @@ const BACKOFF = [250, 500, 1000, 2000, 2000];
 // up to START_MAX: one that never registers (hung) is given up on.
 const START_GRACE = 8000;
 const START_MAX = 60000;
+
+// A request the host never took: it answered with an error, or it was never sent. (A timeout or a
+// dropped link leaves it unknown: the host may have acted on it.)
+export class NotTaken extends Error {}
 
 export class Connection {
   // opts: {chat, cwd, attachOnly (never start a host), place: () => ({space, tab}) | null (a host starts only once the chat's tab is known), session, hostEnv, handOver ({pid, model, thinking} | null), onRecord(rec, cx), onChange(cx), log}
@@ -144,7 +155,7 @@ export class Connection {
         }
         this.failPending("disconnected");
         if (this.closed) return;
-        await cx.sleep(BACKOFF[Math.min(this.attempt++, BACKOFF.length - 1)]);
+        await cx.sleep(this.startingUp() ? 100 : BACKOFF[Math.min(this.attempt++, BACKOFF.length - 1)]);
       }
     });
     // Requests nobody answered within their time: fail them, keep the loop.
@@ -157,6 +168,14 @@ export class Connection {
         }
       }
     });
+  }
+
+  // First open of this chat, waiting for its tab or for the host just started to register: poll
+  // fast, the wait is short and the backoff is for a host that is really down.
+  startingUp() {
+    if (this.connects || this.closed) return false;
+    if (this.started) return Date.now() - this.started.at < 4000;
+    return !this.o.attachOnly && this.autoStart && !this.startFailed && !this.o.place?.();
   }
 
   // One connection attempt and, when it works, its whole read loop.
@@ -200,7 +219,7 @@ export class Connection {
             if (p) {
               this.pending.delete(rec.id);
               if (rec.ok) p.resolve(rec.data ?? {});
-              else p.reject(new Error(rec.error ?? "failed"));
+              else p.reject(new NotTaken(rec.error ?? "failed"));
             }
           }
           if (welcomed && rec.t !== "ping") this.o.onRecord(rec, cx); // ping: the host's keepalive
@@ -270,8 +289,7 @@ export class Connection {
       // keepHostHidden). --keep: the core keeps it, as adoption would.
       "run", "--bg", "--json", "--keep", "--no-parent", "--cwd", this.o.cwd,
       "--label", `herdr-chat.chat=${this.o.chat}`, "--label", "herdr-chat.role=host",
-      "--", "/usr/bin/env", ...Object.entries(env).map(([k, v]) => `${k}=${v}`),
-      host, "serve", "--chat", this.o.chat, "--cwd", this.o.cwd, "--state-dir", stateDir(), "--app-home", appHome(), "--provider", provider,
+      "--", ...hostArgv(cfg, host, Object.entries(env).map(([k, v]) => `${k}=${v}`)), "serve", "--chat", this.o.chat, "--cwd", this.o.cwd, "--state-dir", stateDir(), "--app-home", appHome(), "--provider", provider,
       ...(session ? ["--session", session] : []),
       // A Pi TUI this chat takes over: the host waits for its pid, then uses its model and
       // thinking (only while that pid lives: a later restart of the chat ignores them).
@@ -298,7 +316,7 @@ export class Connection {
 
   req(op, args = {}, { timeout = 30000 } = {}) {
     const link = this.link;
-    if (!link || this.status !== "connected") return Promise.reject(new Error("not connected to the host"));
+    if (!link || this.status !== "connected") return Promise.reject(new NotTaken("not connected to the host"));
     const id = `m${this.nextId++}`;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject, op, deadline: Date.now() + timeout });

@@ -3,7 +3,8 @@
 // only through host/providers/types.ts.
 import { mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { execFile } from "node:child_process";
+import { commandLines, execFileResolved, unwrapEnv } from "./process.ts";
+import { programName } from "./providers/tui.ts";
 import { randomUUID } from "node:crypto";
 import { Timeline, toWire } from "./timeline.ts";
 import type { Item, WireItem, UserSource, ImageBlock, ToolDetail, NoticeItem, Plan } from "./timeline.ts";
@@ -24,7 +25,7 @@ import { loadImages } from "./clipboard.ts";
 import { isPdfPath, withDocuments } from "./documents.ts";
 import type { Attachments, PdfFile } from "./attachments.ts";
 import type { ImageFile } from "./imagesize.ts";
-import { Renderer, diffLines } from "./render.ts";
+import { Renderer, diffLines, warmRender } from "./render.ts";
 import { presentTool, prettyArgs } from "./tools.ts";
 import { findInItems } from "./find.ts";
 import type { FindResult } from "./find.ts";
@@ -45,6 +46,8 @@ const SEND_REPLY_WAIT_MS = 1500;
 const STARTUP_DIALOG_HINT_MS = 10_000;
 const STARTUP_TIMEOUT_MS = 45_000;
 const COMMAND_HINT_MS = 10_000;
+// A chat host's own command line (bin/herdr-chat-host or its .mjs, or host/main.ts/.js run by node): not a TUI.
+const CHAT_HOST = /herdr-chat-(host|subagent)(\.mjs)?$|host[\\/]main\.[jt]s$/;
 
 export type Phase = "starting" | "idle" | "working" | "compacting" | "handoff" | "conflict" | "exited" | "error";
 /** The session is in the agent's TUI: `argv` runs it, `terminal` is the TUI's terminal once the client reports it. */
@@ -101,6 +104,11 @@ export type ChatState = {
   limits: UsageLimits | null;
   /** The last run stopped on a usage limit, and what happens at the reset. */
   limitStop: LimitStop | null;
+  /**
+   * The agent is starting on a session whose history isn't in the timeline yet. A client
+   * that already shows the conversation (a restarted host) keeps it until this clears.
+   */
+  historyPending: boolean;
 };
 
 /** A background task as the wire carries it: `item` is the tool card that started it. */
@@ -185,6 +193,7 @@ export class Chat {
   state: ChatState;
   timeline: Timeline;
   render: Renderer;
+  private warm: Promise<unknown> = Promise.resolve();
   sinks: Sink[] = [];
 
   private dirtyState = new Set<keyof ChatState>();
@@ -245,7 +254,8 @@ export class Chat {
       model: null, thinking: null, plan: null, usage: null, queue: { steering: [], followUp: [] }, dialog: null, dialogsPending: 0,
       statuses: [], widgets: [], title: null, editorText: null, commands: [],
       provider: this.adapter.id, providerName: this.adapter.name, capabilities: structuredClone(this.adapter.capabilities), permissionMode: null,
-      handoff: null, conflict: null, git: null, background: [], limits: null, limitStop: null,
+      // Until start() knows the session: a client may connect before it runs (main.ts listens first).
+      handoff: null, conflict: null, git: null, background: [], limits: null, limitStop: null, historyPending: true,
     };
     this.limitKeeper = new LimitKeeper({
       set: (patch) => this.set(patch),
@@ -360,13 +370,17 @@ export class Chat {
     return { state: structuredClone({ ...this.state, plan: this.timeline.plan }), items: items.map(toWire), hasOlder: items.length < all.length };
   }
 
-  /** Replace the whole timeline (new session, switch, resume). */
-  private replaceTimeline(t: Timeline): void {
+  /**
+   * Replace the whole timeline (new session, switch, resume). `state`: changes that go out in
+   * the same snapshot (the end of historyPending must not arrive before the history).
+   */
+  private replaceTimeline(t: Timeline, state: Partial<ChatState> = {}): void {
     this.flush();
     const old = this.timeline;
     historySwitches(t.items);
     this.lastSelection = selectionOf(this.state);
     this.timeline = t;
+    Object.assign(this.state, state);
     t.dirty.clear();
     t.planChanged = false;
     this.state.plan = t.plan;
@@ -426,7 +440,8 @@ export class Chat {
       this.enterConflict(sessionFile!, conflict);
       return;
     }
-    this.set({ phase: "starting", error: null, sessionFile, conflict: null });
+    this.set({ phase: "starting", error: null, sessionFile, conflict: null, historyPending: sessionFile !== null });
+    this.warm = warmRender().catch((e) => this.opts.log(`render warm-up failed: ${errText(e)}`)); // while the agent starts
     void this.boot(gen, sessionFile);
   }
 
@@ -461,7 +476,7 @@ export class Chat {
     this.releaseLock();
     if (file !== this.state.sessionFile && this.timeline.items.length) this.replaceTimeline(this.newTimeline());
     const again = this.state.phase === "conflict" && JSON.stringify(this.state.conflict) === JSON.stringify(c);
-    this.set({ phase: "conflict", conflict: c, sessionFile: file, error: null, handoff: null });
+    this.set({ phase: "conflict", conflict: c, sessionFile: file, error: null, handoff: null, historyPending: false });
     this.dropQueue();
     if (!again) this.notice("warning", `${why ? why + "\n" : ""}${this.conflictText(c)} ${this.conflictWayOut(c)}`);
     this.terminalState("idle");
@@ -566,6 +581,9 @@ export class Chat {
       return;
     }
     if (gen !== this.generation) return;
+    await this.warm; // history and live items are rendered from here on
+    if (gen !== this.generation) return;
+    for (const it of this.timeline.items) if (this.render.renderedCold(it)) this.timeline.touch(it.id); // re-sent highlighted
     for (const t of this.startupTimers) clearTimeout(t);
     if (this.stalledPrefixes().some((p) => this.state.error?.startsWith(p))) this.set({ error: null });
     // A startup dialog with a timeout: the agent resolved it itself, which is how it got past startup.
@@ -579,9 +597,12 @@ export class Chat {
         if (gen !== this.generation) return;
         this.loadHistory(events);
       } catch (e) {
+        if (gen !== this.generation) return;
+        // What a client kept from before is no longer this timeline: it takes this one.
+        this.replaceTimeline(this.timeline, { historyPending: false });
         this.notice("warning", `Could not load the session history: ${errText(e)}`);
       }
-    }
+    } else if (this.state.historyPending) this.set({ historyPending: false });
     if (info.streaming && !this.runActive) {
       this.runActive = true;
       this.adapter.watchRun?.();
@@ -604,7 +625,7 @@ export class Chat {
       t.items.push(it);
       t.byId.set(it.id, it);
     }
-    this.replaceTimeline(t);
+    this.replaceTimeline(t, { historyPending: false });
   }
 
   private setLock(file: string | null): void {
@@ -625,7 +646,7 @@ export class Chat {
   }
 
   private fatal(msg: string): void {
-    this.set({ phase: "error", error: msg });
+    this.set({ phase: "error", error: msg, historyPending: false });
     this.notice("error", msg);
   }
 
@@ -649,7 +670,7 @@ export class Chat {
     const tail = stripAnsi(ev.stderrTail).trim().split("\n").filter(Boolean).slice(-3).join("\n");
     const msg = tail ? `${why}: ${tail}` : why;
     this.opts.log(msg);
-    this.set({ phase: wasStarting || ev.spawnError ? "error" : "exited", error: msg });
+    this.set({ phase: wasStarting || ev.spawnError ? "error" : "exited", error: msg, historyPending: false });
     this.dropQueue();
     this.onTerminalState("error", why);
     this.notice("error", `${msg}\nSend a message or use /reload to restart ${this.agent} on this session.`);
@@ -836,8 +857,13 @@ export class Chat {
     if (!this.held.length) return;
     const texts = this.held.map((h) => h.text);
     this.held = [];
-    this.set({ editorText: [this.state.editorText, ...texts].filter(Boolean).join("\n\n") });
+    this.returnToComposer(texts);
     this.publishQueue();
+  }
+
+  /** Unsent text goes back to the person's composer (`editorText`), after any not yet acknowledged. */
+  private returnToComposer(texts: string[]): void {
+    this.set({ editorText: [this.state.editorText, ...texts].filter(Boolean).join("\n\n") });
   }
 
   /** Idle with follow-ups held: send the next one as a prompt. One per run; the next waits for this one's run to settle. */
@@ -851,7 +877,7 @@ export class Chat {
     const giveBack = () => {
       if (returned) return;
       returned = true;
-      this.set({ editorText: [this.state.editorText, h.text].filter(Boolean).join("\n\n") });
+      this.returnToComposer([h.text]);
     };
     this.send({ text: h.text, images: h.images, mode: "auto", source: "queued", from: h.from }, { onRejected: giveBack })
       .catch((e) => {
@@ -1143,15 +1169,21 @@ export class Chat {
     return this.runActive || this.state.phase === "working" || this.state.phase === "compacting";
   }
 
-  /** `onRejected`: the agent refused the message after it was sent (the timeline item is gone again). */
-  async send(args: { text?: string; images?: string[]; mode?: string; source?: UserSource; from?: string; decline?: boolean; front?: boolean }, opts: { onRejected?: () => void } = {}): Promise<{ disposition: string }> {
+  /**
+   * `onRejected`: the agent refused the message after it was sent, or exited before it replied (the
+   * timeline item is gone again). `unheard`: `send` has answered without an error (`pending`), so its
+   * caller won't learn of it: the caller gives the text back if it is anyone's to keep.
+   */
+  async send(args: { text?: string; images?: string[]; mode?: string; source?: UserSource; from?: string; decline?: boolean; front?: boolean }, opts: { onRejected?: (unheard: boolean) => void } = {}): Promise<{ disposition: string }> {
     const text = String(args.text ?? "");
     const imagePaths = Array.isArray(args.images) ? args.images.map(String) : [];
     if (!text.trim() && !imagePaths.length) throw new Error("Nothing to send");
     // As T3 Code: a message sent while approvals wait declines them and redirects the agent, so it steers.
     if (args.decline && this.declineApprovals()) args = { ...args, mode: "steer" };
     // A follow-up while working: the host holds it (a command too: it runs after the run) and sends it when the run settles.
-    if (args.mode === "followUp" && this.busy && this.adapter.alive) {
+    // An agent that takes no steers (capabilities.steer false) gets every message sent mid-run that way.
+    const holds = args.mode === "followUp" || !this.state.capabilities.steer;
+    if (holds && this.busy && this.adapter.alive) {
       this.held.push({ id: randomUUID(), text, images: imagePaths, ...(args.from ? { from: args.from } : {}) });
       this.publishQueue();
       return { disposition: "queued" };
@@ -1241,21 +1273,31 @@ export class Chat {
       return { disposition: String(d.disposition) };
     });
     const exited = (e: unknown) => e instanceof AgentError && e.agentExited;
+    // `send` answers `pending` if the agent hasn't replied in SEND_REPLY_WAIT_MS.
+    let answeredPending = false;
+    let pendingTimer: ReturnType<typeof setTimeout> | undefined;
+    const pending = new Promise<{ disposition: string }>((r) => {
+      pendingTimer = setTimeout(() => {
+        answeredPending = true;
+        r({ disposition: "pending" });
+      }, SEND_REPLY_WAIT_MS);
+    });
     reply.catch((e) => {
       if (isCommand) this.clearCommandHint();
       undo();
-      opts.onRejected?.();
+      opts.onRejected?.(answeredPending || exited(e));
       if (!exited(e)) {
         this.toast("error", errText(e));
         this.notice("error", `${this.agent} rejected the message: ${errText(e)}`);
       }
     });
-    const pending = new Promise<{ disposition: string }>((r) => setTimeout(() => r({ disposition: "pending" }), SEND_REPLY_WAIT_MS));
     // The agent exiting before it replies is reported by the exit notice, not as a failed send.
-    const settled = reply.catch((e) => {
-      if (exited(e)) return { disposition: "pending" };
-      throw e;
-    });
+    const settled = reply
+      .catch((e) => {
+        if (exited(e)) return { disposition: "pending" };
+        throw e;
+      })
+      .finally(() => clearTimeout(pendingTimer));
     return Promise.race([settled, pending]);
   }
 
@@ -1342,10 +1384,13 @@ export class Chat {
     if (to !== "steer" && to !== "followUp") throw new Error("queue_move needs `to`: \"steer\" or \"followUp\"");
     const inLane = to === "steer" ? this.agentQueue.steeringIds?.includes(id) : this.held.some((h) => h.id === id) || this.agentQueue.followUpIds?.includes(id);
     if (inLane) return {};
+    if (to === "steer" && !this.state.capabilities.steer) throw new Error(`${this.agent} takes no steers: it gets this after the run.`);
     const m = await this.takeQueued(id);
     const args = { text: m.text, images: m.images, ...(m.from ? { from: m.from } : {}) };
-    if (to === "steer") await this.send({ ...args, mode: "steer", front: true });
-    else await this.send({ ...args, mode: "followUp" }); // held while working; sent now if the run just ended
+    // It has left its lane: rejected, it goes back to the composer, as a held follow-up does (drainHeld).
+    const onRejected = () => this.returnToComposer([m.text]);
+    if (to === "steer") await this.send({ ...args, mode: "steer", front: true }, { onRejected });
+    else await this.send({ ...args, mode: "followUp" }, { onRejected }); // held while working; sent now if the run just ended
     return {};
   }
 
@@ -1481,6 +1526,9 @@ export class Chat {
 
   async switchSession(path: string): Promise<void> {
     if (!path) throw new Error("switch_session needs `path`");
+    // Before anything stops (a run, the agent for a conflict, or a start in conflict): a refusal leaves the chat as it was.
+    const cant = this.adapter.cantResume?.(path);
+    if (cant) throw new Error(cant);
     if (this.state.phase === "conflict") {
       if (path !== this.state.sessionFile) this.replaceTimeline(this.newTimeline());
       this.start(path);
@@ -1699,7 +1747,7 @@ export class Chat {
   /** `hc get <terminal>`: "live", "gone" (finished or no such terminal), or "unknown" (hc failed). */
   private tuiTerminal(address: string): Promise<"live" | "gone" | "unknown"> {
     return new Promise((resolve) => {
-      execFile(this.opts.hcCommand ?? "hc", ["get", address, "--json"], { timeout: 5000 }, (err, stdout, stderr) => {
+      execFileResolved(this.opts.hcCommand ?? "hc", ["get", address, "--json"], { timeout: 5000 }, (err, stdout, stderr) => {
         for (const text of [stdout, stderr]) {
           let r: Rec;
           try {
@@ -1730,27 +1778,19 @@ export class Chat {
   /** A process whose argv names the TUI's session (its last argument) and the agent's program. */
   private processHolder(argv: string[]): Promise<number | null> {
     const token = argv.at(-1);
-    let i = 0;
-    if (argv[0] === "env") for (i = 1; argv[i]?.includes("="); i++);
-    const program = argv[i];
+    // The TUI's own program: past its env (process.ts withEnv), and past node before a script (Windows).
+    const run = unwrapEnv(argv).argv;
+    const program = programName(run[0] ?? "") === "node" && run[1] ? run[1] : run[0];
     if (!token || !program) return Promise.resolve(null);
-    const base = (p: string) => p.replace(/^.*\//, "").replace(/\.[mc]?[jt]s$/, "");
-    const names = new Set(["pi", "claude", "codex", base(program)]);
-    return new Promise((resolve) => {
-      execFile("ps", ["-Ao", "pid=,args="], { timeout: 5000, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
-        if (err) return resolve(null);
-        for (const line of String(stdout).split("\n")) {
-          const m = /^\s*(\d+)\s+(.*)$/.exec(line);
-          if (!m) continue;
-          const pid = Number(m[1]);
-          const args = m[2]!.split(/\s+/);
-          if (pid === process.pid || !args.includes(token)) continue;
-          if (args.some((a) => /herdr-chat-host$|host\/main\.ts$/.test(a))) continue; // a chat host, not a TUI
-          if (args.slice(0, 3).some((a) => names.has(base(a)))) return resolve(pid);
-        }
-        resolve(null);
-      });
-    });
+    const names = new Set(["pi", "claude", "codex", programName(program)]);
+    return commandLines().then((procs) => {
+      for (const { pid, args } of procs) {
+        if (pid === process.pid || !args.includes(token)) continue;
+        if (args.some((a) => CHAT_HOST.test(a))) continue; // a chat host, not a TUI
+        if (args.slice(0, 3).some((a) => names.has(programName(a)))) return pid;
+      }
+      return null;
+    }, () => null);
   }
 
   /** handoff_started: the client reports the TUI's terminal; the host watches it from now on. */
@@ -1834,8 +1874,14 @@ export class Chat {
   /** The `op` dispatcher used by the server. */
   async op(name: string, a: Rec): Promise<unknown> {
     switch (name) {
-      case "send":
-        return this.send({ text: a.text, images: a.images, mode: a.mode, source: a.source === "external" ? "external" : "composer", from: typeof a.from === "string" ? a.from : undefined, decline: a.decline === true });
+      case "send": {
+        const from = typeof a.from === "string" ? a.from : undefined;
+        const own = a.source !== "external" && !from; // the person's draft, not another sender's message
+        const text = String(a.text ?? "");
+        // A draft the client won't hear was rejected (the failed `send` gives it back otherwise) goes back to the composer.
+        const onRejected = own ? (unheard: boolean) => { if (unheard) this.returnToComposer([text]); } : undefined;
+        return this.send({ text: a.text, images: a.images, mode: a.mode, source: own ? "composer" : "external", from, decline: a.decline === true }, { onRejected });
+      }
       case "limit_recovery":
         return this.limitKeeper.change({
           ...(typeof a.autoResume === "boolean" ? { autoResume: a.autoResume } : {}),

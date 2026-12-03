@@ -62,6 +62,15 @@ if [ -n "$KWIN" ]; then
   chmod +x "$BASE/shim/xdg-open"
   export PATH="$BASE/shim:$PATH"
 fi
+# The launcher shows only the agents Herdr finds installed (knownAgents: on PATH). A machine with none (the
+# test box) gets stand-ins for all three on PATH (nothing runs them: chats run the fakes by config), so the
+# flows see every row; one that has some (yours, or a replay that installs its own) keeps what it has.
+AGENT_BIN=
+if [ -z "${LIVE:-}" ] && ! command -v pi >/dev/null && ! command -v claude >/dev/null && ! command -v codex >/dev/null; then
+  AGENT_BIN="$BASE/agent-bin"; mkdir -p "$AGENT_BIN"
+  for a in pi claude codex; do printf '#!/bin/sh\necho "%s: an e2e stand-in (installed for the launcher)"\n' "$a" >"$AGENT_BIN/$a"; chmod +x "$AGENT_BIN/$a"; done
+  export PATH="$AGENT_BIN:$PATH"
+fi
 NODE="${NODE:-$(command -v node)}"
 mkdir -p "$HERDR_APP_HOME" "$XDG_STATE_HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
 echo '{"frame.welcomed": true, "layout": "main"}' >"$HERDR_APP_HOME/shared.json"
@@ -292,7 +301,9 @@ for f in sorted(glob.glob(sys.argv[1] + "/c-*.json")):
 sys.exit(1 if bad else 0)
 EOF
 }
-overlay_open() { "$APP" status | python3 -c 'import json,sys; o=json.load(sys.stdin)["overlays"]; sys.exit(0 if any(sys.argv[1] == (x if isinstance(x, str) else x.get("mod") or x.get("name")) for x in o) else 1)' "$1"; }
+# How many overlays of mod $1 are open; overlay_open: any.
+overlay_count() { "$APP" status | python3 -c 'import json,sys; o=json.load(sys.stdin)["overlays"]; print(sum(1 for x in o if sys.argv[1] == (x if isinstance(x, str) else x.get("mod") or x.get("name"))))' "$1"; }
+overlay_open() { [ "$(overlay_count "$1")" -gt 0 ] 2>/dev/null; }
 # The core's herdr-app document (spaces > tabs > pane trees).
 app_doc() {
   printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"hello","params":{"generation":1}}' \

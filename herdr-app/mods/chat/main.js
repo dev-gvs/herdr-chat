@@ -31,12 +31,11 @@ import { View, div } from "gpui-kit";
 import { fps_monitor } from "gpui-fps";
 import { v_flex, h_flex, Popup } from "gpui-base";
 import { agents, appHome, closeOverlay, focused, hc, home, layout, nextCommand, notify, openOverlay, panes, props, run, settings, setShared, shared, spaces, terminals, theme, updates, window as appWindow } from "herdr";
-import { randomBytes } from "crypto";
 import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
 import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
-import { Connection, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
+import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
 import { Store } from "./store.js";
 import { Timeline } from "./timeline.js";
 import { lineOf, planProgress, row, samePlan } from "./cards.js";
@@ -61,12 +60,13 @@ import { BackgroundWork, presentBackground } from "./background.js";
 import { SHELL_HINT, shellChip, shellCommandOf } from "./shell.js";
 import { recoveryBanner } from "./limits.js";
 import { PlanCards } from "./plancard.js";
-import { DEFAULT_PROVIDER, MOD, PROVIDERS, PROVIDER_NAMES, alpha, count, homeRel, icon, message, monoFont, plural, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
+import { DEFAULT_PROVIDER, MOD, PROVIDERS, PROVIDER_NAMES, alpha, baseName, count, hexId, homeRel, icon, message, monoFont, plural, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
 
 const COL_MAX = 800;
 const BOTTOM_PAD = 26; // the bottom block's pt(20) + pb(6)
 const DIALOG_TIMELINE_MIN = 60;
 const DIALOG_LIST_MIN = 120;
+const FAST_MS = 10_000; // how long a new chat or host is polled fast (100 ms) for its place and its host's hiding
 const APP_READ_AFTER_ECHO = 380; // ms from seeing a label echo to just before the app's next read (beforeAppRead)
 let VIEWS = 0;
 
@@ -191,6 +191,16 @@ export default class HerdrChat extends View {
     cx.timer.every(400, (cx) => this.tick(cx));
     this.bgWork = new BackgroundWork(this);
     cx.timer.every(1000, (cx) => this.bgWork.tick(cx));
+    // A new host's pane is hidden, then labeled, in steps (keepHostHidden): until both are done the
+    // steps are tried every 100 ms, not at the tick's 400, for FAST_MS after the chat opens or a new host
+    // appears (then the tick goes on alone). Its own quiet and app-read waits still hold.
+    this.fastUntil = Date.now() + FAST_MS;
+    cx.timer.every(100, (cx) => {
+      if (this.sub || this.peekMode || Date.now() > this.fastUntil) return;
+      const term = this.conn.hostTerminal();
+      if (!term || (this.hide?.terminal === term.address && this.hide.hidden === true && term.labels?.["herdr.tab"])) return;
+      this.keepHostHidden(this.myPane(), cx);
+    });
     this.composer.focus();
     cx.timer.after(400, () => this.composer.focus());
     // The right-click menu's Open as a chat tab (chat-menu): straight on to the tab.
@@ -232,7 +242,7 @@ export default class HerdrChat extends View {
   // Ask the core's layout document which pane has this chat's props. The
   // document may lag a new tab by a moment: tick() asks again until it knows.
   lookupPlace(cx) {
-    if (this.placeLooking || Date.now() - (this.placeTried ?? 0) < 600) return;
+    if (this.placeLooking || Date.now() - (this.placeTried ?? 0) < (this.place ? 600 : 100)) return;
     if (this.place && this.findPlace()) return;
     this.placeLooking = true;
     this.placeTried = Date.now();
@@ -257,6 +267,8 @@ export default class HerdrChat extends View {
       }
       this.debug.mark();
       cx.notify();
+      // A new tab's pane reaches the layout document a moment late: ask again soon, not at the next 400 ms tick.
+      if (!this.place && !this.findPlace() && Date.now() < this.fastUntil) cx.timer.after(120, (cx) => this.lookupPlace(cx));
     });
   }
 
@@ -367,8 +379,9 @@ export default class HerdrChat extends View {
     // background tab must never pull the person over to it.
     const shown = Boolean(me) && focused()?.tab === me.tab;
     if (!this.sub) {
+      this.keepPin();
       if (this.healHost(cx)) changed = true;
-      if (this.updateTick(cx)) changed = true;
+      if (this.updateTick(shown, cx)) changed = true;
       this.keepHostHidden(me, cx);
       if (this.redirectFocus(cx)) changed = true;
     }
@@ -500,16 +513,34 @@ export default class HerdrChat extends View {
     else kill();
   }
 
+  // The chat is in the agents list as its host's terminal, and a pin is the terminal's: it would
+  // end with it. So the chat remembers its host's pin and gives it to the next host, however the
+  // old one ended (an update, healHost, a crash).
+  keepPin() {
+    const term = this.conn.hostTerminal();
+    const a = term && agents().find((x) => x.address === term.address);
+    if (!a) return;
+    const p = this.pin;
+    if (p && p.terminal !== a.address && p.pinned && !a.pinned) {
+      this.log(`host ${a.address} replaced ${p.terminal}: pinned as it was`);
+      run("terminal.pin", { terminal: a.address, pinned: true });
+      this.pin = { terminal: a.address, pinned: true };
+      return;
+    }
+    if (!p || p.terminal !== a.address || p.pinned !== a.pinned) this.pin = { terminal: a.address, pinned: a.pinned };
+  }
+
   // A replacement host is on its way (replaceHost): the old one's bye and welcome are ours.
   replacing() {
     return Boolean(this.healing && !this.healing.restarted);
   }
 
-  // A host older than the install (update.js): restart it once the person asked and the chat is quiet.
-  updateTick(cx) {
+  // A host older than the install (update.js): restart it once the person asked and the chat is quiet
+  // (asked for every chat: once it's also on screen). `shown`: this chat's tab is the one showing.
+  updateTick(shown, cx) {
     if (this.conn.status !== "connected" || !this.store.loaded) return false;
     const host = this.conn.hostTerminal();
-    if (!this.updater.due({ welcome: this.conn.welcome, state: this.store.state, host, replacing: this.replacing() })) return false;
+    if (!this.updater.due({ welcome: this.conn.welcome, state: this.store.state, host, replacing: this.replacing(), shown })) return false;
     this.replaceHost(host, "update", cx);
     return true;
   }
@@ -529,18 +560,19 @@ export default class HerdrChat extends View {
     let h = this.hide;
     if (h?.terminal !== term.address) {
       h = this.hide = { terminal: term.address, at: Date.now(), pane: null, tab: null, hidden: null, checkedAt: 0, writes: [], errors: 0, stale: true };
+      this.fastUntil = Date.now() + FAST_MS;
       this.debug.mark();
     }
     const sig = panes().filter((p) => p.tab === me.tab).map((p) => p.pane).sort().join(",");
     if (sig !== this.tabSig) { this.tabSig = sig; this.tabSigAt = Date.now(); h.stale = true; }
-    // Quiet: no pane or tab moved in the last second, here or in any tab (see beforeAppRead).
+    // Quiet: no pane moved in this tab in the last 400 ms, and no pane or tab anywhere in the last second (see beforeAppRead).
     const world = `${spaces().flatMap((s) => s.tabs.map((t) => t.id)).join(",")}|${panes().map((p) => p.pane).join(",")}`;
     if (world !== this.worldSig) { this.worldSig = world; this.worldSigAt = Date.now(); }
     const quiet = Date.now() - (this.tabSigAt ?? 0) > 400 && Date.now() - (this.worldSigAt ?? 0) > 1000;
     // Another client can drop the flag without moving a pane: checked every 5 s while the tab shows.
     const period = focused()?.tab === me.tab ? 5000 : 30000;
     const due = h.stale || h.hidden !== true || Date.now() - h.checkedAt > period;
-    if (h.busy || !quiet || !due || Date.now() - h.checkedAt < 900) return;
+    if (h.busy || !quiet || !due || Date.now() - h.checkedAt < 300) return;
     h.busy = true;
     h.stale = false;
     cx.spawn(async (cx) => {
@@ -561,15 +593,19 @@ export default class HerdrChat extends View {
           const recent = h.writes.filter((t) => Date.now() - t < 20000);
           if (recent.length >= 3) return this.fallbackHide(term, `the hidden flag didn't stick (${recent.length} writes in 20 s)`, cx);
           // The app's own change goes first; after ~20 s of that (a mismatch inStep can't explain), write anyway.
-          const r = await hideHost(this.place.tab, term.address, { force: (h.waiting ?? 0) >= 20, beforeWrite: () => this.beforeAppRead(term.address, cx) });
+          const r = await hideHost(this.place.tab, term.address, { force: Boolean(h.waitingSince) && Date.now() - h.waitingSince >= 20000, beforeWrite: () => this.beforeAppRead(term.address, cx) });
           if (r.did === "waiting") {
             h.waits = (h.waits ?? 0) + 1;
-            h.waiting = (h.waiting ?? 0) + 1;
+            h.waitingSince ??= Date.now();
             h.stale = true;
-            if (h.waiting === 20) this.log(`host ${term.address}: the layout document still differs from the app's tabs: writing anyway`);
+            if (Date.now() - h.waitingSince >= 20000 && !h.forceLogged) {
+              h.forceLogged = true;
+              this.log(`host ${term.address}: the layout document still differs from the app's tabs: writing anyway`);
+            }
             return;
           }
-          h.waiting = 0;
+          h.waitingSince = null;
+          h.forceLogged = false;
           h.writes.push(Date.now());
           h.stale = true; // read it back
           this.log(`host ${term.address}: ${r.did === "added" ? `hidden pane ${r.pane} added` : r.did === "flagged" ? `pane ${r.pane} hidden` : `pane ${r.pane} already hidden`} (layout document)`);
@@ -857,9 +893,10 @@ export default class HerdrChat extends View {
     this.composer.dialogKeys = s.dialog?.method === "select" || s.dialog?.method === "confirm";
     this.composer.askCard = s.dialog?.method === "permission" || s.dialog?.method === "questions" ? s.dialog.method : null;
     if (s.editorText != null && s.editorText !== this.editorAcked) {
+      // The host piles up text until it is acknowledged: only what this view hasn't added yet goes in.
+      const added = this.editorAcked && s.editorText.startsWith(`${this.editorAcked}\n\n`) ? s.editorText.slice(this.editorAcked.length + 2) : s.editorText;
       this.editorAcked = s.editorText;
-      this.composer.set(s.editorText);
-      this.composer.focus();
+      this.toComposer(added);
       this.req("ack_editor_text", {}, cx);
     } else if (s.editorText == null) this.editorAcked = null;
     if (this.composer.menu?.kind === "slash") this.updateMenu(cx);
@@ -902,13 +939,26 @@ export default class HerdrChat extends View {
     });
   }
 
+  // Text (and image chips) handed back to the composer: a queued message taken out to edit, a send
+  // the agent rejected, text the host returns (`editorText`). It goes after what is typed there,
+  // never over it.
+  toComposer(text, images = []) {
+    const now = this.composer.value.replace(/\s+$/, "");
+    if (text) this.composer.set(now.trim() ? `${now}\n\n${text}` : text);
+    for (const im of images) this.composer.addChip(im.path, { size: im.size ?? null });
+    this.composer.focus();
+  }
+
   // `mode`: "auto" (Enter: steers while the agent works) or "followUp" (Alt+Enter: after this run).
   // A follow-up taken out of its lane for editing goes back to it on Enter (its lane never changes implicitly).
   send(cx, mode = "auto") {
-    if (mode === "auto" && this.editingQueued?.lane === "followUp") mode = "followUp";
+    const editing = this.editingQueued;
+    if (mode === "auto" && editing?.lane === "followUp") mode = "followUp";
     this.editingQueued = null;
+    // The draft as typed (its skill pills as `/skill:…`, its chips), for when the send fails.
+    const draft = { text: this.composer.value.replace(/\s+$/, ""), images: this.composer.chips.map((c) => ({ path: c.path, size: c.size })) };
     const text = this.composer.message().replace(/\s+$/, "");
-    const images = this.composer.chips.map((c) => c.path);
+    const images = draft.images.map((c) => c.path);
     if (!text.trim() && !images.length) return;
     const command = images.length ? null : shellCommandOf(text, this.store.state);
     if (command !== null) {
@@ -939,7 +989,20 @@ export default class HerdrChat extends View {
     this.timeline.toBottom();
     // As T3 Code: sending while an approval waits declines it, and the message redirects the agent.
     const decline = this.store.state.dialog?.method === "permission";
-    this.fire("send", { text: sent, ...(images.length ? { images } : {}), mode, ...(decline ? { decline: true } : {}) }, cx);
+    // A failed send's draft goes back to the composer (a rejection after the host answered `pending`
+    // comes back as `editorText` instead). A send that timed out or lost the link may have gone through
+    // all the same: the draft comes back, with a warning.
+    const sendTimeout = 90_000; // past the host's wait for a starting agent (2 × 30 s) and its 1.5 s for the reply
+    cx.spawn(async (cx) => {
+      try {
+        await this.req("send", { text: sent, ...(images.length ? { images } : {}), mode, ...(decline ? { decline: true } : {}) }, cx, { timeout: sendTimeout });
+      } catch (e) {
+        this.toComposer(draft.text, draft.images);
+        this.editingQueued ??= editing;
+        this.flash(`send: ${message(e)}${e instanceof NotTaken ? "" : " (it may have been sent)"}`, cx);
+      }
+      cx.notify();
+    });
   }
 
   abort(cx) {
@@ -1259,11 +1322,8 @@ export default class HerdrChat extends View {
     }
     if (op === "edit") {
       return this.fire("queue_edit", { message: id }, cx, (d, cx) => {
-        const now = this.composer.value.replace(/\s+$/, "");
-        this.composer.set(now.trim() ? `${now}\n\n${d?.text ?? ""}` : d?.text ?? "");
-        for (const p of d?.images ?? []) this.composer.addChip(p);
+        this.toComposer(d?.text ?? "", (d?.images ?? []).map((path) => ({ path })));
         this.editingQueued = { lane };
-        this.composer.focus();
         const k = chordOf("steer") === "enter" || !chordOf("steer") ? "Enter" : keyHint("steer");
         this.flash(lane === "followUp" ? `Editing a follow-up: ${k} queues it again` : `Editing a steer: ${k} steers with it`, cx);
         this.debug.mark();
@@ -1276,7 +1336,7 @@ export default class HerdrChat extends View {
   newChat(cx, { cwd = this.cwd, session = null } = {}) {
     const place = this.findPlace();
     const provider = this.providerId();
-    const chat = `c-${randomBytes(4).toString("hex")}`;
+    const chat = `c-${hexId(8)}`;
     const hostEnv = props()?.hostEnv; // (E2E: the fake agent's scenario)
     this.lastNewChat = chat;
     run("tab.new", { name: provider, ...(place?.space ? { space: place.space } : {}), mod: MOD,
@@ -1360,7 +1420,7 @@ export default class HerdrChat extends View {
     let seq = 0;
     const row = (s, scope, now) => ({
       value: s.path, s, current: s.path === this.store.state.sessionFile,
-      label: oneLine(s.name || s.firstMessage) || s.path.split("/").pop(),
+      label: oneLine(s.name || s.firstMessage) || baseName(s.path),
       meta: [scope === "all" && s.cwd ? tildePath(s.cwd, this.homeDir) : null, s.messageCount == null ? null : plural(s.messageCount, "message"), relTime(s.modified, now)]
         .filter(Boolean).join(" · "),
     });
@@ -1720,7 +1780,8 @@ export default class HerdrChat extends View {
   // A file a tool touched, in an editor (files.js).
   openFile(path, line, cx) {
     const me = this.myPane();
-    const abs = path.startsWith("/") ? path : `${this.cwd ?? this.store.state.cwd}/${path}`;
+    // Absolute: /…, or C:\… on Windows. A network path (\\server\…) is refused in openFile.
+    const abs = /^(\/|[A-Za-z]:[\\/])/.test(path) ? path : `${this.cwd ?? this.store.state.cwd}/${path}`;
     this.lastOpen = { path: abs, line, at: Date.now(), how: null };
     cx.spawn(async (cx) => {
       try {
@@ -2230,7 +2291,7 @@ export default class HerdrChat extends View {
       plan: s.plan?.steps?.length ? { ...planProgress(s.plan), steps: s.plan.steps.map((x) => [x.text, x.status]), open: Boolean(this.planOpen) } : null,
       background: s.background?.length ? { title: presentBackground(s.background)?.title, ids: s.background.map((x) => x.id), open: Boolean(this.bgWork?.open), outputs: [...(this.bgWork?.outputs.keys() ?? [])] } : null,
       shellMode: Boolean(this.shellMode),
-      dialog: s.dialog ? { id: s.dialog.id, method: s.dialog.method, title: s.dialog.title, value: this.dialog.field ? this.dialog.value() : null,
+      dialog: s.dialog ? { id: s.dialog.id, method: s.dialog.method, title: s.dialog.title, value: this.dialog.field ? this.dialog.value() : null, commandShown: this.dialog.commandShown ?? null,
         ...this.dialog.form?.debugState() } : null,
       childApprovals: this.childApprovals.debugState(),
       statuses: s.statuses.map((x) => ({ key: x.key, text: x.spans.map((y) => y.text).join("") })),
@@ -2241,7 +2302,7 @@ export default class HerdrChat extends View {
         ...(it.kind === "tool" ? { name: it.name, title: it.title, images: it.images ?? [] } : {}),
         ...(it.kind === "assistant" ? { len: it.text.length, stopReason: it.stopReason ?? null } : {}),
         ...(it.kind === "notice" ? { level: it.level, text: (it.text ?? "").slice(0, 200), source: it.source ?? null } : {}) })),
-      hasOlder: this.store.hasOlder, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
+      hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
       expanded: [...this.expanded], full: [...this.full.keys()],
       sticky: this.timeline.sticky, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
       composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null },
@@ -2255,7 +2316,7 @@ export default class HerdrChat extends View {
       placeFrom: this.placeFrom, placeError: this.placeError ?? null, healed: this.healed ?? 0,
       hostHidden: this.hide?.hidden ?? null, hostNodePane: this.hide?.pane ?? null, hostNodeTab: this.hide?.tab ?? null, hideWrites: this.hide?.writes.length ?? 0, hideWaits: this.hide?.waits ?? 0, hidePhased: this.phased ?? 0, hideUnphased: this.unphased ?? 0,
       hideError: this.hide?.error ?? null, widths: this.widths ?? [],
-      hostAgent: ((a) => (a ? { pane: a.pane, tab: a.tab, status: a.status } : null))(host && agents().find((x) => x.address === host.address)),
+      hostAgent: ((a) => (a ? { pane: a.pane, tab: a.tab, status: a.status, pinned: a.pinned } : null))(host && agents().find((x) => x.address === host.address)),
       windowActive: Boolean(appWindow()?.active), tabStatus: spaces().flatMap((sp) => sp.tabs).find((x) => x.id === me?.tab)?.status ?? null, fallback: this.fallback, redirects: this.redirects ?? 0, redirectsFromRender: this.redirectsFromRender ?? 0, seenSent: this.seenSent ?? null,
       hostTab: host?.labels?.["herdr.tab"] ?? null, tabPanes: panes().filter((p) => p.tab === me?.tab).map((p) => ({ pane: p.pane, terminal: p.terminal, mod: p.mod ?? null })),
       shortcuts: this.keysReady ? shortcuts() : null, keyErrors: keyErrors, lastShortcut: this.lastShortcut ?? null, lastNewChat: this.lastNewChat ?? null,

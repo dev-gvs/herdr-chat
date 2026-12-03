@@ -157,7 +157,7 @@ type ChatState = {
   statuses: { key: string; spans: Span[] }[];             // extension setStatus, key order
   widgets: { key: string; placement: "aboveEditor" | "belowEditor"; lines: Span[][] }[];
   title: string | null;          // extension setTitle (ANSI stripped)
-  editorText: string | null;     // extension set_editor_text; client puts it in the composer, then calls ack_editor_text
+  editorText: string | null;     // text for the composer (extension set_editor_text; unsent text the host returns); client adds it after any typed text (only the part after what it already added: the host piles text up until acknowledged), then calls ack_editor_text
   commands: Command[];           // the slash menu, built-ins first
 };
 
@@ -370,6 +370,7 @@ commands, prompt templates and `skill:` commands.
 | assistant/thinking text per item | 256 KiB (head kept, then a truncation marker) |
 | snapshot items | 200 |
 | record size, both directions | 8 MiB; larger records are dropped and logged |
+| an agent's reply to a request (host ← agent: `get_messages`, a thread's pages) | 64 MiB; a larger one fails only that request |
 | code block highlighting | 2000 lines per block, 60k spans per item |
 | `diffLines` | 256 KiB of diff |
 | mermaid source | 32 KiB |
@@ -421,7 +422,8 @@ built-ins with the agent's commands:
 // method "permission": the agent asks before running a tool.
 { id; method: "permission"; title: string; message?: string;
   tool?: { name: string; title: string; detail?: ToolDetail; args?: string };   // what will run, rendered like a tool card header
-  choices: { id: string; label: string; kind: "allow" | "allow_always" | "deny" | "other"; description?: string }[];
+  choices: { id: string; label: string; kind: "allow" | "allow_always" | "deny" | "other"; description?: string;
+             reasonPrompt?: string }[];   // a deny: the question its reason field asks (the client's default: "Why not?")
   timeoutAt?: number }
 // method "questions": the agent asks the user (Claude AskUserQuestion, Codex requestUserInput).
 { id; method: "questions"; title: string;
@@ -556,6 +558,15 @@ same for every provider, so remove, edit and move work alike.
   in `restored`, after the steers. A run stopped from elsewhere, a failed run,
   an agent exit, `resume`, a conflict: they go to `state.editorText` (the
   composer).
+- **Rejected message:** a `send` the agent rejects fails with the agent's
+  error, and the client puts its draft back. Rejected after `send` answered
+  `pending` (no error left to fail with), a composer message's text goes to
+  `state.editorText` instead (its text only: image chips are not returned),
+  as it does if the agent exits before replying; one from another sender
+  (`source: "external"`, `from`) does not. A queue row moved (`queue_move`)
+  and then rejected goes back the same way. A `send` that times out or loses
+  the link may still have gone through: the client gives the draft back and
+  says so.
 - **Idle:** `mode: "followUp"` just sends. A held command (`/compact`, `/name …`)
   runs when its turn comes; one that answers without a run lets the next go.
 - **Commands while working (fork, from T3 Code):** a message that is only a slash
@@ -587,6 +598,7 @@ Which steers can be taken back, per provider (`ProviderAdapter.canRemoveQueued` 
 | Pi | `clear_queue`, then the others re-sent as steers, in order | every entry of Pi's queue is the host's (it has their text and images) |
 | Claude Code | `control cancel_async_message {message_uuid}` | until the CLI dequeues it (`cancelled: false` → "Too late") |
 | Codex | no: `turn/steer` has no way back | never; only a follow-up the adapter holds (sent while compacting or between turns) |
+| Antigravity | takes no steers (`capabilities.steer: false`): every message sent mid-run is a held follow-up, `queue_move` to steer is refused | always, as a held follow-up |
 
 Held follow-ups can always be taken back.
 
@@ -607,9 +619,9 @@ finds and treats it ([research/subagent-chat.md](research/subagent-chat.md)).
 
 ### The host as a sub-agent: `herdr-chat-host run`
 
-`bin/herdr-chat-subagent [--provider pi|claude|codex] [--session <f>] [--cwd <d>] [-- <agent args>]`
+`bin/herdr-chat-subagent [--provider pi|claude|codex|agy] [--session <f>] [--cwd <d>] [-- <agent args>]`
 (= `herdr-chat-host run …`) is what a parent agent's `hc run` starts, directly or
-through the hc templates `pi-chat`, `claude-chat`, `codex-chat`. It `serve`s with:
+through the hc templates `pi-chat`, `claude-chat`, `codex-chat`, `agy-chat`. It `serve`s with:
 
 - `--chat c-<8 hex>`: a fresh id each time (`--chat` is refused: a known id resumes that chat's session);
 - `--state-dir ${HERDR_APP_HOME:-~/.config/herdr-app}/data/herdr-chat`, where the mod reads the registry;
@@ -667,7 +679,7 @@ under the composer; a click copies it.
 
 - **The host's build.** `welcome.host` is `{pid, version, build, startedAt}`: `version` from package.json, `build` a hash of the host's own code (`host/build.ts`), `startedAt` the process start (ms). The registry records `version` and `build` (it has `startedAt`). `herdr-chat-host build` prints `{version, build}`; the install writes them into `mods/chat/config.json` with `installedAt` (ms), `channel` (`release` when the one-liner installed it, else `clone`) and `update` (the command that updates a release).
 - **An outdated chat.** A host that started before `installedAt` and whose `build` differs (or has none: before 0.3) runs older code. A host started after the install never counts, so in a clone, edited code isn't an update until `./install.sh`. The chat (`mods/chat/update.js`, one `Updater`) restarts it on the same session (`shutdown`, then a new host, as `healHost` does) once the person asks and the chat is quiet: idle (or the agent exited), no dialog, nothing queued, no live sub-agent of its own (their reports go to the host's terminal). Never a sub-agent's chat. One try per install build.
-- **The questions** (`mods/new-chat/update.js`, the layout's floating block): after an install, "Restart N chats?" (Restart sets the shared `herdr-chat.update.restart` to the build: every chat restarts when quiet; Later sets `herdr-chat.update.later`: a bar in each chat, its Restart and `/reload` still work). For a release install, once a day (or `new-chat.update-check`), GitHub's latest release (tags `X.Y.Z` only): "X is available" → Update runs `update --version X` in a core terminal, with a PATH holding the node, hc and agents config.json names (a core terminal lacks the login PATH). The update is done when that terminal ends (shared `herdr-chat.update.running`, then `.result`); on success the restart question follows. Settings: `"updates": {"check": false}` turns the lookup off; `feed` points it elsewhere.
+- **The questions** (`mods/new-chat/update.js`, the layout's floating block; each one a window, never a dialog, so the app stays usable while nobody answers, and one at a time: asking again replaces it in place): after an install, "Update N chats?" (Update sets the shared `herdr-chat.update.restart` to the build: each chat restarts once quiet and on screen, so the one showing restarts now and the others as they are opened (v3.10); Later sets `herdr-chat.update.later`: a bar in each chat, its Restart and `/reload` still work). For a release install, once a day (or `new-chat.update-check`), GitHub's latest release (tags `X.Y.Z` only): "X is available" → Update runs `update --version X` in a core terminal, with a PATH holding the node, hc and agents config.json names (a core terminal lacks the login PATH). The update is done when that terminal ends (shared `herdr-chat.update.running`, then `.result`); on success the restart question follows. Settings: `"updates": {"check": false}` turns the lookup off; `feed` points it elsewhere. The lookup sends `User-Agent: herdr-chat/<version>`: GitHub's API refuses a request without one (403), and the app's `fetch` sends none (before 0.7.1, every lookup failed this way and was taken for being offline). The daily lookup fails quietly; `new-chat.update-check` shows why it failed.
 - **Shutdown** cuts a client that doesn't close its side within 500 ms, so a restart never waits on a client.
 
 ## v3.6: the plan (state, not an item)
@@ -819,3 +831,22 @@ type Selection = { model: string /* "provider/id" */; name: string; thinking: st
 
 - **`proposed_plan`**: Claude Code's `ExitPlanMode` input `plan`, right after its tool row (live and from the transcript); Codex's `plan` item (plan mode), streamed from `item/plan/delta`, no longer part of the answer's text. A subagent's nests under its card. The transcript prints `· Proposed plan` and the markdown.
 - **`modelSwitch`** on a top-level user message that starts a run: the model, or a known effort, differs from what the last run started with. The first message of a session has none. A resumed session's come from its answers' `model` (no effort, names are ids).
+
+## v3.9: a restart keeps the conversation (additive)
+
+### ChatState
+
+```ts
+historyPending: boolean;   // the agent is starting on a session whose history isn't in the timeline yet
+```
+
+- **The host.** `true` from the moment the host starts (a client can connect before it has the session) until the history is in: the snapshot that carries the history also carries `false`, so a client never sees it end ahead of the history. It ends without a history too: a new chat with no session, a failed `get_messages` (the warning says why), a conflict, an agent that exits or fails to start.
+- **The mod.** A snapshot with `historyPending` while the chat already shows a conversation (a restarted host: an update's restart, `healHost`, `/reload` on an outdated host) keeps the items on screen and takes only the state (`Store.held`). Patches meanwhile change only the state: the new host's item ids are its own. The next snapshot without it replaces the items. A chat that shows nothing yet takes the empty timeline as before.
+- **Large sessions.** Pi's `get_messages` answers the whole session on one line, which for a long one is over the 8 MiB record cap. The host frames Pi's output up to 64 MiB (`MAX_REPLY_BYTES`, framing.ts, as for Codex and Antigravity). An event over 8 MiB is still dropped as before.
+- **Pins.** A chat is in Herdr's agents list as its host's terminal, and a pin ends with its terminal. The mod remembers whether its host was pinned and pins the next host it gets (`keepPin`, main.js), however the old one ended.
+
+## v3.10: an update restarts the chats as they are opened (no wire change)
+
+- **Why.** Restarting every chat at once started every chat's agent at once. With 13 chats, Pi took 7–30 s to be ready (each loads the person's extensions), past the host's 10 s "taking a long time to start" warning, and the machine's load froze the app for seconds. A chat nobody looks at doesn't need the new code until it's opened.
+- **The rule** (`mods/chat/update.js` `due`): asked for every chat (the question's Update), a chat restarts once it is quiet **and** its tab is the one showing. Asked for this chat (its bar's Restart, `/reload`): once quiet, on screen or not. Only chats the person opens start an agent, one at a time.
+- **An old host meanwhile.** It keeps running the version it started with, which the install may have removed (it keeps two): the host is one bundled file, loaded whole at start (highlight.js and beautiful-mermaid included), and reads nothing of its folder after that.

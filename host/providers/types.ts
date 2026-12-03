@@ -12,7 +12,7 @@ import type { DocumentBlock } from "../documents.ts";
 export type { ToolDetail, UserSource, StopReason, Usage, PlanStep };
 
 /** Provider ids. The core treats this as an opaque string; these are the known ones. */
-export type ProviderId = "pi" | "claude" | "codex" | (string & {});
+export type ProviderId = "pi" | "claude" | "codex" | "agy" | (string & {});
 
 /** Base64 image content, as it arrives from the agent. The core saves it to a file. */
 export type ImageBlock = { data: string; mimeType: string };
@@ -90,7 +90,11 @@ export type BackgroundTask = {
 
 // ---------------------------------------------------------------- asks
 
-export type PermissionChoice = { id: string; label: string; kind: "allow" | "allow_always" | "deny" | "other"; description?: string };
+export type PermissionChoice = {
+  id: string; label: string; kind: "allow" | "allow_always" | "deny" | "other"; description?: string;
+  /** A deny's reason field: the question the typed text answers (the client's default: "Why not?"). */
+  reasonPrompt?: string;
+};
 export type Question = {
   id: string;
   header?: string;
@@ -443,6 +447,11 @@ export interface ProviderAdapter {
   compact(instructions?: string): Promise<void>;
   newSession(): Promise<void>;
   switchSession(path: string): Promise<void>;
+  /**
+   * Optional: why this agent can't resume that session in a chat (null: it can). The chat asks before
+   * anything of its own stops (a run, its agent for a conflict), so a refusal leaves the chat as it was.
+   */
+  cantResume?(path: string): string | null;
   setName(name: string): Promise<void>;
 
   // ---- fork (the person's messages, then a new session from before one of them)

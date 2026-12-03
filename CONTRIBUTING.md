@@ -2,7 +2,7 @@
 
 ## Setup
 
-You need what [the README](README.md#requirements) lists (macOS or Linux, the Herdr app,
+You need what [the README](README.md#requirements) lists (macOS, Linux or Windows, the Herdr app,
 herdr-core, an agent), plus git and **Node 24 or later**: a checkout runs the
 host's TypeScript directly, where a release ships it built and runs on Node
 20. With the Herdr app open:
@@ -25,7 +25,7 @@ release is built (below).
 ## Tests
 
 ```sh
-npm test                    # the host end to end: the real host, real TCP and WebSocket clients, fake Pi/Claude/Codex
+npm test                    # the host end to end: the real host, real TCP and WebSocket clients, fake Pi/Claude/Codex/Antigravity
 npx tsc --noEmit -p .       # typecheck the host (npm run typecheck)
 tests/e2e/run.sh            # the mods in a private Herdr app (macOS)
 tests/box/box run <item>    # the same flows in the test box: Linux, Docker, offline
@@ -33,7 +33,7 @@ tests/box/box run <item>    # the same flows in the test box: Linux, Docker, off
 
 - **`npm test`** runs `tests/host/*.test.ts`: the real `herdr-chat-host`
   process against the fake agents (`tests/fake-pi/`, `tests/fake-claude/`,
-  `tests/fake-codex/`) and recorded real sessions (`tests/fixtures/`).
+  `tests/fake-codex/`, `tests/fake-agy/`) and recorded real sessions (`tests/fixtures/`).
   `LIVE=1 npm test` adds one run on real Pi.
 - **`tests/e2e/run.sh [artifacts dir] [flows…]`** starts a private Herdr app
   with its own app home and its own herdr-core session, installs the mods
@@ -77,6 +77,9 @@ Commit messages and PR titles use
 `fix:`, `docs:`, `test:`, `chore:`, with an optional area, for example
 `fix(host): …` or `feat(chat): …`. CI checks PR titles, and the changelog and the
 version come from them.
+
+A PR's description and its before/after clips: see the
+[pull-request skill](.agents/skills/pull-request/SKILL.md).
 
 A change to the wire protocol changes the host and the mod together, and
 [docs/dev/protocol.md](docs/dev/protocol.md) with them.

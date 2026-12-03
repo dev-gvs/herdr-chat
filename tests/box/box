@@ -39,10 +39,18 @@ The box
   box down <item> | --all           remove the box (proof stays)
 
 Tests and replays (each starts its own fresh app; one at a time a box, and not while the live app is up)
-  box run <item> [--run NAME] [--replace] [--allow-dirty] [--script PATH] [args...]
+  box run <item> [--run NAME] [--replace] [--allow-dirty] [--script PATH | --script-file FILE] [args...]
                                     tests/e2e/run.sh flows (args; none: all), or --script PATH
-                                    (in the repo, e.g. a replay) with the run dir first
-  box test <item> [args...]         npm test in the box
+                                    (in the repo, e.g. a replay) with the run dir first, or
+                                    --script-file FILE (a file on this machine, copied in; kept
+                                    in the run dir as script.sh), so the worktree stays clean
+  box test <item> [args...]         npm test in the box (a failure: "✖ <name> (<duration>)")
+  box typecheck <item>              npm run typecheck in the box
+  box scene <item> <scene.sh> --run NAME [--replace] [--allow-dirty] [--seconds N]
+                                    the one check and proof: a fresh app, the scene's setup, play
+                                    (filmed), then check; prints "scene: <dir> (exit N)", exit =
+                                    the check's (2: the run broke first); <dir>/box/run.log has
+                                    its FAIL line, clip.mp4 the film
 
 Film it (in the live app, below)
   box record <item> <scene.sh> [--run NAME] [--replace] [--allow-dirty] [--seconds N]
@@ -152,7 +160,7 @@ cmd_up() {
   [ -f "$wt/package.json" ] || die "$wt isn't a herdr-chat checkout"
   need_docker
   docker image inspect "$image" >/dev/null 2>&1 || { [ "$image" = "$IMAGE" ] || die "no image $image (box build --app/--core)"; info "no image yet: building it"; cmd_build; }
-  if docker inspect "$(cname "$item")" >/dev/null 2>&1; then die "box $item exists (box down $item first)"; fi
+  if docker inspect "$(cname "$item")" >/dev/null 2>&1; then die "box $item already exists (box down $item first)"; fi
   [ -d "$wt/node_modules" ] || info "note: $wt has no node_modules; run \`npm ci --ignore-scripts\` there (the box has no network)"
   mkdir -p "$PROOF_ROOT/$item"
   # No capabilities, no privilege gain, a cap on processes: what runs in it is untrusted.
@@ -208,7 +216,7 @@ stop_on_interrupt() { # stop_on_interrupt <item> <lock>
 
 cmd_run() {
   local item=${1:-}; check_item "$item"; shift
-  local run=e2e replace= dirty= script=tests/e2e/run.sh
+  local run=e2e replace= dirty= script=tests/e2e/run.sh file=
   local args=()
   while [ $# -gt 0 ]; do
     case $1 in
@@ -216,6 +224,7 @@ cmd_run() {
       --replace) replace=1 ;;
       --allow-dirty) dirty=1 ;;
       --script) [ $# -ge 2 ] || die "--script needs a path"; script=$2; shift ;;
+      --script-file) [ $# -ge 2 ] || die "--script-file needs a file"; file=$2; shift ;;
       *) args+=("$1") ;;
     esac
     shift
@@ -223,11 +232,16 @@ cmd_run() {
   # Every argument before anything changes.
   check_run "$run"
   [[ "$script" != /* && "/$script/" != */../* ]] || die "--script is a path in the repo (e.g. tests/repro/run.sh)"
+  [ -z "$file" ] || [ -f "$file" ] || die "no file $file"
   need_box "$item"
   bexec "$item" sh -c '/opt/box/exclusive.sh --free display && /opt/box/exclusive.sh --free src' || exit 75
   local wt rev dir rc=0
   wt=$(worktree_of "$item"); rev=$(rev_of "$wt")
   dir=$(new_run_dir "$item" "$run" "$rev" "$replace" "$dirty" "$wt")
+  if [ -n "$file" ]; then # a host file: kept with the proof, run from outside the snapshot
+    cp "$file" "$dir/script.sh"; chmod 0755 "$dir/script.sh"
+    docker cp -q "$dir/script.sh" "$(cname "$item"):/tmp/run-script.sh"; script=/tmp/run-script.sh
+  fi
   local b; b=$(mktemp -d)
   git -C "$wt" bundle create "$b/worktree.bundle" HEAD --tags >/dev/null 2>&1 || : >"$b/worktree.bundle"
   docker cp -q "$b/worktree.bundle" "$(cname "$item"):/tmp/worktree.bundle"; rm -rf "$b"
@@ -239,6 +253,10 @@ cmd_run() {
   echo "run: $dir (exit $rc)"
   return $rc
 }
+
+# A scene into the box, as /tmp/run-scene/scene.sh: written by the box's user, so it's readable
+# whatever its mode on this machine (docker cp would keep a 0600 file's owner and mode).
+scene_in() { bexec "$1" sh -c 'rm -rf /tmp/run-scene && mkdir /tmp/run-scene && cat >/tmp/run-scene/scene.sh' <"$2" || die "couldn't copy the scene in"; }
 
 cmd_record() {
   local item=${1:-} scene=${2:-}; check_item "$item"; [ -n "$scene" ] || die "usage: box record <item> <scene.sh> [--run NAME]"
@@ -259,10 +277,55 @@ cmd_record() {
   wt=$(worktree_of "$item")
   dir=$(new_run_dir "$item" "$run" "$(rev_of "$wt")" "$replace" "$dirty" "$wt")
   cp "$scene" "$dir/scene.sh"
-  docker cp -q "$scene" "$(cname "$item"):/tmp/scene.sh"
-  appv "$item" record /tmp/scene.sh /home/box/out "$secs" || rc=$?
+  scene_in "$item" "$scene"
+  appv "$item" record /tmp/run-scene/scene.sh /home/box/out "$secs" || rc=$?
   pull_out "$item" /home/box/out "$dir"
   echo "record: $dir (exit $rc)"
+  return $rc
+}
+
+# The one check and the one proof: a fresh live app from a fresh snapshot, the scene filmed
+# (record.py: setup, then play), then its `check` against what the app shows now. The exit is
+# the check's; 2 when the run broke before it (setup failed, nothing filmed). <dir>/box/ holds
+# run.log (the recorder's and the check's output: a FAIL line when the check failed), clip.mp4,
+# frames/ and app.log.
+cmd_scene() {
+  local item=${1:-} scene=${2:-}; check_item "$item"; [ -n "$scene" ] || die "usage: box scene <item> <scene.sh> --run NAME [--replace]"
+  shift 2
+  local run=scene replace= dirty= secs=30
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --run) [ $# -ge 2 ] || die "--run needs a name"; run=$2; shift ;;
+      --replace) replace=1 ;; --allow-dirty) dirty=1 ;;
+      --seconds) [ $# -ge 2 ] || die "--seconds needs a number"; secs=$2; shift ;;
+      *) die "unknown option $1" ;;
+    esac
+    shift
+  done
+  check_run "$run"; [ -f "$scene" ] || die "no scene $scene"; [[ "$secs" =~ ^[0-9]+$ ]] || die "--seconds is a number"
+  need_box "$item"
+  bexec "$item" sh -c '/opt/box/exclusive.sh --free display && /opt/box/exclusive.sh --free src' || exit 75
+  local wt dir rc=0
+  wt=$(worktree_of "$item")
+  dir=$(new_run_dir "$item" "$run" "$(rev_of "$wt")" "$replace" "$dirty" "$wt")
+  cmd_sync "$item" >/dev/null
+  cp "$scene" "$dir/scene.sh"
+  scene_in "$item" "$scene"
+  appv "$item" up >/dev/null || { rc=$?; [ $rc = 75 ] && exit 75; die "the app didn't start (box logs $item)"; }
+  trap 'appv "$item" down >/dev/null 2>&1; exit 130' INT TERM
+  bexec "$item" bash -c '
+    out=/home/box/out
+    /opt/box/app.sh record /tmp/run-scene/scene.sh "$out" "$1" >/tmp/scene-record.log 2>&1 || echo "note: the recorder exited non-zero (above)" >>/tmp/scene-record.log
+    mv /tmp/scene-record.log "$out/run.log"
+    cp /home/box/live/dev.log "$out/app.log" 2>/dev/null
+    if [ ! -f "$out/clip.mp4" ]; then echo "scene: the run broke before its check (nothing filmed)" >>"$out/run.log"; exit 2; fi
+    echo "--- check" >>"$out/run.log"
+    bash /tmp/run-scene/scene.sh check >>"$out/run.log" 2>&1' _ "$secs" || rc=$?
+  appv "$item" down >/dev/null 2>&1 || true
+  trap - INT TERM
+  pull_out "$item" /home/box/out "$dir"
+  [ ! -f "$dir/box/run.log" ] || [ -L "$dir/box/run.log" ] || tail -n 15 -- "$dir/box/run.log" >&2
+  echo "scene: $dir (exit $rc)"
   return $rc
 }
 
@@ -270,7 +333,13 @@ cmd_test() {
   local item=${1:-}; check_item "$item"; shift; need_box "$item"
   cmd_sync "$item" >/dev/null
   stop_on_interrupt "$item" src
+  # (node's spec reporter prints each failure as "✖ <name> (<duration>)", the box's format)
   bexec "$item" /opt/box/exclusive.sh src test npm test --silent -- "$@"
+}
+cmd_typecheck() {
+  local item=${1:-}; check_item "$item"; need_box "$item"
+  cmd_sync "$item" >/dev/null
+  bexec "$item" /opt/box/exclusive.sh src typecheck npm run -s typecheck
 }
 cmd_exec() {
   local item=${1:-}; check_item "$item"; shift; need_box "$item"
@@ -311,6 +380,8 @@ case "${1:-}" in
   sync) shift; cmd_sync "$@" ;;
   run) shift; cmd_run "$@" ;;
   test) shift; cmd_test "$@" ;;
+  typecheck) shift; cmd_typecheck "$@" ;;
+  scene) shift; cmd_scene "$@" ;;
   exec) shift; cmd_exec "$@" ;;
   shot) shift; cmd_shot "$@" ;;
   record) shift; cmd_record "$@" ;;

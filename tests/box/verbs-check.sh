@@ -107,12 +107,25 @@ refused() { local name=$1; shift; if "$@" >/dev/null 2>&1; then no "$name: not r
 refused "a run name with .." "$B" run "$item" --run 'a/../../x' basic
 refused "an absolute run name" "$B" run "$item" --run /tmp/x basic
 refused "--script outside the repo" "$B" run "$item" --run x --script ../x.sh
+refused "a --script-file that isn't there" "$B" run "$item" --run x --script-file /nonexistent/x.sh
 P=${BOX_PROOF_DIR:-$HOME/.cache/herdr-chat-box}/$item
 mkdir -p "$P/lk"; ln -sfn "$OUT" "$P/lk/run"
 refused "a run dir that is a link" "$B" run "$item" --run lk/run basic
 rm -rf "$P/lk"
+refused "a scene run name with .." "$B" scene "$item" "$(dirname "$B")/scenes/model-picker.sh" --run 'a/../../x'
 "$B" app up "$item" >/dev/null
 refused "a run while the live app is up" "$B" run "$item" --run busy basic
+"$B" scene "$item" "$(dirname "$B")/scenes/model-picker.sh" --run busy >/dev/null 2>&1; rc=$?
+[ $rc = 75 ] && ok "a scene while the live app is up: busy, exit 75" || no "a scene while the live app is up: exit $rc, not 75"
 "$B" app down "$item" >/dev/null
+
+# The contract's checks: typecheck, and a scene's verdict, film and FAIL line.
+check "typecheck: exit 0 on a clean tree" "$B" typecheck "$item"
+S=$("$B" scene "$item" "$(dirname "$B")/scenes/model-picker.sh" --run verbs-scene --replace 2>/dev/null | sed -n 's/^scene: \(.*\) (exit 0)$/\1/p')
+[ -n "$S" ] && [ -s "$S/box/clip.mp4" ] && grep -q '^ok: picked' "$S/box/run.log" && ok "scene: model-picker exits 0, filmed ($S/box/clip.mp4)" || no "scene: model-picker didn't pass with a clip"
+F=$(mktemp); sed 's/claude-sonnet-5 \]/no-such-model ]/' "$(dirname "$B")/scenes/model-picker.sh" >"$F"
+"$B" scene "$item" "$F" --run verbs-scene-fail --replace >/dev/null 2>&1; rc=$?; rm -f "$F"
+S=${BOX_PROOF_DIR:-$HOME/.cache/herdr-chat-box}/$item/verbs-scene-fail
+[ $rc = 1 ] && grep -q '^FAIL ' "$S/box/run.log" && [ -s "$S/box/clip.mp4" ] && ok "scene: a failing check exits 1 with its FAIL line in run.log, still filmed" || no "scene: a failing check exited $rc"
 echo "$([ $fails = 0 ] && echo "all passed" || echo "$fails failed")"
 exit $((fails > 0))

@@ -1,13 +1,15 @@
 // Continue as chat asks the host which session a running agent TUI has open
 // (`herdr-chat-host tui-session`), each agent its own way: Pi's lock-extension
 // label, Claude Code's live-process registry, Codex's newest rollout in the
-// TUI's folder since it started (one in another folder, or older, isn't it).
+// TUI's folder since it started (one in another folder, or older, isn't it),
+// Antigravity's conversation database the TUI has open.
 // The TUI is a real process (sleep), so its pid and start time are real; the terminal says it runs the agent
 // (its argv as Herdr reports it), so the host takes that pid.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { HOST_ENTRY, HOST_NODE } from "./harness.ts";
@@ -21,7 +23,7 @@ function ask(provider: string, pid: number, cwd: string, env: Record<string, str
   return r.status === 0 ? { ok: JSON.parse(r.stdout) } : { error: r.stderr.trim() };
 }
 
-test("tui-session: Pi by its label (with the session's model and thinking), Claude Code by its registry, Codex by its newest rollout in the folder", async () => {
+test("tui-session: Pi by its label (with the session's model and thinking), Claude Code by its registry (a Code Mode session refused), Codex by its newest rollout in the folder", async () => {
   const d = realpathSync(mkdtempSync(join(tmpdir(), "herdr-chat-tui-")));
   const cwd = join(d, "repo");
   mkdirSync(cwd);
@@ -44,6 +46,10 @@ test("tui-session: Pi by its label (with the session's model and thinking), Clau
     mkdirSync(project, { recursive: true });
     writeFileSync(join(project, "abc-123.jsonl"), jsonl([{ type: "user", message: { role: "user", content: "hi" } }]));
     assert.equal(ask("claude", pid, cwd, { CLAUDE_CONFIG_DIR: claude }).ok?.session, join(project, "abc-123.jsonl"));
+    // A Code Mode session (its `repl-mode` record): Claude Code resumes it only in its terminal, so it's refused
+    // before the TUI is stopped.
+    writeFileSync(join(project, "abc-123.jsonl"), jsonl([{ type: "repl-mode", replMode: true, sessionId: "abc-123" }, { type: "user", message: { role: "user", content: "hi" } }]));
+    assert.match(ask("claude", pid, cwd, { CLAUDE_CONFIG_DIR: claude }).error!, /runs in Code Mode, which Claude Code resumes only in its terminal/);
     const other = spawn("sleep", ["30"], { stdio: "ignore" });
     try {
       assert.match(ask("claude", other.pid!, cwd, { CLAUDE_CONFIG_DIR: claude }).error!, /didn't register this process/);
@@ -72,5 +78,44 @@ test("tui-session: Pi by its label (with the session's model and thinking), Clau
     });
   } finally {
     tui.kill();
+  }
+});
+
+// Antigravity: the conversation the TUI's process tree holds open (agy keeps it in SQLite, so a -wal file may be
+// what lsof names, and a launcher's child may hold it). How it can go wrong, and the case that catches it:
+// - another SQLite file (agy's own state) taken for the conversation: "state.db" below;
+// - the -wal file's name returned as the session (the chat would resume "<id>.db-wal"): one TUI holds only that;
+// - a file held by the launcher's child missed: every file is held by the child, under `sh`;
+// - none open (a new TUI, no message yet): a reason, not a guess;
+// - two conversations open: refused, not one of them picked.
+test("tui-session: Antigravity by the conversation its process tree has open", { skip: process.platform === "win32" && "no lsof on Windows" }, async (t) => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "herdr-chat-agy-tui-")));
+  const conv = join(home, ".gemini", "antigravity-cli", "conversations");
+  mkdirSync(conv, { recursive: true });
+  const holds = async (files: string[]) => {
+    for (const f of files) writeFileSync(f, "");
+    // The TUI: a launcher (sh) whose child holds the files, as a node-launched agy's would.
+    const script = `const fs = require("fs"); for (const f of JSON.parse(process.argv[1])) fs.openSync(f, "r"); console.log("open"); setTimeout(() => {}, 30000);`;
+    const tui = spawn("sh", ["-c", `"$0" -e "$1" "$2"; true`, process.execPath, script, JSON.stringify(files)], { stdio: ["ignore", "pipe", "ignore"] });
+    await once(tui.stdout!, "data");
+    return tui;
+  };
+  const ask_ = (pid: number) => ask("agy", pid, home, { HOME: home });
+  const cases: [string, string[], (r: ReturnType<typeof ask>, pid: number) => void][] = [
+    ["its .db, beside agy's own state.db", [join(conv, "conv-a.db"), join(home, ".gemini", "antigravity-cli", "state.db")],
+      (r, pid) => assert.deepEqual(r.ok, { pid, group: null, session: join(conv, "conv-a.db") })],
+    ["only its -wal", [join(conv, "conv-b.db-wal")], (r) => assert.equal(r.ok?.session, join(conv, "conv-b.db"))],
+    ["none yet", [join(home, "notes.txt")], (r) => assert.match(r.error!, /no conversation open: send it a message first/)],
+    ["two", [join(conv, "conv-c.db"), join(conv, "conv-d.db")], (r) => assert.match(r.error!, /2 conversations open \(conv-c, conv-d\)/)],
+  ];
+  for (const [name, files, check] of cases) {
+    await t.test(name, async () => {
+      const tui = await holds(files);
+      try {
+        check(ask_(tui.pid!), tui.pid!);
+      } finally {
+        tui.kill();
+      }
+    });
   }
 });

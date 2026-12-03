@@ -114,6 +114,17 @@ export function commandPrompt(text: string): string | null {
   return `/${name}${args ? " " + args : ""}`;
 }
 
+/**
+ * Whether the session was started in Claude Code's Code Mode (experimental),
+ * whose `repl-mode` records say so. Claude Code resumes such a session only in
+ * its terminal (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 claude --resume <id>`):
+ * `claude -p --resume` exits with "This session was started in Code Mode …
+ * so it can't be resumed here" (2.1.329), so a chat can't take it over.
+ */
+export function codeModeSession(path: string): boolean {
+  return readTranscript(path).some((r) => r.type === "repl-mode" && r.replMode === true);
+}
+
 /** A user record that a person typed (not a tool result, a CLI marker or a meta record). */
 export function promptText(r: Rec): string | null {
   if (r.type !== "user" || r.isSidechain || r.isMeta || r.isCompactSummary) return null;
@@ -155,7 +166,8 @@ export function describeSession(path: string): SessionInfo | null {
     if (p !== null) {
       count++;
       if (!first) first = p.slice(0, 200);
-    } else if (r.type === "assistant" && typeof r.message?.id === "string" && !ids.has(r.message.id)) {
+    } else if (r.type === "assistant" && !r.isVirtual && typeof r.message?.id === "string" && !ids.has(r.message.id)) {
+      // (Code Mode records each call its code made as an assistant record of its own, `isVirtual`: not a message.)
       ids.add(r.message.id);
       count++;
     }
@@ -200,22 +212,29 @@ export function liveHolder(sessionId: string, exceptPid?: number): { pid: number
   return null;
 }
 
-/** `effortLevel` and `permissions.defaultMode` from the user's settings, if set. */
-export function readUserSettings(): { effortLevel?: string; defaultMode?: string } {
+/**
+ * `effortLevel` and `permissions.defaultMode` from the user's settings, if set, and
+ * `model`: the model Claude Code starts on without `--model`, in its order: the
+ * settings' `env.ANTHROPIC_MODEL` (the env block overrides the process env), then
+ * our env's `ANTHROPIC_MODEL` (the CLI inherits it), then the settings' `model`.
+ * Project settings can still override it; the CLI's init reports what it really runs.
+ */
+export function readUserSettings(): { effortLevel?: string; defaultMode?: string; model?: string } {
+  let s: Rec = {};
   try {
     const text = readFileSync(join(configDir(), "settings.json"), "utf8");
     // Claude Code accepts trailing commas here; a strict parse would drop the user's defaultMode and effort.
-    let s;
     try {
-      s = JSON.parse(text);
+      s = JSON.parse(text) ?? {};
     } catch {
-      s = JSON.parse(text.replace(/,(\s*[}\]])/g, "$1"));
+      s = JSON.parse(text.replace(/,(\s*[}\]])/g, "$1")) ?? {};
     }
-    return {
-      ...(typeof s?.effortLevel === "string" ? { effortLevel: s.effortLevel } : {}),
-      ...(typeof s?.permissions?.defaultMode === "string" ? { defaultMode: s.permissions.defaultMode } : {}),
-    };
-  } catch {
-    return {};
-  }
+  } catch {}
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+  const model = str(s.env?.ANTHROPIC_MODEL) ?? str(process.env.ANTHROPIC_MODEL) ?? str(s.model);
+  return {
+    ...(typeof s.effortLevel === "string" ? { effortLevel: s.effortLevel } : {}),
+    ...(typeof s.permissions?.defaultMode === "string" ? { defaultMode: s.permissions.defaultMode } : {}),
+    ...(model ? { model } : {}),
+  };
 }
