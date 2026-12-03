@@ -53,7 +53,11 @@ export type AssistantItem = Nested & {
   id: string; kind: "assistant"; ts: number; text: string; streaming: boolean; stopReason?: StopReason; error?: string; autonomous?: true;
   blocks?: Block[]; model?: string; durationMs?: number; usage?: Usage;
 };
-export type ThinkingItem = Nested & { id: string; kind: "thinking"; ts: number; text: string; streaming: boolean; durationMs?: number };
+export type ThinkingItem = Nested & {
+  id: string; kind: "thinking"; ts: number; text: string; streaming: boolean; durationMs?: number;
+  /** Cut off by a stop while it streamed. */
+  interrupted?: true;
+};
 export type ToolItem = Nested & {
   id: string; kind: "tool"; ts: number; toolCallId: string; name: string; title: string;
   status: "pending" | "running" | "done" | "error" | "declined"; args: string; output: string; outputTruncated: boolean;
@@ -588,6 +592,7 @@ export class Timeline {
           it.streaming = false;
           const t0 = c.thinkingStart.get(index);
           if (t0 !== undefined && known) it.durationMs = Math.max(0, now - t0);
+          if (m.stopReason === "aborted") it.interrupted = true;
         }
         this.dirty.add(it.id);
       } else if (b.type === "toolCall") {
@@ -603,6 +608,7 @@ export class Timeline {
         it.streaming = false;
         this.dirty.add(it.id);
         if (it.kind === "assistant") lastText = it;
+        else if (m.stopReason === "aborted") it.interrupted = true;
       }
     }
     const stop = m.stopReason;
@@ -646,7 +652,7 @@ export class Timeline {
         if (it.kind === "assistant" && reason !== "settled") {
           it.stopReason = reason === "aborted" ? "aborted" : "error";
           if (reason === "exited") it.error = `${agent} exited`;
-        }
+        } else if (it.kind === "thinking" && reason !== "settled") it.interrupted = true;
         this.dirty.add(it.id);
       } else if (it.kind === "proposed_plan" && it.streaming) {
         it.streaming = false;

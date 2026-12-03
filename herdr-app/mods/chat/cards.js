@@ -302,12 +302,12 @@ function workingRow(r, c) {
 }
 
 // "Thinking… 4s" (pulsing) while it streams; "Thought for 6s" after,
-// collapsed, the text in dim italic when opened.
+// collapsed, the text in dim italic when opened. Cut off by a stop: "Stopped thinking", or its text and "Stopped".
 export function thinking(it, c) {
   const t = c.t;
   const open = c.expanded.has(it.id);
   const text = oneLine(it.text);
-  const label = it.streaming ? "Thinking" : text || (it.durationMs != null ? `Thought for ${duration(Math.max(1000, it.durationMs)).replace(/\.\d+s$/, "s")}` : "Thought");
+  const label = it.streaming ? "Thinking" : text || (it.interrupted ? "Stopped thinking" : it.durationMs != null ? `Thought for ${duration(Math.max(1000, it.durationMs)).replace(/\.\d+s$/, "s")}` : "Thought");
   // While it streams: the latest thought, up to 4 lines, over a shimmering "Thinking" (t3code).
   if (it.streaming && it.text?.trim()) {
     return v_flex()
@@ -322,6 +322,7 @@ export function thinking(it, c) {
       .on_click((_e, cx) => c.toggle(it.id, cx))
       .child(workIcon("sparkles", c))
       .child(shine(div().min_w(0).truncate().text_color(t.muted).child(label), it.streaming))
+      .when(Boolean(it.interrupted && text), (e) => e.child(div().flex_none().text_size(11.5).text_color(t.dim).child("Stopped")))
       .child(chevron(open, c, Boolean(text) ? `w:${it.id}` : null)), `w:${it.id}`, c))
     .when(open && Boolean(text), (e) => e.child(div().ml(28).mb(6).text_size(13).line_height("20px")
       .text_color(t.muted).child(prose(`th-${it.id}`, it.text || " "))));

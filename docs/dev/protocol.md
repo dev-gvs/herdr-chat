@@ -204,7 +204,8 @@ type Item =
       model?: string;             // v2: "provider/id" that produced it
       durationMs?: number;        // v2: message_start → message_end
       usage?: { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number | null } }
-  | { id; kind: "thinking"; ts; text: string; streaming: boolean; durationMs?: number }
+  | { id; kind: "thinking"; ts; text: string; streaming: boolean; durationMs?: number;
+      interrupted?: true }   // a stop cut it off while it streamed
   | { id; kind: "tool"; ts; toolCallId: string; name: string;
       title: string;              // one line: "$ ls -la", "Read src/x.ts:10-40", "Edit src/x.ts", "mcp figma · get_file"
       status: "pending" | "running" | "done" | "error";

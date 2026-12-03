@@ -87,7 +87,7 @@ Text can use these placeholders: `{prompt}`, `{steers}` (the steers folded in so
 - **Mid-turn messages:**
   - `priority: "next"`: `command_lifecycle queued`. It is folded in at the next tool boundary (echo + `started`).
   - `priority: "later"`: runs as its own turn after the `result`, without going idle in between.
-- **`interrupt`:** answers `{still_queued, cancelled}`; with `cancel_queued`, it emits `command_lifecycle cancelled` for each queued message. It then ends the turn as the CLI does: the tool result "doesn't want to proceed", then `[Request interrupted by user for tool use]`, then `result error_during_execution`, then idle.
+- **`interrupt`:** answers `{still_queued, cancelled}`; with `cancel_queued`, it emits `command_lifecycle cancelled` for each queued message. It then ends the turn as the CLI does: the tool result "doesn't want to proceed", then `[Request interrupted by user for tool use]`, then `result error_during_execution`, then idle. Mid-stream (2.1.335) the message ends with `stop_reason: null`, the marker is `[Request interrupted by user]` and the result's `terminal_reason` is `aborted_streaming`.
 - **Local commands:**
   - `/compact [instructions]`: `status compacting`, `compact_boundary`, and a summary record on disk.
   - `/context` and `/cost`: a `<synthetic>` assistant message, an echo of `<command-name>`, and `result.local_command`.

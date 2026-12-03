@@ -119,3 +119,37 @@ test("claude: after /reload the resumed process's cost, which counts the earlier
     await h.stop();
   }
 });
+
+test("claude: thinking cut off by Esc is marked interrupted, not finished, live", async () => {
+  const h = await startClaude({
+    name: "t3-thinking-stopped", speed: 1,
+    scenario: { turns: [{ match: "Think", steps: [{ thinking: "Weighing the options one by one. ".repeat(40) }, { text: "Done thinking." }] }] },
+  });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("send", { text: "Think hard" });
+    await c.waitFor((x) => x.items.some((i) => i.kind === "thinking" && i.streaming && i.text.length > 20), 10_000, "thinking streams");
+    await c.req("abort");
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "thinking" && !i.streaming), 5000, "stopped");
+    const th = c.items.find((i) => i.kind === "thinking");
+    assert.equal(th.interrupted, true);
+    assert.ok(!c.items.some((i) => i.kind === "assistant" && i.text === "Done thinking."));
+    assert.equal(c.items.at(-1).stopReason, "aborted", "the run says it was stopped");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("claude: thinking that ends on its own isn't marked interrupted", async () => {
+  const h = await startClaude({ name: "t3-thinking-done", speed: 4, scenario: { turns: [{ match: "Think", steps: [{ thinking: "Short thought." }, { text: "Answer." }] }] } });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("send", { text: "Think" });
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "assistant" && i.text === "Answer."), 10_000, "answered");
+    assert.equal(c.items.find((i) => i.kind === "thinking").interrupted, undefined);
+  } finally {
+    await h.stop();
+  }
+});

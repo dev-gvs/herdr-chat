@@ -576,10 +576,13 @@ async function runTurn(first) {
     await turnBody(first, ctx);
   } catch (e) {
     if (!(e instanceof Interrupted)) throw e;
-    if (current) closeMessage("end_turn");
-    out({ type: "user", message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user for tool use]" }] }, parent_tool_use_id: null, ...base() });
-    disk({ type: "user", message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user for tool use]" }] } });
-    out({ type: "result", subtype: "error_during_execution", is_error: true, num_turns: 1, result: "", stop_reason: "tool_use", terminal_reason: "aborted_tools", queued_turn_count: 0, errors: ["[ede_diagnostic] aborted"], total_cost_usd: cost, ...base() });
+    // Mid-stream (2.1.335): the message ends with no stop reason, and the turn as aborted_streaming.
+    const streaming = Boolean(current);
+    if (current) closeMessage(null);
+    const marker = streaming ? "[Request interrupted by user]" : "[Request interrupted by user for tool use]";
+    out({ type: "user", message: { role: "user", content: [{ type: "text", text: marker }] }, parent_tool_use_id: null, ...base() });
+    disk({ type: "user", message: { role: "user", content: [{ type: "text", text: marker }] } });
+    out({ type: "result", subtype: "error_during_execution", is_error: true, num_turns: 1, result: "", stop_reason: streaming ? null : "tool_use", terminal_reason: streaming ? "aborted_streaming" : "aborted_tools", queued_turn_count: 0, errors: ["[ede_diagnostic] aborted"], total_cost_usd: cost, ...base() });
   } finally {
     busy = false;
     interrupted = false;

@@ -302,7 +302,8 @@ export class ClaudeMapper {
       else if (b.text) content.push({ type: b.kind, text: b.text });
       else content.push(null);
     }
-    const stop = m.stop ? STOP[m.stop] ?? "stop" : undefined;
+    // Esc mid-stream: the CLI closes the message with no stop reason (2.1.335).
+    const stop = m.stop ? STOP[m.stop] ?? "stop" : this.aborting ? "aborted" : undefined;
     const usage = usageOf(m.usage);
     return [{ type: "assistant_end", content, ...(stop ? { stopReason: stop } : {}), ...(usage ? { usage } : {}), ...(m.model ? { model: m.model } : {}) }];
   }
