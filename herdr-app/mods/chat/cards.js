@@ -279,10 +279,11 @@ function thoughtPreview(text, c) {
   return last.length > max ? last.slice(0, max - 1).replace(/\s+\S*$/, "") + "…" : last;
 }
 
-// A finished run's work, folded into one line (rows.js): "Worked for 22s".
+// A finished run's work, folded into one line (rows.js): "Worked for 22s", or "You stopped after 4s".
 function fold(r, c) {
   const t = c.t;
-  const label = r.ms != null && r.ms >= 1000 ? `Worked for ${duration(r.ms).replace(/\.\d+s$/, "s")}` : "Worked";
+  const time = r.ms != null && r.ms >= 1000 ? duration(r.ms).replace(/\.\d+s$/, "s") : null;
+  const label = r.stopped ? (time ? `You stopped after ${time}` : "You stopped this response") : time ? `Worked for ${time}` : "Worked";
   // t3code: the divider, then 6 px before what follows (MessagesTimeline.tsx pb-1.5).
   return div().pb(6).child(div().pt(4).pb(8).border_b_1().border_color(alpha(t.border, 0.6))
     .child(h_flex().id(r.id).h(WORK_H).px(4).gap(4).items_center().cursor_pointer().text_size(14).text_color(t.muted)

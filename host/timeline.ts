@@ -40,6 +40,8 @@ export type UserItem = Nested & {
   source: UserSource; from?: string; skills?: SkillRef[]; files?: AttachedFile[];
   /** The model or effort changed since the last run (modelswitch.ts): a divider above it. */
   modelSwitch?: ModelSwitch;
+  /** The person stopped the run this message started (rows.js folds it as "You stopped after …"). */
+  stopped?: true;
 };
 export type DiffLine = { kind: "hunk" | "add" | "del" | "ctx" | "meta"; old?: number; new?: number; spans: Span[] };
 export type Block =
@@ -267,6 +269,17 @@ export class Timeline {
     const plain = spans.map((s) => s.text).join("");
     const styled = spans.some((s) => Object.keys(s).length > 1);
     return this.add({ id: newId("n"), kind: "notice", ts, level, source, text: bounded(plain), ...(styled ? { spans } : {}) });
+  }
+
+  /** Marks the latest run as stopped by the person, on the message that started it. */
+  markStopped(): void {
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const it = this.items[i]!;
+      if (it.kind !== "user" || it.parent) continue;
+      it.stopped = true;
+      this.dirty.add(it.id);
+      return;
+    }
   }
 
   updateNotice(id: string, patch: Partial<Pick<NoticeItem, "level" | "text">>): void {

@@ -57,3 +57,37 @@ test("a settled run keeps a real answer that a short sign-off followed", () => {
   const long = `## Summary\n\n${ANSWER}`;
   assert.deepEqual(shown([user("Why?"), reply(ANSWER), tool("TaskStop"), reply(long)]), ["user", "fold", `A: ${long}`], "the last reply isn't a thin sign-off");
 });
+
+test("claude: a run stopped mid-tool stays itemized while it's the latest, then folds as 'You stopped after …'", async () => {
+  const h = await startClaude({
+    name: "t3-stopped", speed: 2,
+    scenario: { turns: [{ match: "Build", steps: [{ text: "Building." }, { tool: "Bash", input: { command: "make" }, ask: false, durationMs: 20_000 }, { text: "Built." }] }] },
+  });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("send", { text: "Build it" });
+    await c.waitFor((x) => x.items.some((i) => i.kind === "tool" && i.status === "running"), 5000, "the tool runs");
+    await c.req("abort");
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "tool" && i.status === "error"), 5000, "stopped");
+    assert.equal(c.items.find((i) => i.kind === "user").stopped, true);
+    assert.deepEqual(shown(c.items), ["user", "A: Building.", "tool"], "the latest stopped run isn't folded");
+    await c.req("send", { text: "never mind" });
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "assistant" && i.text === "ok: never mind"), 10_000, "the next run");
+    const rows = buildRows(c.items, { cwd: "/", phase: "idle" });
+    const folds = rows.filter((r: any) => r.kind === "fold");
+    assert.deepEqual(folds.map((r: any) => r.stopped === true), [true, false].slice(0, folds.length));
+    assert.deepEqual(shown(c.items).slice(0, 3), ["user", "A: Building.", "fold"], "the stopped run folds, its reply stays");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("a stopped run with no reply folds with its time once a newer run exists", () => {
+  const u = { ...user("Build it"), stopped: true, ts: 1000 };
+  const t = { ...tool("Bash", "error"), ts: 1500, durationMs: 3000 };
+  const rows = buildRows([u, t, user("next"), reply("ok")], { cwd: "/", phase: "idle" });
+  const fold: any = rows.find((r: any) => r.kind === "fold");
+  assert.deepEqual([fold.stopped, fold.ms], [true, 3500]);
+  assert.deepEqual(buildRows([u, t], { cwd: "/", phase: "idle" }).map((r: any) => r.kind), ["item", "item"], "the latest stays itemized");
+});

@@ -141,18 +141,21 @@ function keptReplies(rows, from) {
 // A finished run's work and commentary fold into one "Worked for …" row
 // (t3code), placed where the first was, leaving the answer on screen; open
 // (`isOpen(id)`), the rows follow it where they were. A run whose work failed
-// stays unfolded, so what failed is on screen.
-function foldRun(rows, from, ms, isOpen) {
+// stays unfolded, so what failed is on screen. A run the person stopped stays
+// unfolded while it's the latest, then folds as "You stopped after …" (t3code),
+// whatever its stop left failed.
+function foldRun(rows, from, ms, isOpen, stopped, latest) {
+  if (stopped && latest) return;
   const work = [];
   for (let i = from; i < rows.length; i++) if (isWorkRow(rows[i])) work.push(i);
   const failed = work.some((i) => (rows[i].items ?? [rows[i].item]).some((x) => x.status === "error"));
-  if (failed) return;
+  if (failed && !stopped) return;
   const kept = keptReplies(rows, from);
   const hidden = [...work, ...commentaryRows(rows, from).filter((i) => !kept.has(i))].sort((a, b) => a - b);
   if (!hidden.length) return;
   const id = `w-${rows[hidden[0]].id}`;
   const open = isOpen(id);
-  const foldRow = { id, kind: "fold", ms, open };
+  const foldRow = { id, kind: "fold", ms, open, ...(stopped ? { stopped: true } : {}) };
   if (open) { rows.splice(hidden[0], 0, foldRow); return; }
   for (let k = hidden.length - 1; k >= 0; k--) rows.splice(hidden[k], 1);
   rows.splice(hidden[0], 0, foldRow);
@@ -173,18 +176,20 @@ export function buildRows(items, state, isOpen = () => false) {
   };
   // Runs: from one user message to the next. The footer goes on the run's last row.
   let run = null;
-  const endRun = (done) => {
+  const endRun = (done, latest) => {
     if (!run) return;
     const r = run;
     run = null;
-    if (!done || !r.assistants.length) return;
+    if (!done || (!r.assistants.length && !r.stopped)) return;
     const foot = footerOf(r.assistants);
-    foldRun(rows, r.from, foot?.ms ?? null, isOpen);
+    // Stopped before any reply: the run's time is from the message to its last step.
+    const ms = foot?.ms ?? (r.stopped && r.end > r.start ? r.end - r.start : null);
+    foldRun(rows, r.from, ms, isOpen, r.stopped === true, latest);
     const changed = changedFiles(r.tools ?? [], state.cwd);
     if (changed) {
       // Under the answer, above its footer and actions (T3 Code); after the run's last row when that isn't an answer.
       const end = rows[rows.length - 1];
-      const ch = { id: `cf-${r.assistants[r.assistants.length - 1].id}`, ...changed };
+      const ch = { id: `cf-${r.assistants[r.assistants.length - 1]?.id ?? r.user}`, ...changed };
       if (end?.kind === "item" && end.item.kind === "assistant") end.changed = ch;
       else rows.push({ id: ch.id, kind: "changed", changed: ch });
     }
@@ -196,10 +201,11 @@ export function buildRows(items, state, isOpen = () => false) {
   for (const it of items) {
     if (it.kind === "user") {
       flush();
-      endRun(true);
-      run = { assistants: [], from: rows.length };
+      endRun(true, false);
+      run = { assistants: [], from: rows.length, stopped: it.stopped, user: it.id, start: it.ts, end: it.ts };
     }
     if (run && it.kind === "tool") (run.tools ??= []).push(it);
+    if (run && typeof it.ts === "number") run.end = Math.max(run.end ?? it.ts, it.ts + (it.kind === "tool" || it.kind === "thinking" ? it.durationMs ?? 0 : 0));
     if (it.parent) continue; // nested under its agent card
     // An extension's notify that repeats an earlier one word for word (a startup
     // warning again after a resume): the first one says it.
@@ -221,7 +227,7 @@ export function buildRows(items, state, isOpen = () => false) {
   }
   flush();
   const working = state.phase === "working" || state.phase === "compacting";
-  endRun(!working);
+  endRun(!working, true);
   // As t3code: "Working for Ns" under the active turn's message, the live tail at the end.
   if (working) {
     let u = -1;

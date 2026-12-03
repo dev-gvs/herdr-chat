@@ -196,7 +196,8 @@ type Item =
       source: "composer" | "external" | "queued" | "extension"; from?: string;
       skills?: { name: string; command: string; path?: string; body?: string }[];   // v3.8
       skill?: { name: string; command: string; path?: string; body?: string };      // the first of skills, for mods before v3.8
-      files?: { path: string; name: string; bytes: number | null }[] }   // v3.8 (fork): attached PDFs (bytes null: the file is gone)
+      files?: { path: string; name: string; bytes: number | null }[];   // v3.8 (fork): attached PDFs (bytes null: the file is gone)
+      stopped?: true }   // the person stopped the run this message started (Esc or a reload while it worked); live only, not from history
   | { id; kind: "assistant"; ts; text: string; streaming: boolean;
       stopReason?: "stop" | "length" | "toolUse" | "error" | "aborted"; error?: string; autonomous?: true;
       blocks?: Block[];           // v2: `text` split for rendering; absent = one markdown block
