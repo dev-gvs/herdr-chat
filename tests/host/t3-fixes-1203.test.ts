@@ -81,6 +81,15 @@ test("claude: a run stopped mid-tool stays itemized while it's the latest, then 
   } finally {
     await h.stop();
   }
+  const again = await startClaude({ name: "t3-stopped-again", speed: 2, dir: h.dir });
+  try {
+    const c = again.client;
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "assistant" && i.text === "ok: never mind"), 10_000, "history loaded");
+    assert.deepEqual(c.items.filter((i) => i.kind === "user").map((i) => i.stopped === true), [true, false], "the transcript's interrupt marker says which run was stopped");
+    assert.equal(buildRows(c.items, { cwd: "/", phase: "idle" }).find((r: any) => r.kind === "fold")?.stopped, true);
+  } finally {
+    await again.stop();
+  }
 });
 
 test("a stopped run with no reply folds with its time once a newer run exists", () => {

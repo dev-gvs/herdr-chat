@@ -452,6 +452,9 @@ export class Timeline {
       case "notice":
         this.addNotice(ev.level, ev.source, ev.text, now);
         return true;
+      case "run_stopped":
+        this.markStopped();
+        return true;
       case "plan":
         this.setPlan(ev.steps.length ? planOf(ev) : null, now);
         return true;
@@ -604,6 +607,7 @@ export class Timeline {
     }
     const stop = m.stopReason;
     const error = m.error;
+    if (stop === "aborted" && !this.parentCall) this.markStopped();
     if (stop && STOP_REASONS.has(stop)) {
       let target: AssistantItem | null = lastText;
       if (!target && (stop === "error" || stop === "aborted")) {

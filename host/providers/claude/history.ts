@@ -173,6 +173,10 @@ function emitRecords(records: Rec[], ctx: Ctx, parent?: string): void {
       continue;
     }
     if (parent) continue;
+    if (/^\[Request interrupted by user/.test(textOf(c).trim())) {
+      ctx.out.push({ type: "run_stopped", ...t });
+      continue;
+    }
     const hook = stopHookNotice(r);
     if (hook) {
       ctx.out.push({ ...hook, ...t });

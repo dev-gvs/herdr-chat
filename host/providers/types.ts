@@ -152,6 +152,8 @@ export type NormalizedEvent = Common &
     | { type: "run_started" }
     /** The run is over: nothing is running or queued. */
     | { type: "run_settled"; aborted: boolean }
+    /** The person stopped this run. Live the core knows it; history says so with this. */
+    | { type: "run_stopped" }
     /** Why an autonomous run started ("Started by …"); shown once per run. */
     | { type: "run_cause"; text: string }
     /** One model turn inside the run ended (the core refreshes usage). */

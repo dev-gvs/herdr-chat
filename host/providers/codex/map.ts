@@ -422,6 +422,7 @@ export class CodexMapper {
       const note = status === "interrupted" ? "Interrupted." : "Codex did not report a result.";
       out.push({ type: "tool_ended", callId: id, name: t.name, args: t.args, isError: true, output: t.output + (t.output ? "\n" : "") + note });
     }
+    if (status === "interrupted" && thread === this.mainThread) out.push({ type: "run_stopped" });
     return this.stamp(thread, out);
   }
 
