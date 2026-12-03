@@ -170,7 +170,18 @@ const steers = []; // queued "next" messages waiting for a tool boundary
 let msgIndex = 0;
 let current = null; // the open assistant message
 const tasks = new Map(); // task_id -> { output, done }
+// From 2.1.280 a resumed session's results count its earlier turns' cost too.
 let cost = 0;
+if (resumeId && !argv.includes("--fork-session") && existsSync(transcript)) {
+  const ids = new Set();
+  for (const l of readFileSync(transcript, "utf8").split("\n")) {
+    try {
+      const r = JSON.parse(l);
+      if (r.type === "assistant" && !r.isSidechain && r.message?.id) ids.add(r.message.id);
+    } catch {}
+  }
+  cost = ids.size * 0.001;
+}
 let contextTokens = 20000;
 
 function state(s) {

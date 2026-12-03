@@ -90,6 +90,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   private ran: string | null = null;
   private permissionMode: string;
   private costBase = 0;
+  /** Each session's last reported `total_cost_usd`, which a resumed process counts again. */
+  private lastCost = new Map<string, number>();
   private asks = new Map<string, PendingAsk>();
   private tasks = new Map<string, { callId: string; name: string; timer: NodeJS.Timeout }>();
   /** The polled output a Bash card shows, by call id, until the tool ends. */
@@ -210,6 +212,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
     const version = typeof init.claude_code_version === "string" ? init.claude_code_version : null;
     this.emit({ type: "version", version });
+    if (resume && version && restoresCost(version)) this.costBase -= this.lastCost.get(id) ?? 0;
     if (typeof init.current_permission_mode === "string") {
       this.mapper.permissionMode = init.current_permission_mode;
       this.emit({ type: "permission_mode", mode: init.current_permission_mode });
@@ -288,6 +291,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.stopTimers();
     for (const ev of this.shellRuns.reset()) this.emit(ev);
     this.costBase += this.mapper.totalCost;
+    if (this.sessionId && this.mapper.totalCost) this.lastCost.set(this.sessionId, this.mapper.totalCost);
     this.mapper.totalCost = 0;
     const stopped = p.stop();
     if (waitExit) await stopped;
@@ -809,6 +813,12 @@ export class ClaudeAdapter implements ProviderAdapter {
 }
 
 // Claude marks the option it suggests with a "(Recommended)" suffix. The label keeps it: the answer must echo the label.
+/** From 2.1.280 a resumed process restores the session's model ledger, cost included (2.1.335, checked). */
+function restoresCost(version: string): boolean {
+  const [a = 0, b = 0, c = 0] = version.split(".").map((x) => parseInt(x, 10) || 0);
+  return a !== 2 ? a > 2 : b !== 1 ? b > 1 : c >= 280;
+}
+
 function questionOption(label: string, description: unknown): Question["options"][number] {
   return {
     label,

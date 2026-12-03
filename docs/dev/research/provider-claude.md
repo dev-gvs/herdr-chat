@@ -177,7 +177,7 @@ The wire is one JSON object per line, and the types are `SDKMessage` (`sdk.d.ts:
 **Usage, cost and context.**
 - Per API call: `message_delta.usage` (`main.jsonl:20`).
 - Per turn: `result.usage` ("MAIN AGENT LOOP ONLY", `sdk.d.ts:6000`).
-- `result.modelUsage[model] = {inputTokens, outputTokens, cacheRead…, costUSD, contextWindow:1000000, maxOutputTokens}` is cumulative **per process** (`main.jsonl:249`; `sdk.d.ts:1499`). `result.total_cost_usd` is too: it is a running total, not a sum. T3 notes it restarts at zero with each new process (`ClaudeAdapterV2.ts:4198`).
+- `result.modelUsage[model] = {inputTokens, outputTokens, cacheRead…, costUSD, contextWindow:1000000, maxOutputTokens}` is cumulative **per process** (`main.jsonl:249`; `sdk.d.ts:1499`). `result.total_cost_usd` is too: it is a running total, not a sum. Before 2.1.280 both restarted at zero with each new process. From 2.1.280 a `--resume`d process restores them from the transcript's `cost-state` records, so its first result already counts the earlier turns (2.1.335: $0.00752 after one process, $0.00779 after a resumed one-line turn, tokens 4→6 in and 88→91 out).
 - On a subscription, `costBasis:"list"` is an estimate.
 - Context now: `control get_context_usage {detail:"summary"}` → `{totalTokens, maxTokens, percentage, categories[]}` (`main.jsonl:251`). That is cheap and exact, so call it after each `result`.
 
@@ -372,7 +372,7 @@ Paseo does this (`agent.ts:6443-6500`, `transcript-history.ts`). The SDK's `getS
 
 1. **Detect turn end.** `result` ends a turn, `session_state_changed idle` ends the run. Don't treat `message_stop` as the end of a turn: one turn makes many API calls.
 2. **Assistant records.** They come one block at a time and share a `message.id`. Don't concatenate them as separate messages.
-3. **Usage counters.** `total_cost_usd` and `modelUsage` are cumulative per process and reset when a new process starts. Remember the last value at a restart and add it to the new ones.
+3. **Usage counters.** `total_cost_usd` and `modelUsage` are cumulative per process. Remember the last value at a restart and add it to the new ones; when the new process resumes the same session on 2.1.280 or later, take that session's last value off again, since the CLI restored it.
 4. **Priority.** Always set `priority`, since the default is behind a feature flag.
 5. **The `Task`/`Agent` name.** `init.tools` says `Task`, the model calls `Agent`. Both mean subagent.
 6. **Deferred tools.** Tools loaded with `ToolSearch` don't appear in `init.tools`.

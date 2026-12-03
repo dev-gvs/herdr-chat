@@ -91,3 +91,22 @@ test("a stopped run with no reply folds with its time once a newer run exists", 
   assert.deepEqual([fold.stopped, fold.ms], [true, 3500]);
   assert.deepEqual(buildRows([u, t], { cwd: "/", phase: "idle" }).map((r: any) => r.kind), ["item", "item"], "the latest stays itemized");
 });
+
+test("claude: after /reload the resumed process's cost, which counts the earlier turns, isn't added to them again", async () => {
+  const h = await startClaude({ name: "t3-cost", speed: 4 });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("send", { text: "one" });
+    await c.waitFor((x) => idle(x) && x.state.usage?.cost > 0, 10_000, "the first turn's cost");
+    const first = c.state.usage.cost;
+    await c.req("send", { text: "/reload" });
+    await c.waitFor((x) => h.inputs().filter((r) => r.type === "_start").length === 2 && idle(x), 10_000, "restarted");
+    await c.req("send", { text: "two" });
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "assistant" && i.text === "ok: two"), 10_000, "the second turn");
+    await c.waitFor((x) => x.state.usage?.cost > first, 5000, "the second turn's cost");
+    assert.equal(Math.round(c.state.usage.cost / first), 2, `two turns, each costing ${first}: ${c.state.usage.cost}`);
+  } finally {
+    await h.stop();
+  }
+});
