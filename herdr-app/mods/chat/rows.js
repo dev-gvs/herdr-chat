@@ -182,8 +182,9 @@ export function buildRows(items, state, isOpen = () => false) {
     run = null;
     if (!done || (!r.assistants.length && !r.stopped)) return;
     const foot = footerOf(r.assistants);
-    // Stopped before any reply: the run's time is from the message to its last step.
-    const ms = foot?.ms ?? (r.stopped && r.end > r.start ? r.end - r.start : null);
+    // A stopped run's replies don't cover the step it was stopped in: its time runs from the message to its last step's end.
+    const span = r.stopped && r.end > r.start ? r.end - r.start : null;
+    const ms = span != null ? Math.max(span, foot?.ms ?? 0) : foot?.ms ?? null;
     foldRun(rows, r.from, ms, isOpen, r.stopped === true, latest);
     const changed = changedFiles(r.tools ?? [], state.cwd);
     if (changed) {

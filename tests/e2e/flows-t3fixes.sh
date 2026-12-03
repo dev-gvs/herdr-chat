@@ -46,3 +46,32 @@ if want helddigit; then
     shot helddigit-2-permission 0.4
   fi
 fi
+
+# Flow `stopped`: thinking cut off by Esc reads "Stopped thinking" (t3code
+# 619d18306e); a run stopped mid-tool stays itemized while it's the latest, then
+# folds as "You stopped after …" (t3code 4244492908).
+if want stopped; then
+  step "claude: Esc while it thinks: the thinking is marked stopped, not finished"
+  CHAT=$(open_chat_p stopped claude t3fixes)
+  ready
+  send_text "think hard"
+  expect '[ "$(d "any(i[\"kind\"] == \"thinking\" and i.get(\"streaming\") for i in d[\"items\"])")" = true ]' "the thinking streams" 10
+  cmd focus; sleep 0.3
+  keys_or esc '[ "$(phase)" = idle ]' "key:escape" "Esc stops the run"
+  expect '[ "$(d "[i.get(\"interrupted\", False) for i in d[\"items\"] if i[\"kind\"] == \"thinking\"]")" = "[true]" ]' "the thinking is marked interrupted" 5
+  [ "$(d "d['folds']")" = "[]" ] && ok "the stopped run, the latest, isn't folded" || fail "folds $(d "d['folds']")"
+  shot stopped-1-thinking 0.4
+
+  step "claude: Esc during a tool, then a newer run: the stopped runs fold as 'You stopped after …'"
+  send_text "build it"
+  expect '[ "$(d "any(i[\"kind\"] == \"tool\" and i.get(\"status\") == \"running\" for i in d[\"items\"])")" = true ]' "the tool runs" 10
+  cmd focus; sleep 0.3
+  keys_or esc '[ "$(phase)" = idle ]' "key:escape" "Esc stops it"
+  expect '[ "$(d "[i.get(\"stopped\", False) for i in d[\"items\"] if i[\"kind\"] == \"user\"]")" = "[true, true]" ]' "both runs are marked stopped" 5
+  [ "$(d "[f['stopped'] for f in d['folds']]")" = "[true]" ] && ok "the first stopped run folds now that a newer one ran; the latest stays itemized" || fail "folds $(d "d['folds']")"
+  shot stopped-2-tool 0.4
+  send_text "next one"
+  expect '[ "$(phase)" = idle ] && [ "$(d "d[\"items\"][-1][\"kind\"]")" = assistant ]' "the next run answers" 15
+  [ "$(d "[f['stopped'] for f in d['folds']]")" = "[true, true]" ] && ok "both stopped runs are folded as stopped" || fail "folds $(d "d['folds']")"
+  shot stopped-3-folded 0.4
+fi
