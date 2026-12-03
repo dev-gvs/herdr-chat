@@ -77,6 +77,67 @@ function commentaryRows(rows, from) {
   return found;
 }
 
+// T3 Code's selectRetainedTurnFoldAssistantIds and looksLikeInterimNarration
+// (client-runtime/turnFoldReplies.ts): the replies a folded run keeps on screen
+// besides its last one. A steer's echo already starts a run of its own.
+const RICH_STRUCTURE_RE = /(?:^#{1,6}\s+\S|^```|^\|.+\|\s*$)/m;
+const LIST_ITEM_RE = /^\s*(?:[-*+]|\d+\.)\s+\S/gm;
+const QUESTION_TOOL_RE = /(?:^|[._:/-])(?:askuserquestion|ask_question)$/i;
+const HOUSEKEEPING_TOOL_RE = /(?:^|[._:/-])(?:watch_pull_request|unwatch_pull_request|link_pull_requests?|link_issue|t3_background_wait|taskstop|manage_task|t3_preview_close|preview_close|device_close|t3_thread_organize)$/i;
+const INTERIM_NARRATION_START_RE = /^(?:now )?(?:let me(?!\s+know\b)|i(?:['’]ll| will| am|['’]m) (?:now |going to )?(?:check|read|look|inspect|run|search|edit|update|fix|test|verify|start|open|create|write|build|investigate|fetch|pull|push|commit|wait|watch|review|compare|trace|find|grep|scan|query|continue|proceed|try|clean|kill|stop)|i(?:['’]m| am) (?:now |still |currently )?(?:checking|reading|looking|inspecting|running|searching|editing|updating|fixing|testing|verifying|starting|opening|creating|writing|building|investigating|fetching|pulling|pushing|committing|waiting|watching|reviewing|comparing|tracing|finding|grepping|scanning|querying|continuing|proceeding|trying|cleaning|killing|stopping))\b/i;
+const MAX_HOUSEKEEPING_TOOLS = 4;
+const MIN_ANSWER_LENGTH = 180;
+
+const isShortInterimNarration = (text) => text.length < 320 && !text.includes("\n\n") && !RICH_STRUCTURE_RE.test(text) && !text.match(LIST_ITEM_RE) && INTERIM_NARRATION_START_RE.test(text);
+const isThinReply = (text) => text.length <= 260 && !RICH_STRUCTURE_RE.test(text) && (text.match(LIST_ITEM_RE)?.length ?? 0) < 2;
+const toolMatches = (it, re) => it?.kind === "tool" && re.test(it.name ?? "");
+
+// The run's items from `from` in order, each with its row's index (a group gives one per card).
+function runEntries(rows, from) {
+  const out = [];
+  for (let i = from; i < rows.length; i++) {
+    const r = rows[i];
+    for (const it of r.kind === "group" ? r.items : [r.kind === "item" ? r.item : null]) out.push({ row: i, it });
+  }
+  return out;
+}
+
+// The reply reached by walking back from `k` past thinking and whatever `skip` accepts.
+function replyBefore(entries, k, skip) {
+  for (let c = k - 1; c >= 0; c--) {
+    const e = entries[c];
+    if (e.it?.kind === "thinking" || skip(e.it)) continue;
+    return e.it?.kind === "assistant" ? e : null;
+  }
+  return null;
+}
+
+// Row indexes of the replies to keep: the one before an answered question, and
+// a real answer that a short sign-off followed.
+function keptReplies(rows, from) {
+  const entries = runEntries(rows, from);
+  const kept = new Set();
+  entries.forEach((e, k) => {
+    if (!toolMatches(e.it, QUESTION_TOOL_RE) || e.it.status !== "done") return;
+    const reply = replyBefore(entries, k, (it) => toolMatches(it, QUESTION_TOOL_RE));
+    if (reply) kept.add(reply.row);
+  });
+  let last = entries.length - 1;
+  while (last >= 0 && entries[last].it?.kind !== "assistant") last--;
+  if (last < 0) return kept;
+  const signOff = entries[last].it.text.trim();
+  if (!isThinReply(signOff)) return kept;
+  let housekeeping = 0;
+  const reply = replyBefore(entries, last, (it) => {
+    if (it?.kind === "assistant") return it.text.trim().length < MIN_ANSWER_LENGTH;
+    if (!toolMatches(it, HOUSEKEEPING_TOOL_RE)) return false;
+    return ++housekeeping <= MAX_HOUSEKEEPING_TOOLS;
+  });
+  const text = reply?.it.text.trim() ?? "";
+  if (reply && text.length >= signOff.length * 1.5 && !isShortInterimNarration(text)) kept.add(reply.row);
+  return kept;
+}
+
 // A finished run's work and commentary fold into one "Worked for …" row
 // (t3code), placed where the first was, leaving the answer on screen; open
 // (`isOpen(id)`), the rows follow it where they were. A run whose work failed
@@ -86,7 +147,8 @@ function foldRun(rows, from, ms, isOpen) {
   for (let i = from; i < rows.length; i++) if (isWorkRow(rows[i])) work.push(i);
   const failed = work.some((i) => (rows[i].items ?? [rows[i].item]).some((x) => x.status === "error"));
   if (failed) return;
-  const hidden = [...work, ...commentaryRows(rows, from)].sort((a, b) => a - b);
+  const kept = keptReplies(rows, from);
+  const hidden = [...work, ...commentaryRows(rows, from).filter((i) => !kept.has(i))].sort((a, b) => a - b);
   if (!hidden.length) return;
   const id = `w-${rows[hidden[0]].id}`;
   const open = isOpen(id);
