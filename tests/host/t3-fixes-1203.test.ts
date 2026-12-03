@@ -86,7 +86,7 @@ test("claude: a run stopped mid-tool stays itemized while it's the latest, then 
     const c = again.client;
     await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "assistant" && i.text === "ok: never mind"), 10_000, "history loaded");
     assert.deepEqual(c.items.filter((i) => i.kind === "user").map((i) => i.stopped === true), [true, false], "the transcript's interrupt marker says which run was stopped");
-    assert.equal(buildRows(c.items, { cwd: "/", phase: "idle" }).find((r: any) => r.kind === "fold")?.stopped, true);
+    assert.equal((buildRows(c.items, { cwd: "/", phase: "idle" }).find((r: any) => r.kind === "fold") as any)?.stopped, true);
   } finally {
     await again.stop();
   }
