@@ -4,7 +4,7 @@
 // first arrives (not in render): `DialogCard.sync` from the record handler.
 
 import { div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, ScrollHandle } from "gpui-base";
 import { alpha, icon } from "./util.js";
 import { SPACE } from "./space.js";
 import { toolIcon, toolTitle } from "./cards.js";
@@ -20,6 +20,7 @@ export class DialogCard {
     this.form = null;
     this.textDialog = false;
     this.sel = 0;
+    this.scroll = ScrollHandle.new(); // made here, not in sync: handles belong to init
   }
 
   // Called with the current dialog whenever state changes (task/event context).
@@ -36,7 +37,7 @@ export class DialogCard {
       this.field = InputState.new({ placeholder: "Why not? (optional, sent with Deny)" });
     }
     if (dialog?.method === "questions") {
-      this.form = new QuestionsForm(dialog.questions ?? [], { onChange: this.onChange, focusComposer: this.focusComposer });
+      this.form = new QuestionsForm(dialog.questions ?? [], { onChange: this.onChange, focusComposer: this.focusComposer, scroll: this.scroll });
     }
     if (dialog?.method === "input") this.field = InputState.new({ placeholder: dialog.placeholder ?? "", value: dialog.prefill ?? "" });
     if (dialog?.method === "editor") {
@@ -79,7 +80,7 @@ export class DialogCard {
       .hover((s) => s.opacity(0.88)).on_click(fn).child(label);
     let body;
     if (d.method === "permission") return this.permissionView(d, pending, t, answer, c, btn);
-    if (d.method === "questions") return this.frame(d, pending, t, answer, "help", "cancel").children(this.form.view(t, answer));
+    if (d.method === "questions") return this.frame(d, pending, t, answer, "help", "cancel").children(this.form.view(t, answer, c.room));
     if (d.method === "select") {
       body = v_flex().gap(4).children((d.options ?? []).map((o, i) => h_flex().id(`dlg-opt-${i}`).min_h(30).px(10).py(5).gap(8).items_center()
         .rounded(7).border_1().border_color(i === this.sel ? t.accent : t.border).bg(t.background).cursor_pointer()

@@ -12,8 +12,11 @@ import { alpha, icon } from "./util.js";
 import { SPACE } from "./space.js";
 
 export class QuestionsForm {
-  constructor(questions, { onChange, focusComposer }) {
+  constructor(questions, { onChange, focusComposer, scroll }) {
     this.questions = questions;
+    this.scroll = scroll;
+    this.listH = 0; // the question list's height (window pt), for main.js dialogRoom
+    this.shownQ = -1;
     this.onChange = onChange;
     this.focusComposer = focusComposer;
     this.picked = new Map(); // question id → Set of option labels
@@ -76,6 +79,7 @@ export class QuestionsForm {
       others: Object.fromEntries([...this.others].map(([k, f]) => [k, f.value()])),
       cursor: this.cur,
       otherFocus: this.otherFocus,
+      listH: this.listH,
     };
   }
 
@@ -209,8 +213,14 @@ export class QuestionsForm {
     return ["↑↓ move", q.multiSelect && "Space ticks", enter, n > 1 ? `1–${n} choose` : n === 1 && "1 chooses", "Esc cancels"].filter(Boolean).join(" · ");
   }
 
-  view(t, answer) {
+  // room: the most height the question list may take (layout px); past it the list scrolls and
+  // keeps the current question in view, so Submit stays on screen however many questions come.
+  view(t, answer, room) {
     const qs = this.questions;
+    if (this.cur.q !== this.shownQ) {
+      this.shownQ = this.cur.q;
+      this.scroll?.scroll_to_item(this.cur.q);
+    }
     const ready = this.answers() != null;
     const blocks = qs.map((q, qi) => {
       const set = this.picked.get(q.id);
@@ -249,7 +259,11 @@ export class QuestionsForm {
             .bg(t.background).text_size(12.5))));
     });
     return [
-      v_flex().gap(SPACE.block).children(blocks),
+      v_flex().id("dlg-questions").gap(SPACE.block).overflow_y_scroll()
+        .when(room != null, (e) => e.max_h(room))
+        .when(Boolean(this.scroll), (e) => e.track_scroll(this.scroll))
+        .on_size_change((sz, cx) => { if (Math.abs(sz.height - this.listH) > 0.5) { this.listH = sz.height; cx.notify(); } })
+        .children(blocks),
       h_flex().gap(10).items_center()
         .child(h_flex().id("dlg-submit").h(30).px(14).items_center().rounded(10).cursor_pointer()
           .bg(ready ? t.solid : t.raised).text_color(ready ? t.solid_foreground : t.dim).text_size(12.5).font_medium()

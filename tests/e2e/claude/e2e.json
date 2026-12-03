@@ -74,6 +74,116 @@
    ]
   },
   {
+   "match": "many questions",
+   "once": false,
+   "steps": [
+    {
+     "question": {
+      "questions": [
+       {
+        "question": "Question 1: which estimate should ticket 1 get, and should the comment be posted?",
+        "header": "Q1",
+        "options": [
+         {
+          "label": "Set 1h and post (Recommended)",
+          "description": "A long description that wraps onto a second line in a narrow chat, as Claude writes them when it explains the trade-off of each option in detail"
+         },
+         {
+          "label": "Keep and post",
+          "description": "A long description that wraps onto a second line in a narrow chat, as Claude writes them when it explains the trade-off of each option in detail"
+         },
+         {
+          "label": "Edit the text first",
+          "description": "A long description that wraps onto a second line in a narrow chat, as Claude writes them when it explains the trade-off of each option in detail"
+         }
+        ],
+        "multiSelect": false
+       },
+       {
+        "question": "Question 2: which estimate should ticket 2 get, and should the comment be posted?",
+        "header": "Q2",
+        "options": [
+         {
+          "label": "Set 2h and post (Recommended)",
+          "description": "A long description that wraps onto a second line in a narrow chat, as Claude writes them when it explains the trade-off of each option in detail"
+         },
+         {
+          "label": "Keep and post",
+          "description": "A long description that wraps onto a second line in a narrow chat, as Claude writes them when it explains the trade-off of each option in detail"
+         },
+         {
+          "label": "Edit the text first",
+          "description": "A long description that wraps onto a second line in a narrow chat, as Claude writes them when it explains the trade-off of each option in detail"
+         }
+        ],
+        "multiSelect": false
+       },
+       {
+        "question": "Question 3: which estimate should ticket 3 get, and should the comment be posted?",
+        "header": "Q3",
+        "options": [
+         {
+          "label": "Set 3h and post (Recommended)",
+          "description": "A long description that wraps onto a second line in a narrow chat, as Claude writes them when it explains the trade-off of each option in detail"
+         },
+         {
+          "label": "Keep and post",
+          "description": "A long description that wraps onto a second line in a narrow chat, as Claude writes them when it explains the trade-off of each option in detail"
+         },
+         {
+          "label": "Edit the text first",
+          "description": "A long description that wraps onto a second line in a narrow chat, as Claude writes them when it explains the trade-off of each option in detail"
+         }
+        ],
+        "multiSelect": false
+       },
+       {
+        "question": "Question 4: which estimate should ticket 4 get, and should the comment be posted?",
+        "header": "Q4",
+        "options": [
+         {
+          "label": "Set 4h and post (Recommended)",
+          "description": "A long description that wraps onto a second line in a narrow chat, as Claude writes them when it explains the trade-off of each option in detail"
+         },
+         {
+          "label": "Keep and post",
+          "description": "A long description that wraps onto a second line in a narrow chat, as Claude writes them when it explains the trade-off of each option in detail"
+         },
+         {
+          "label": "Edit the text first",
+          "description": "A long description that wraps onto a second line in a narrow chat, as Claude writes them when it explains the trade-off of each option in detail"
+         }
+        ],
+        "multiSelect": false
+       },
+       {
+        "question": "Question 5: which estimate should ticket 5 get, and should the comment be posted?",
+        "header": "Q5",
+        "options": [
+         {
+          "label": "Set 5h and post (Recommended)",
+          "description": "A long description that wraps onto a second line in a narrow chat, as Claude writes them when it explains the trade-off of each option in detail"
+         },
+         {
+          "label": "Keep and post",
+          "description": "A long description that wraps onto a second line in a narrow chat, as Claude writes them when it explains the trade-off of each option in detail"
+         },
+         {
+          "label": "Edit the text first",
+          "description": "A long description that wraps onto a second line in a narrow chat, as Claude writes them when it explains the trade-off of each option in detail"
+         }
+        ],
+        "multiSelect": false
+       }
+      ]
+     }
+    },
+    {
+     "text": "All answered."
+    }
+   ]
+  },
+  {
    "match": "ask me",
    "once": false,
    "steps": [

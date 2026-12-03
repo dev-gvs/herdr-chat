@@ -316,6 +316,28 @@ if want v3 || want claude; then
 fi
 
 # --- Codex (real host, fake-codex) ---------------------------------------------------------
+if want v3 || want claude || want many-questions; then
+  step "claude: five questions with long options: the list scrolls and Submit stays in the window"
+  CHAT=$(open_chat_p many-questions claude e2e)
+  ready
+  send_text "many questions"
+  open_dialog questions "a five-question card"
+  if needs_frames "the card's height (drawn)"; then
+    until_ '[ "$(d "d[\"dialog\"][\"listH\"]")" != 0 ]' 3 || true
+    sleep 0.4
+    BH=$(d 'd["bottomH"]'); VH=$(d 'd["viewH"]'); LH=$(d 'd["dialog"]["listH"]')
+    note "chat bottom $BH pt, question list $LH pt, timeline $VH px, window $E2E_WIN_H"
+    python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) < float(sys.argv[2]) - 40 else 1)' "$BH" "$E2E_WIN_H" \
+      && ok "the card and composer fit in the window ($BH pt)" || fail "the card outgrew the window: $BH pt"
+    shot many-questions-1-open 0.5
+  fi
+  for n in 1 2 3 4; do ask_key "text:1" '[ "$(qcursor)" = '"$n"':0 ]' "1 answers question $n and moves on"; done
+  shot many-questions-2-last 0.5
+  ask_key "text:2" '[ "$(d "list(d[\"dialog\"][\"picked\"].values())[4]")" = "[\"Keep and post\"]" ]' "2 answers the last question"
+  ask_key enter '[ "$(d "d[\"dialog\"]")" = null ]' "Enter submits the five answers"
+  expect '[ "$(phase)" = idle ]' "done" 15
+fi
+
 if want v3 || want codex; then
   step "codex: identity and the footer (no cost, no 'off' effort, the presets)"
   CHAT=$(open_chat_p codex codex e2e)

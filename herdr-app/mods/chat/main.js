@@ -64,6 +64,9 @@ import { PlanCards } from "./plancard.js";
 import { DEFAULT_PROVIDER, MOD, PROVIDERS, PROVIDER_NAMES, alpha, count, homeRel, icon, message, monoFont, plural, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
 
 const COL_MAX = 800;
+const BOTTOM_PAD = 26; // the bottom block's pt(20) + pb(6)
+const DIALOG_TIMELINE_MIN = 60;
+const DIALOG_LIST_MIN = 120;
 const APP_READ_AFTER_ECHO = 380; // ms from seeing a label echo to just before the app's next read (beforeAppRead)
 let VIEWS = 0;
 
@@ -133,6 +136,7 @@ export default class HerdrChat extends View {
     this.svgSizes = new Map(); // image path → {w, h} | null (loading)
     this.thumbsSeen = null; // debug only: image path → [[ms, w, h]…], the boxes its thumbnail was drawn at
     this.widthPt = 0; // the chat's width as reported (window pt); `width` is in layout px
+    this.heightPt = 0;
     this.homeDir = home();
     this.prefs = loadPrefs();
     this.place = null; // {pane, tab, space}: this chat's own pane, from the layout document (place.js)
@@ -2480,7 +2484,7 @@ export default class HerdrChat extends View {
     const bottom = v_flex().id("chat-bottom").w_full().gap(8)
       .on_size_change((sz, cx) => { if (sz.height !== this.bottomH) { this.bottomH = sz.height; this.debug.mark(); } })
       .children([this.childApprovals.view(t, c)].filter(Boolean))
-      .when(Boolean(s.dialog), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), c)))
+      .when(Boolean(s.dialog), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), { ...c, room: this.dialogRoom() })))
       .children([recoveryBanner(this, t), widgetTray(this, above, t), queueChips(this, s, t), planStrip(this, s, t), this.bgWork.view(t, c)].filter(Boolean))
       .children([this.quotes.banner(t, { go: (id, cx) => this.find.bring(id, cx), cancel: (cx) => { this.quotes.reply = null; this.debug.mark(); cx.notify(); } })].filter(Boolean))
       .child(composer)
@@ -2490,7 +2494,10 @@ export default class HerdrChat extends View {
         .child(empty && !hintText ? folderChip(this, t) : div().flex_1().min_w(0).text_size(11).truncate().text_color(this.flashText ? t.blocked : t.dim).child(hintText ?? ""))
         .children([branchChip(this, t, { width: this.colW() })].filter(Boolean)));
     let root = this.corners(v_flex().id("herdr-chat").key_context("HerdrChat").size_full().min_h(0).bg(t.background)).text_color(t.foreground).text_size(13)
-      .on_size_change((sz, cx) => { if (Math.abs(sz.width - this.widthPt) > 0.5) { this.widthPt = sz.width; this.sized(this.width); cx.notify(); } })
+      .on_size_change((sz, cx) => {
+        if (Math.abs(sz.height - this.heightPt) > 0.5) { this.heightPt = sz.height; cx.notify(); }
+        if (Math.abs(sz.width - this.widthPt) > 0.5) { this.widthPt = sz.width; this.sized(this.width); cx.notify(); }
+      })
       .on_drop((e, cx) => this.drop(e.paths ?? [], cx))
       .children(this.sub ? [this.subBar(t)] : [])
       .children(banner ? [div().flex_none().pt(10).child(this.column(div().child(banner)))] : []);
@@ -2515,12 +2522,21 @@ export default class HerdrChat extends View {
         .when(!this.timeline.sticky, (e) => e.child(div().absolute().bottom(0).left(0).right(0).h(16).bg(alpha(t.background, 0.92)))))
       // ↓ Latest sits on the timeline's bottom edge, over the gap above the composer, not the text.
       // pt: room between the last output and the composer (feedback row 5)
-      .child(div().relative().flex_none().pt(20).pb(6).child(this.column(bottom))
+      .child(div().relative().flex_none().pt(BOTTOM_PAD - 6).pb(6).child(this.column(bottom))
         .when(!this.timeline.sticky, (e) => e.child(div().absolute().top(-14).left(0).right(0).flex().justify_center()
           .child(h_flex().id("latest").h(26).px(11).gap(6).items_center()
             .rounded(13).bg(t.popover).border_1().border_color(t.input).text_size(12).text_color(t.foreground).cursor_pointer().shadow_md()
             .hover((x) => x.bg(t.hover)).on_click((_e, cx) => this.control("latest", cx))
             .child(icon("arrow-down", 12)).child("Latest"))))));
+  }
+
+  // Height left for a questions card's list: the chat minus everything else at the bottom, minus a strip
+  // of timeline (DIALOG_TIMELINE_MIN) so the card's Submit row never leaves the window. Both heights are
+  // last frame's (window pt), which settles in one more frame since the list re-renders when it resizes.
+  dialogRoom() {
+    if (!this.heightPt) return null;
+    const rest = (this.bottomH ?? 0) - (this.dialog.form?.listH ?? 0);
+    return Math.max(DIALOG_LIST_MIN, (this.heightPt - rest) / uiScale() - BOTTOM_PAD - DIALOG_TIMELINE_MIN);
   }
 
   // The FPS HUD (debug/fps): on top of the chat, last child of the root.
