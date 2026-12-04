@@ -5,6 +5,8 @@
 // estimate. While sticky, the last row's bottom is pinned to the viewport's
 // bottom (absolute bottom 0), so a growing streamed answer needs no second
 // layout pass. Scrolling up unsticks; reaching the bottom sticks again.
+// The composer floats over the viewport's bottom (main.js): `pad` reserves its
+// height under the last row, so the end of the chat can scroll clear of it.
 // A new row is drawn in the frame that makes room for it, with no fade: the
 // rows above move at once, so a fade would show a blank hole first (#16).
 //
@@ -113,14 +115,17 @@ export class Timeline {
   }
 
   // items: the rows (rows.js); row(r): its element; onNearTop(): page older
-  // items; thumb: the scrollbar's color (drawn at the pane's edge while scrolled up).
-  view(items, row, { onNearTop, thumb } = {}) {
+  // items; thumb: the scrollbar's color (drawn at the pane's edge while scrolled up);
+  // pad: the room under the last row (layout px).
+  view(items, row, { onNearTop = undefined, thumb = undefined, pad = 0 } = {}) {
+    this.pad = pad;
     let total = 0;
     const offs = new Array(items.length);
     for (let i = 0; i < items.length; i++) {
       offs[i] = total;
       total += this.h(items[i]);
     }
+    total += pad;
     this.total = total;
     if (this.anchor) {
       const top = this.sticky ? null : this.anchored(items, offs);
@@ -145,7 +150,7 @@ export class Timeline {
       while (i >= 0 && used < this.viewH + OVERSCAN) used += this.h(items[i--]);
       for (let k = i + 1; k < items.length; k++) rows.push(k);
       this.top = Math.max(0, total - this.viewH);
-      place = (e) => (total <= this.viewH ? e.top(0) : e.bottom(0));
+      place = (e) => (total <= this.viewH ? e.top(0) : e.bottom(pad));
     } else {
       this.top = Math.max(0, Math.min(this.top, total - this.viewH));
       let i = 0;

@@ -60,11 +60,15 @@ import { Quotes, citationOf, parseSent } from "./quote.js";
 import { BackgroundWork, presentBackground } from "./background.js";
 import { SHELL_HINT, shellChip, shellCommandOf } from "./shell.js";
 import { recoveryBanner } from "./limits.js";
+import { blocking, solid, topFade } from "./overlay.js";
 import { PlanCards } from "./plancard.js";
 import { DEFAULT_PROVIDER, MOD, PROVIDERS, PROVIDER_NAMES, alpha, baseName, count, hexId, homeRel, icon, message, monoFont, plural, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
 
 const COL_MAX = 800;
-const BOTTOM_PAD = 26; // the bottom block's pt(20) + pb(6)
+// The composer floats over the timeline (T3 Code's composer overlay): OVERLAY_TOP is the
+// overlay's own top padding, CLEAR the room the timeline keeps between its last row and the overlay.
+const OVERLAY_TOP = 8;
+const CLEAR = 12;
 const DIALOG_TIMELINE_MIN = 60;
 const DIALOG_LIST_MIN = 120;
 const FAST_MS = 10_000; // how long a new chat or host is polled fast (100 ms) for its place and its host's hiding
@@ -2323,7 +2327,7 @@ export default class HerdrChat extends View {
         ...(it.kind === "notice" ? { level: it.level, text: (it.text ?? "").slice(0, 200), source: it.source ?? null } : {}) })),
       hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
       expanded: [...this.expanded], full: [...this.full.keys()], folds: rows.filter((r) => r.kind === "fold").map((r) => ({ id: r.id, ms: r.ms, stopped: r.stopped === true })),
-      sticky: this.timeline.sticky, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
+      sticky: this.timeline.sticky, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, visibleH: Math.round(this.timeline.viewH - (this.timeline.pad ?? 0)), pad: Math.round(this.timeline.pad ?? 0), scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
       composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null },
       menu: m ? { kind: m.kind, query: m.query, start: m.start ?? null, sel: m.sel, top: m.top ?? 0, count: m.items.length,
         items: m.items.slice(0, 12).map((x) => (typeof x === "string" ? x : x.name)) } : null,
@@ -2561,16 +2565,17 @@ export default class HerdrChat extends View {
       .anchor("bottom_left").w_full()
       .when(Boolean(menu), (e) => e.content(div().w(this.colW()).pb(8).child(menu)));
     // Its height is in the dump: an open menu must not change it (an overlay, not the flow).
-    const bottom = v_flex().id("chat-bottom").w_full().gap(8)
-      .on_size_change((sz, cx) => { if (sz.height !== this.bottomH) { this.bottomH = sz.height; this.debug.mark(); } })
+    const bottom = v_flex().id("chat-bottom").w_full().gap(8).pb(4)
+      .on_size_change((sz, cx) => { if (sz.height !== this.bottomH) { this.bottomH = sz.height; this.debug.mark(); cx.notify(); } })
       .children([this.childApprovals.view(t, c)].filter(Boolean))
       .when(Boolean(s.dialog), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), { ...c, room: this.dialogRoom() })))
-      .children([recoveryBanner(this, t), widgetTray(this, above, t), queueChips(this, s, t), planStrip(this, s, t), this.bgWork.view(t, c)].filter(Boolean))
+      .children([solid(recoveryBanner(this, t), 10, t), solid(widgetTray(this, above, t), 10, t), solid(queueChips(this, s, t), 10, t), planStrip(this, s, t), this.bgWork.view(t, c)].filter(Boolean))
       .children([this.quotes.banner(t, { go: (id, cx) => this.find.bring(id, cx), cancel: (cx) => { this.quotes.reply = null; this.debug.mark(); cx.notify(); } })].filter(Boolean))
       .child(composer)
-      .children([widgetTray(this, below, t)].filter(Boolean))
-      // The hint line, and the branch at its right end.
-      .child(h_flex().h(16).px(6).gap(10).items_center()
+      .children([solid(widgetTray(this, below, t), 10, t)].filter(Boolean))
+      // The hint line, and the branch at its right end. It has the page's color when there's
+      // something on it, as T3 Code's context strip under the card, so the timeline doesn't show through.
+      .child(h_flex().h(16).mt(-4).px(6).gap(10).items_center().rounded(6).when(Boolean(hintText) || Boolean(s.git?.name), (e) => e.bg(t.background))
         .child(empty && !hintText ? folderChip(this, t) : div().flex_1().min_w(0).text_size(11).truncate().text_color(this.flashText ? t.blocked : t.dim).child(hintText ?? ""))
         .children([branchChip(this, t, { width: this.colW() })].filter(Boolean)));
     let root = this.corners(v_flex().id("herdr-chat").key_context("HerdrChat").size_full().min_h(0).bg(t.background)).text_color(t.foreground).text_size(13)
@@ -2590,24 +2595,34 @@ export default class HerdrChat extends View {
         .child(this.column(v_flex().child(emptyState(this, t)).child(bottom)
           .when(notes.length > 0, (e) => e.child(v_flex().gap(2).children(notes.map((r) => row(r, c)))))))));
     }
+    const overlayH = this.overlayH();
+    if (overlayH + CLEAR !== this.timeline.pad) this.debug.mark();
     const timeline = this.timeline.view(rows, (r) => this.column(row(r, c)), {
       onNearTop: () => this.wantOlder(),
       thumb: alpha(t.muted, 0.35),
+      pad: overlayH + CLEAR,
     });
+    const queued = (s.queue?.steering?.length ?? 0) + (s.queue?.followUp?.length ?? 0);
     return this.hud(root
       .child(div().relative().flex_1().min_h(0).flex().flex_col()
         .child(timeline)
+        .when(!banner, (e) => e.child(topFade(t)))
         .children([this.find.bar(t, Math.min(360, Math.max(200, (this.width || 400) - 24)))].filter(Boolean).map((bar) => div().absolute().top(12).right(12).child(bar)))
-        // Scrolled up: a band of background at the bottom edge, so ↓ Latest sits on it, never on text.
-        .when(!this.timeline.sticky, (e) => e.child(div().absolute().bottom(0).left(0).right(0).h(16).bg(alpha(t.background, 0.92)))))
-      // ↓ Latest sits on the timeline's bottom edge, over the gap above the composer, not the text.
-      // pt: room between the last output and the composer (feedback row 5)
-      .child(div().relative().flex_none().pt(BOTTOM_PAD - 6).pb(6).child(this.column(bottom))
-        .when(!this.timeline.sticky, (e) => e.child(div().absolute().top(-14).left(0).right(0).flex().justify_center()
-          .child(h_flex().id("latest").h(26).px(11).gap(6).items_center()
-            .rounded(13).bg(t.popover).border_1().border_color(t.input).text_size(12).text_color(t.foreground).cursor_pointer().shadow_md()
-            .hover((x) => x.bg(t.hover)).on_click((_e, cx) => this.control("latest", cx))
-            .child(icon("arrow-down", 12)).child("Latest"))))));
+        // T3's ScrollToEndButton: just above the overlay, whatever it holds.
+        .when(!this.timeline.sticky && !this.find.open, (e) => e.child(div().absolute().left(0).right(0).bottom(overlayH + 4).py(6).flex().justify_center()
+          .child(h_flex().id("latest").h(24).px(7).gap(6).items_center()
+            .rounded(12).bg(alpha(t.background, 0.92)).border_1().border_color(alpha(t.border, 0.6)).shadow_sm()
+            .text_size(12).font_medium().text_color(t.foreground).cursor_pointer()
+            .hover((x) => x.border_color(t.border)).on_click((_e, cx) => this.control("latest", cx))
+            .child(icon("chevron-down", 14).text_color(t.muted)).child("Scroll to end")
+            .when(queued > 0, (x) => x.child(div().text_color(t.muted).child(`· ${queued} queued`))))))
+        // The composer and what stacks on it float over the timeline's bottom, which scrolls on under them.
+        .child(div().absolute().left(0).right(0).bottom(0).pt(OVERLAY_TOP).child(this.column(div().child(blocking(bottom)))))));
+  }
+
+  // The floating overlay's height, layout px, as last drawn.
+  overlayH() {
+    return (this.bottomH ?? 0) / uiScale() + OVERLAY_TOP;
   }
 
   // Height left for a questions card's list: the chat minus everything else at the bottom, minus a strip
@@ -2616,7 +2631,7 @@ export default class HerdrChat extends View {
   dialogRoom() {
     if (!this.heightPt) return null;
     const rest = (this.bottomH ?? 0) - (this.dialog.form?.listH ?? 0);
-    return Math.max(DIALOG_LIST_MIN, (this.heightPt - rest) / uiScale() - BOTTOM_PAD - DIALOG_TIMELINE_MIN);
+    return Math.max(DIALOG_LIST_MIN, (this.heightPt - rest) / uiScale() - OVERLAY_TOP - CLEAR - DIALOG_TIMELINE_MIN);
   }
 
   // The FPS HUD (debug/fps): on top of the chat, last child of the root.

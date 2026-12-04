@@ -431,7 +431,7 @@ if want v3 || want claude || want many-questions; then
   if needs_frames "the card's height (drawn)"; then
     until_ '[ "$(d "d[\"dialog\"][\"listH\"]")" != 0 ]' 3 || true
     sleep 0.4
-    BH=$(d 'd["bottomH"]'); VH=$(d 'd["viewH"]'); LH=$(d 'd["dialog"]["listH"]')
+    BH=$(d 'd["bottomH"]'); VH=$(d 'd["visibleH"]'); LH=$(d 'd["dialog"]["listH"]')
     note "chat bottom $BH pt, question list $LH pt, timeline $VH px, window $E2E_WIN_H"
     python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) < float(sys.argv[2]) - 40 else 1)' "$BH" "$E2E_WIN_H" \
       && ok "the card and composer fit in the window ($BH pt)" || fail "the card outgrew the window: $BH pt"

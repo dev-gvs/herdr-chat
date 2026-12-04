@@ -1,0 +1,31 @@
+// The floating composer's pieces (T3 Code's composer overlay, ChatView.tsx).
+// The overlay sits over the timeline, so what it draws has to hide the rows
+// under it, and the pointer over it must not reach them.
+
+import { div } from "gpui-kit";
+import { alpha } from "./util.js";
+
+// A tinted card (a 7 % color over nothing) on the page's color, so the
+// timeline doesn't show through it. GPUI has no backdrop blur for T3's glass.
+export function solid(el, r, t) {
+  return el ? div().w_full().rounded(r).bg(t.background).child(el) : null;
+}
+
+// T3's stack is pointer-events-auto over a pointer-events-none overlay. A GPUI
+// element doesn't occlude what's under it: every handler whose box holds the
+// pointer gets the event, the topmost first. So the stack takes the presses,
+// the wheel and the pointer's moves (hovers, tooltips) once its own children
+// have had them, and the rows under it never see them.
+export function blocking(el) {
+  const stop = (_e, cx) => cx.stop_propagation();
+  for (const b of ["left", "right", "middle"]) el = el.on_mouse_down(b, stop).on_mouse_up(b, stop);
+  return el.on_scroll_wheel(stop).on_mouse_move(stop).cursor_default();
+}
+
+// T3's topbar-scroll-fade: the timeline fades out over its top 24 px. GPUI
+// can't mask, so bands of the page's color, densest at the edge, cover it.
+const FADE = [0.9, 0.7, 0.42, 0.18, 0.04, 0];
+export function topFade(t) {
+  return div().absolute().top(0).left(0).right(0).h(24).flex().flex_col()
+    .children(FADE.map((a) => div().h(4).w_full().bg(alpha(t.background, a))));
+}

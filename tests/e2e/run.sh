@@ -279,6 +279,7 @@ fi
 . "$E2E/flows-zoom.sh"
 . "$E2E/flows-t3fixes.sh"
 . "$E2E/flows-mdimages.sh"
+. "$E2E/flows-composer.sh"
 . "$E2E/flows-subagent.sh" # it switches the app to a clone of main
 . "$E2E/flows-update.sh" # after subagent: it needs the floating new-chat block
 . "$E2E/flows-core.sh" # last: it restarts the core

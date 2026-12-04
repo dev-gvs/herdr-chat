@@ -46,12 +46,12 @@ if want long-dialog; then
   step "long-dialog: a select with a whole command as its title keeps its options and the chat in view"
   CHAT=$(open_chat long-dialog long-dialog)
   ready
-  V0=$(d 'd["viewH"]')
+  V0=$(d 'd["visibleH"]')
   send_text "rewrite the guard"
   expect '[ "$(d "d[\"dialog\"][\"method\"]")" = select ]' "the select is open" 10
-  until_ '[ "$(d "d[\"bottomH\"]")" != null ] && [ "$(d "d[\"viewH\"]")" != "$V0" ]' 3 || true
+  until_ '[ "$(d "d[\"bottomH\"]")" != null ] && [ "$(d "d[\"visibleH\"]")" != "$V0" ]' 3 || true
   shot long-dialog-1-open 0.6
-  BH=$(d 'd["bottomH"]'); VH=$(d 'd["viewH"]')
+  BH=$(d 'd["bottomH"]'); VH=$(d 'd["visibleH"]')
   note "chat bottom $BH px, timeline $VH px (was $V0 px before the card)"
   if [ "$BH" = null ] || [ "$VH" = null ]; then skip "the card's height (no frames)"
   else
