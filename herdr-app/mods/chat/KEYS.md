@@ -77,6 +77,13 @@ A digit held down counts once (T3 Code): its repeats don't toggle an option
 back and forth or answer the next card, and once its card has closed they
 don't type the digit into the composer.
 
+## The image viewer
+
+An enlarged image or diagram (a click on it) opens in a dialog with fixed keys:
+⌘ or Ctrl + scroll zooms, scroll and drag pan, + / − zoom, 0 fits, 1 shows
+100 %, Esc closes. An answer's image opens with the answer's other images:
+← and → go to the previous and next one, wrapping (T3 Code).
+
 ## The queue
 
 The lanes above the composer hold what you sent while the agent works, oldest

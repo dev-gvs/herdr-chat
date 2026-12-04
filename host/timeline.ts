@@ -4,6 +4,7 @@
 import { stripAnsi, toSpans } from "./ansi.ts";
 import type { Span } from "./ansi.ts";
 import { presentTool, applyResult, prettyArgs, NO_TOOLS, type ToolMap } from "./tools.ts";
+import type { MdImage } from "./mdimages.ts";
 import type { NormalizedEvent, EventOf, ImageBlock, AssistantBlock, SkillRef } from "./providers/types.ts";
 import { imageSize, type ImageFile, type ImageSize } from "./imagesize.ts";
 import { splitAttachedFiles, type AttachedFile } from "./documents.ts";
@@ -47,7 +48,10 @@ export type DiffLine = { kind: "hunk" | "add" | "del" | "ctx" | "meta"; old?: nu
 export type Block =
   | { type: "markdown"; text: string }
   | { type: "code"; lang: string | null; code: string; open: boolean; lines?: Span[][] }
-  | { type: "mermaid"; source: string; open: boolean; svg?: string; ascii?: Span[][]; error?: string };
+  | { type: "mermaid"; source: string; open: boolean; svg?: string; ascii?: Span[][]; error?: string }
+  | { type: "images"; text: string; standalone: boolean; images: WireImage[] };
+/** A markdown image (mdimages.ts) and its file (media.ts): `path` and `size` once ready. */
+export type WireImage = MdImage & { status: "loading" | "ready" | "error"; path?: string; size?: ImageSize | null; error?: string };
 export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number | null };
 export type AssistantItem = Nested & {
   id: string; kind: "assistant"; ts: number; text: string; streaming: boolean; stopReason?: StopReason; error?: string; autonomous?: true;

@@ -7,12 +7,14 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { splitBlocks } from "./blocks.ts";
+import { splitImages } from "./mdimages.ts";
+import type { MediaCache } from "./media.ts";
 import { highlight, langForPath, plainLines, warmHighlight, MAX_LINES } from "./highlight.ts";
 import { renderMermaid, warmMermaid, DEFAULT_THEME } from "./mermaid.ts";
 import type { Theme } from "./mermaid.ts";
 import { toSpans } from "./ansi.ts";
 import type { Span } from "./ansi.ts";
-import type { Item, AssistantItem, ToolItem, Block, DiffLine } from "./timeline.ts";
+import type { Item, AssistantItem, ToolItem, Block, DiffLine, WireImage } from "./timeline.ts";
 
 /** Whether warmRender has loaded highlight.js and the mermaid renderer. Until then code is plain and diagrams ASCII, and nothing is cached. */
 let warm = false;
@@ -205,12 +207,17 @@ export class Renderer {
   private dir: string | null;
   private raw: (itemId: string) => string | undefined;
   private log: (msg: string) => void;
+  private media: MediaCache | null;
+  /** An item whose image finished loading: the caller re-sends it (prepare redoes its blocks). */
+  onMedia: (itemId: string) => void = () => {};
 
   /**
    * @param dir where mermaid SVGs go (<stateDir>/images/<chat>); null: no SVGs, only ASCII art
    * @param raw a tool item's output with its ANSI escapes (the tail is enough)
+   * @param media where an answer's images are resolved to files; null: images aren't split out
    */
-  constructor(dir: string | null, raw: (itemId: string) => string | undefined = () => undefined, log: (msg: string) => void = () => {}) {
+  constructor(dir: string | null, raw: (itemId: string) => string | undefined = () => undefined, log: (msg: string) => void = () => {}, media: MediaCache | null = null) {
+    this.media = media;
     this.dir = dir;
     this.raw = raw;
     this.log = log;
@@ -253,8 +260,8 @@ export class Renderer {
     const s = this.seen.get(item);
     if (s && s.warm === warm && s.text === item.text && s.streaming === item.streaming && s.theme === this.themeKey) return;
     this.seen.set(item, { warm, text: item.text, streaming: item.streaming, theme: this.themeKey });
-    item.blocks = splitBlocks(item.text, item.streaming).map((b): Block => {
-      if (b.type === "markdown") return b;
+    item.blocks = splitBlocks(item.text, item.streaming).flatMap((b): Block | Block[] => {
+      if (b.type === "markdown") return this.media ? splitImages(b.text).map((p) => (p.type === "markdown" ? p : { ...p, images: p.images.map((im) => this.image(item, im)) })) : b;
       if (b.type === "code") {
         if (b.open) return { ...b, lines: highlight(b.code, b.lang, false).lines };
         const key = hash(b.lang ?? "", b.code);
@@ -274,6 +281,16 @@ export class Renderer {
       spans += b.lines.reduce((a, l) => a + l.length, 0);
       if (spans > MAX_SPANS) delete b.lines;
     }
+  }
+
+  private image(item: AssistantItem, im: WireImage | Omit<WireImage, "status">): WireImage {
+    const s = this.media!.lookup(im.src, () => {
+      this.seen.delete(item);
+      this.onMedia(item.id);
+    });
+    if (s.status === "ready") return { ...im, status: "ready", path: s.path, size: s.size };
+    if (s.status === "error") return { ...im, status: "error", error: s.error };
+    return { ...im, status: "loading" };
   }
 
   private renderMermaid(source: string): { svg?: string; ascii?: Span[][]; error?: string } {

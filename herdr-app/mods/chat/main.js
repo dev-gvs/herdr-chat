@@ -19,7 +19,7 @@
 //   · shortcut:<action> (keys.default.json's actions, as their keys do) · find:type:<query>|next|prev|close (the find bar)
 //   controls: chip:model|thinking|permission, latest, send, stop, restart,
 //   dialog:submit|cancel|choice:<id>|reason:<text>|other:<q>:<text>,
-//   picker:<n>, picker:scope:<n> (its scope tabs: /resume's folder/all, /model's accounts), copy:<itemId>, edit:<itemId>, open:<itemId>, enlarge:<itemId>:<k> (the viewer: viewer.js, its own viewer:… commands),
+//   picker:<n>, picker:scope:<n> (its scope tabs: /resume's folder/all, /model's accounts), copy:<itemId>, edit:<itemId>, open:<itemId>, enlarge:<itemId>:<k> (the viewer: viewer.js, its own viewer:… commands), mdimg:<itemId>:<k> (an answer's k-th drawn image, its gallery: mdimages.js),
 //   reply:<itemId>, reply:cancel, quote:<itemId> (the clipboard's passage), go:<itemId> (a quote card: scroll to the answer),
 //   enlarge:chip:<i>, chip-x:<i> (a composer image chip's thumbnail and ✕),
 //   turndiff:<changed id>:<i> (a changed-files card's file i: the run's diff at it; turndiff.js has its own turndiff:… commands),
@@ -53,6 +53,7 @@ import { Debug } from "./debug.js";
 import { Updater, quiet } from "./update.js";
 import { CodeView, owners } from "./codeview.js";
 import { Viewer, readSvgSize } from "./viewer.js";
+import { gallery } from "./mdimages.js";
 import { TermBar } from "./termbar.js";
 import { FindBar } from "./findbar.js";
 import { Quotes, citationOf, parseSent } from "./quote.js";
@@ -1724,14 +1725,22 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
-  // An image or diagram, big, in a dialog over the window.
-  enlarge(path, size, cx) {
+  // An image or diagram, big, in a dialog over the window. `gallery` ({items: [{path, size, name}], index}):
+  // the answer's images the viewer pages through with ← →, the one shown among them.
+  enlarge(path, size, cx, gallery = null) {
     const rel = homeRel(path, appHome());
     if (!rel) return this.flash("Can't show a file outside the app's folder", cx);
     const w = Math.min(1400, Math.max(320, (size?.w ?? 900) + 48));
     const h = Math.min(1000, Math.max(240, (size?.h ?? 600) + 80));
     this.enlarged = path;
-    openOverlay({ mod: MOD, kind: "dialog", width: 0.85, height: 0.85, props: { viewer: { path: rel, w: size?.w ?? null, h: size?.h ?? null, want: [w, h] } } });
+    const items = gallery?.items?.length > 1
+      ? gallery.items.map((g) => ({ path: homeRel(g.path, appHome()), w: g.size?.w ?? null, h: g.size?.h ?? null, name: g.name })).filter((g) => g.path)
+      : null;
+    const name = gallery?.items?.[gallery.index]?.name ?? null;
+    openOverlay({ mod: MOD, kind: "dialog", width: 0.85, height: 0.85, props: { viewer: {
+      path: rel, w: size?.w ?? null, h: size?.h ?? null, want: [w, h], name,
+      ...(items ? { gallery: items, index: Math.max(0, items.findIndex((g) => g.path === rel)) } : {}),
+    } } });
     this.debug.mark();
   }
 
@@ -1918,6 +1927,14 @@ export default class HerdrChat extends View {
         }
         if (what.startsWith("chip-x:")) {
           this.composer.removeChip(Number(what.slice(7)));
+          break;
+        }
+        if (what.startsWith("mdimg:")) {
+          const [, id, k] = what.split(":");
+          const it = this.store.get(id);
+          const all = it ? gallery(it) : [];
+          const im = all[Number(k)];
+          if (im) this.enlarge(im.path, im.size ?? this.svgSize(im.path), cx, { items: all.map((g) => ({ path: g.path, size: g.size ?? this.svgSize(g.path), name: g.alt.trim() || "image" })), index: Number(k) });
           break;
         }
         if (what.startsWith("enlarge:")) {
@@ -2450,7 +2467,7 @@ export default class HerdrChat extends View {
       codeView: (key) => this.codeViews.get(key)?.entity ?? null,
       toggle: (id, cx) => this.toggle(id, cx), more: (id, cx) => this.more(id, cx),
       copy: (id, text, cx) => this.copy(id, text, cx), copied: (id) => this.copiedAt.has(id),
-      enlarge: (p, size, cx) => this.enlarge(p, size, cx), svgSize: (p) => this.svgSize(p), traceThumb: (p, w, h) => this.thumbsSeen?.add(p, w, h),
+      enlarge: (p, size, cx, gallery) => this.enlarge(p, size, cx, gallery), svgSize: (p) => this.svgSize(p), traceThumb: (p, w, h) => this.thumbsSeen?.add(p, w, h),
       openFile: (p, line, cx) => this.openFile(p, line, cx), editResend: (it, cx) => this.editResend(it, cx),
       openAttachment: (p, cx) => this.openAttachment(p, cx), openTurnDiff: (ch, abs, cx) => this.openTurnDiff(ch, abs, cx),
       setHover: (id, on, cx) => this.setHover(id, on, cx), svgHover: this.svgHover ?? null,

@@ -231,7 +231,8 @@ type Block =
   | { type: "mermaid"; source: string; open: boolean;
       svg?: string;                 // abs path of the rendered SVG (closed blocks only), themed by `set_theme`
       ascii?: Span[][];             // box-drawing fallback (when SVG fails)
-      error?: string };
+      error?: string }
+  | { type: "images"; text: string; standalone: boolean; images: WireImage[] };   // v3.12 (fork): below
 
 type ToolDetail =
   | { type: "bash"; command: string; exitCode?: number | null }
@@ -833,6 +834,33 @@ type Selection = { model: string /* "provider/id" */; name: string; thinking: st
 
 - **`proposed_plan`**: Claude Code's `ExitPlanMode` input `plan`, right after its tool row (live and from the transcript); Codex's `plan` item (plan mode), streamed from `item/plan/delta`, no longer part of the answer's text. A subagent's nests under its card. The transcript prints `· Proposed plan` and the markdown.
 - **`modelSwitch`** on a top-level user message that starts a run: the model, or a known effort, differs from what the last run started with. The first message of a session has none. A resumed session's come from its answers' `model` (no effort, names are ids).
+
+## v3.12 (fork): images in answers (additive)
+
+An answer's markdown images are drawn, as T3 Code draws them. The host splits each prose paragraph that holds images out of its `markdown` block (`host/mdimages.ts`) and resolves every image to a file the mod can draw (`host/media.ts`).
+
+```ts
+type Block = … | { type: "images";
+  text: string;          // the markdown the images came from (an older mod shows it as markdown: the alt text, as before)
+  standalone: boolean;   // the paragraph is this one image and nothing else (T3 Code's data-standalone)
+  images: WireImage[] };
+type WireImage = {
+  src: string; alt: string; title?: string;
+  href?: string;                     // a linked image's link: a click opens it
+  width?: number; height?: number;   // an <img>'s width/height attributes, px
+  status: "loading" | "ready" | "error";
+  path?: string;                     // ready: the cached file, under the app's home
+  size?: { w: number; h: number } | null;   // ready: its pixel size (null: unknown)
+  error?: string };                  // error: why ("no such file", "HTTP 404", "not an image (text/html)", "AVIF isn't supported")
+```
+
+- **What counts.** `![alt](src "title")`, `[![alt](src)](href)` and raw `<img src alt title width height>` (in `<a href>`, too), in a paragraph of plain prose: not in a list, quote, table, heading, code span or indented code. A paragraph that is only images (with space, `<br>` and wrapper tags such as `<p align>` or `<picture>` between) is one `images` block. In a paragraph with text, each run of images (apart only by space or `<br>`) is its own block between the text before and after it: the mod's markdown view can't hold an element inline. Reference-style images (`![a][ref]`) are left to the markdown view.
+- **Sources.** `http(s)://` and `//host/…` are downloaded: redirects followed, 20 s timeout, at most 20 MB, a content type of `image/*` or `application/octet-stream` (else "not an image (…)"), six at a time, no cookies or credentials. A path (absolute, `~/`, `file://`, or relative to the chat's folder, query and fragment dropped) is copied, and copied again once its size or mtime changes. A `data:` URI is decoded. Another scheme is an error.
+- **Formats.** What GPUI's image loader draws, by the file's bytes: PNG, JPEG, GIF, WebP, BMP, SVG. Anything else is an error naming it when known (AVIF, HEIC, TIFF, ICO, PDF, video).
+- **The cache.** `<stateDir>/media/<sha256(source)[:32]>-<w>x<h>.<ext>`, shared by every chat, so a reconnect, a re-render or a host started later never fetches a source again; the size in the name gives `size` without reading the file. A host's start drops files unused for 30 days, then the oldest past 512 MB. A failure is remembered for the host's life (no retry loop).
+- **Streaming.** An image is matched only once its syntax closes, so a half-written URL stays text. A source not in the cache is `loading`; when it settles the host re-sends the item (an upsert) with the image `ready` or `error`. A source in the cache is `ready` in the first record that has it.
+- **The mod** (`mdimages.js`, visual-v2.md §3): sizes, frames and states as T3 Code's; a click opens the viewer with the answer's drawn images as a gallery (← →); a linked image opens its link.
+- **Agents are told.** Each agent's system prompt gets one sentence (`host/providers/instructions.ts`): images render inline from Markdown image syntax with an absolute path or an http(s) URL, in these formats; video and audio don't. Claude Code: `--append-system-prompt`, after the user's own (`--append-system-prompt` or `-file` in `claude.args`, merged into one flag). Codex: `developerInstructions` on `thread/start` and `thread/resume`, after the user's own `developer_instructions` (read with `config/read`), since a thread's own replace the config's. Pi: nothing (providers.md "What the agent is told").
 
 ## v3.9: a restart keeps the conversation (additive)
 

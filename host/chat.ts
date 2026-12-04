@@ -26,6 +26,7 @@ import { isPdfPath, withDocuments } from "./documents.ts";
 import type { Attachments, PdfFile } from "./attachments.ts";
 import type { ImageFile } from "./imagesize.ts";
 import { Renderer, diffLines, warmRender } from "./render.ts";
+import { MediaCache } from "./media.ts";
 import { presentTool, prettyArgs } from "./tools.ts";
 import { findInItems } from "./find.ts";
 import type { FindResult } from "./find.ts";
@@ -246,7 +247,12 @@ export class Chat {
     this.opts = opts;
     this.adapter = opts.adapter;
     this.timeline = this.newTimeline();
-    this.render = new Renderer(opts.imageDir ?? null, (id) => this.timeline.rawOutput.get(id), opts.log);
+    const media = opts.stateDir ? new MediaCache(join(opts.stateDir, "media"), opts.cwd, opts.log) : null;
+    this.render = new Renderer(opts.imageDir ?? null, (id) => this.timeline.rawOutput.get(id), opts.log, media);
+    this.render.onMedia = (id) => {
+      this.timeline.touch(id);
+      this.schedule();
+    };
     this.files = new FileIndex(opts.cwd);
     this.catalog = new SessionCatalog(opts.adapter.sessions, opts.cwd, () => this.state.sessionFile);
     this.state = {

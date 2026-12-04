@@ -1,10 +1,61 @@
-// An image's pixel size as drawn, read from its header, for the formats the
-// host saves (PNG, JPEG, GIF, WebP). Null for anything else or a header it
-// can't read.
+// An image's pixel size as drawn, read from its header (PNG, JPEG, GIF, WebP,
+// BMP; an SVG's width/height or viewBox). Null for anything else or a header
+// it can't read.
 
 export type ImageSize = { w: number; h: number };
 /** A saved image: its file, and its pixel size as drawn (null when its header can't be read). */
 export type ImageFile = { path: string; size: ImageSize | null };
+
+/** The formats GPUI's image loader draws, by their bytes: what a markdown image may be. */
+export type ImageFormat = "png" | "jpg" | "gif" | "webp" | "bmp" | "svg";
+
+export function imageFormat(b: Buffer): ImageFormat | null {
+  const tag = (at: number, s: string) => b.length >= at + s.length && b.toString("latin1", at, at + s.length) === s;
+  if (tag(0, "\x89PNG")) return "png";
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpg";
+  if (tag(0, "GIF8")) return "gif";
+  if (tag(0, "RIFF") && tag(8, "WEBP")) return "webp";
+  if (tag(0, "BM") && b.length >= 26) return "bmp";
+  if (svgRoot(b)) return "svg";
+  return null;
+}
+
+/** A format GPUI can't draw, named for the "unavailable" detail, else null. */
+export function otherFormat(b: Buffer): string | null {
+  const tag = (at: number, s: string) => b.length >= at + s.length && b.toString("latin1", at, at + s.length) === s;
+  if (tag(4, "ftyp")) {
+    const brand = b.toString("latin1", 8, 12);
+    if (/^avi[fs]$/.test(brand)) return "AVIF";
+    if (/^(heic|heix|hevc|mif1|msf1)$/.test(brand)) return "HEIC";
+    return "video";
+  }
+  if (tag(0, "II*\0") || tag(0, "MM\0*")) return "TIFF";
+  if (tag(0, "\0\0\x01\0")) return "ICO";
+  if (tag(0, "%PDF")) return "PDF";
+  return null;
+}
+
+// The root <svg> tag, after an XML declaration, a doctype or comments.
+function svgRoot(b: Buffer): string | null {
+  const head = b.toString("utf8", 0, Math.min(b.length, 4096)).replace(/^\uFEFF/, "");
+  const m = /^\s*(?:<\?xml[\s\S]*?\?>\s*)?(?:<!--[\s\S]*?-->\s*|<!DOCTYPE[^>]*>\s*)*(<svg\b[^>]*>)/i.exec(head);
+  return m ? m[1]! : null;
+}
+
+// An SVG's size: its width/height in px (or unitless), else its viewBox.
+function svgSize(b: Buffer): ImageSize | null {
+  const root = svgRoot(b);
+  if (!root) return null;
+  const attr = (n: string) => new RegExp(`\\s${n}\\s*=\\s*["']\\s*([\\d.]+)\\s*(px)?\\s*["']`).exec(root)?.[1];
+  const vb = /\sviewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/.exec(root);
+  const w = Number(attr("width") ?? vb?.[1]);
+  const h = Number(attr("height") ?? vb?.[2]);
+  if (!(w > 0 && h > 0)) return null;
+  // Only one of width/height given: the other follows the viewBox's aspect.
+  if (vb && attr("width") && !attr("height")) return { w, h: Math.round((w * Number(vb[2])) / Number(vb[1])) || h };
+  if (vb && attr("height") && !attr("width")) return { w: Math.round((h * Number(vb[1])) / Number(vb[2])) || w, h };
+  return { w: Math.round(w), h: Math.round(h) };
+}
 
 export function imageSize(b: Buffer): ImageSize | null {
   const size = header(b);
@@ -15,6 +66,8 @@ function header(b: Buffer): ImageSize | null {
   const tag = (at: number, s: string) => b.length >= at + s.length && b.toString("latin1", at, at + s.length) === s;
   if (tag(1, "PNG")) return tag(12, "IHDR") && b.length >= 24 ? { w: b.readUInt32BE(16), h: b.readUInt32BE(20) } : null;
   if (tag(0, "GIF") && b.length >= 10) return { w: b.readUInt16LE(6), h: b.readUInt16LE(8) };
+  if (tag(0, "BM") && b.length >= 26) return { w: Math.abs(b.readInt32LE(18)), h: Math.abs(b.readInt32LE(22)) };
+  if (svgRoot(b)) return svgSize(b);
   if (b[0] === 0xff && b[1] === 0xd8) return jpeg(b);
   if (tag(0, "RIFF") && tag(8, "WEBP") && b.length >= 30) {
     if (tag(12, "VP8 ")) return { w: b.readUInt16LE(26) & 0x3fff, h: b.readUInt16LE(28) & 0x3fff };

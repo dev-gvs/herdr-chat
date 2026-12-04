@@ -9,6 +9,7 @@ import { appHome } from "herdr";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { alpha, codeLine, homeRel, icon, plural, spinner } from "./util.js";
 import { SPACE } from "./space.js";
+import { imagesRow } from "./mdimages.js";
 
 export const CODE_CAP = 30; // lines shown before "Show all N lines"
 const RENDER_MAX = 600; // lines ever built for one block (the rest: copy it)
@@ -70,7 +71,7 @@ function edges(b) {
   return { first: HEADING.test(lines[0] ?? ""), last: HEADING.test(lines[lines.length - 1] ?? "") };
 }
 
-// An assistant message's body.
+// An assistant message's body (an `images` block: mdimages.js).
 export function blocks(it, c) {
   const list = it.blocks?.length ? it.blocks : [{ type: "markdown", text: it.text ?? "" }];
   const marks = c.find?.(it.id); // find in chat (findbar.js): the matches in prose marked, those in code counted
@@ -85,6 +86,10 @@ export function blocks(it, c) {
       marks?.skip(b.code ?? "");
       el = (!b.open && c.codeView?.(key)) || codeCard(key, b.lang, b.code ?? "", b.lines, b.open, c);
     } else if (b.type === "mermaid") el = mermaid(key, b, c);
+    else if (b.type === "images") {
+      marks?.skip(b.text ?? ""); // the host counts the images' markdown as prose (find.ts)
+      el = imagesRow(key, b, it, c);
+    }
     else el = c.codeView?.(key) || markdown(`md-${it.id}-${i}`, marks ? marks.markdown(b.text) : b.text);
     return div().pt(gap).child(el);
   }));

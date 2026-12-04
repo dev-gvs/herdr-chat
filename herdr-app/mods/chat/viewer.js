@@ -32,7 +32,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { appHome, closeOverlay, nextCommand, props, readTextFile, theme } from "herdr";
 import { stateDir } from "./connection.js";
 import { Debug } from "./debug.js";
-import { baseName, homeRel, uiScale } from "./util.js";
+import { alpha, baseName, homeRel, uiScale } from "./util.js";
 import { PLATFORM } from "./platform.js";
 
 const MIN = 0.1;
@@ -47,34 +47,15 @@ const UNDER_MS = 2000; // the previous bucket stays under a new one this long
 
 export class Viewer {
   constructor(v, cx) {
-    this.path = v.path; // relative to the app's home
-    this.abs = `${appHome().replace(/\/$/, "")}/${v.path}`;
-    this.svg = /\.svg$/i.test(v.path);
-    // A raster's size comes with its item or chip (protocol.md v3.7); without one (an older host) it's a
-    // guess, since the mod can't read raster files (no fs.read grant). An SVG's is read below.
-    this.natural = v.w > 0 && v.h > 0 ? { w: v.w, h: v.h } : this.svg ? null : { w: 1600, h: 1000 };
+    // An answer's images (mdimages.js): ← → and the side buttons page through them, wrapping as T3 Code's preview does.
+    this.gallery = v.gallery?.length > 1 ? v.gallery : null;
+    this.index = this.gallery ? Math.min(this.gallery.length - 1, Math.max(0, v.index ?? 0)) : 0;
     const [W, H] = v.want ?? [900, 600];
     this.framePt = { w: W - 32, h: H - 84, measured: false }; // window pt, until on_size_change says
-    this.fitAt = uiScale(); // the zoom the fit was worked out at
-    this.fit = true;
-    this.z = 1;
-    this.x = 0;
-    this.y = 0;
-    this.drag = null;
-    this.buckets = new Map([[1, this.path]]); // scale → rel path of a written copy
-    this.writing = new Set();
-    this.shown = 1; // the bucket drawn last
-    this.under = null; // {scale, until}: drawn under a bucket that may still be loading
+    this.show(v, cx);
     this.wheels = 0;
     this.focus = cx.focus_handle();
     this.debug = new Debug(cx, "viewer", () => this.dump());
-    if (!this.natural) {
-      cx.spawn(async (cx) => {
-        this.natural = (await readSvgSize(this.abs).catch(() => null)) ?? { w: 1600, h: 1000 };
-        this.refit();
-        cx.notify();
-      });
-    }
     this.refit();
     cx.spawn(async (cx) => {
       await cx.sleep(30);
@@ -96,6 +77,48 @@ export class Viewer {
         cx.notify();
       }
     });
+  }
+
+  // One image: its path (relative to the app's home), its size, its name; the zoom starts at fit.
+  show(v, cx) {
+    this.path = v.path;
+    this.name = v.name || null;
+    this.abs = `${appHome().replace(/\/$/, "")}/${v.path}`;
+    this.svg = /\.svg$/i.test(v.path);
+    // A raster's size comes with its item or chip (protocol.md v3.7); without one (an older host) it's a
+    // guess, since the mod can't read raster files (no fs.read grant). An SVG's is read below.
+    this.natural = v.w > 0 && v.h > 0 ? { w: v.w, h: v.h } : this.svg ? null : { w: 1600, h: 1000 };
+    this.fitAt = uiScale(); // the zoom the fit was worked out at
+    this.fit = true;
+    this.z = 1;
+    this.x = 0;
+    this.y = 0;
+    this.drag = null;
+    this.buckets = new Map([[1, this.path]]); // scale → rel path of a written copy
+    this.writing = new Set();
+    this.shown = 1; // the bucket drawn last
+    this.under = null; // {scale, until}: drawn under a bucket that may still be loading
+    this.source = null;
+    if (!this.natural) {
+      const path = this.path;
+      cx.spawn(async (cx) => {
+        const n = (await readSvgSize(this.abs).catch(() => null)) ?? { w: 1600, h: 1000 };
+        if (this.path !== path) return;
+        this.natural = n;
+        this.refit();
+        cx.notify();
+      });
+    }
+  }
+
+  // The gallery's next (1) or previous (-1) image.
+  step(d, cx) {
+    if (!this.gallery) return false;
+    const n = this.gallery.length;
+    this.index = (((this.index + d) % n) + n) % n;
+    this.show(this.gallery[this.index], cx);
+    this.refit();
+    return true;
   }
 
   // ---- geometry ----------------------------------------------------------------------
@@ -159,8 +182,10 @@ export class Viewer {
     else this.pan(dx, dy);
   }
 
-  key(k) {
-    if (k === "+" || k === "=") this.zoomTo(this.z * STEP);
+  key(k, cx) {
+    if (k === "left" || k === "right") {
+      if (!this.step(k === "left" ? -1 : 1, cx)) return false;
+    } else if (k === "+" || k === "=") this.zoomTo(this.z * STEP);
     else if (k === "-" || k === "_") this.zoomTo(this.z / STEP);
     else if (k === "0") this.refit();
     else if (k === "1") this.zoomTo(1);
@@ -182,7 +207,7 @@ export class Viewer {
       this.dragStart(cx0, cy0);
       this.dragMove(cx0 + num(0, 0), cy0 + num(1, 0));
       this.dragEnd();
-    } else if (op === "key") this.key(a.join(":"));
+    } else if (op === "key") this.key(a.join(":"), cx);
     else if (op === "fit") this.refit();
     this.want(cx);
   }
@@ -282,6 +307,15 @@ export class Viewer {
     const btn = (id, label, tip, onClick) => h_flex().id(id).h(26).min_w(26).px(8).justify_center().items_center().rounded(6).cursor_pointer()
       .text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip)
       .on_click((_e, cx) => { onClick(); this.want(cx); cx.notify(); }).child(label);
+    // T3 Code's media-navigation buttons: round, at the frame's sides, vertically centered.
+    const nav = (id, d) => div().id(`viewer-${id}`).absolute().top_0().bottom_0().when(d < 0, (e) => e.left(8)).when(d > 0, (e) => e.right(8))
+      .flex().items_center()
+      .child(h_flex().id(`viewer-${id}-btn`).w(36).h(36).rounded_full().justify_center().items_center().cursor_pointer()
+        .bg(alpha(t.popover, 0.85)).border_1().border_color(t.border).text_size(18).text_color(t.foreground)
+        .hover((s) => s.bg(t.hover)).tooltip(d < 0 ? "Previous image (←)" : "Next image (→)")
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { this.step(d, cx); this.want(cx); this.debug.mark(); cx.notify(); })
+        .child(d < 0 ? "‹" : "›"));
     const frame = div().id("viewer-frame").flex_1().min_h(0).w_full().relative().overflow_hidden().rounded(8)
       .when(Boolean(this.drag), (e) => e.cursor_grabbing()).when(!this.drag, (e) => e.cursor_grab())
       .on_size_change((sz, cx) => {
@@ -307,13 +341,14 @@ export class Viewer {
         cx.notify();
       })
       .children(this.under && this.under.scale !== b ? [placed(this.under.scale)] : [])
-      .child(placed(b));
+      .child(placed(b))
+      .children(this.gallery ? [nav("prev", -1), nav("next", 1)] : []);
     return v_flex().id("viewer").size_full().bg(t.background).p(16).gap(10)
       .track_focus(this.focus)
       .on_key_down((e, cx) => {
         const m = e.modifiers;
         if (m.platform || m.control || m.alt) return;
-        if (this.key(e.key_char ?? e.key)) { this.want(cx); cx.stop_propagation(); cx.notify(); }
+        if (this.key(e.key === "left" || e.key === "right" ? e.key : e.key_char ?? e.key, cx)) { this.want(cx); cx.stop_propagation(); cx.notify(); }
       })
       .on_mouse_move((e, cx) => {
         if (!this.drag || !this.dragOrigin) return;
@@ -323,7 +358,8 @@ export class Viewer {
       .on_mouse_up("left", (_e, cx) => { if (this.drag) { this.dragEnd(); cx.notify(); } })
       .on_hover((h, cx) => { if (!h && this.drag) { this.dragEnd(); cx.notify(); } })
       .child(h_flex().gap(4).items_center()
-        .child(div().flex_none().max_w(260).truncate().text_size(12).text_color(t.dim).child(baseName(this.path)))
+        .child(div().flex_none().max_w(260).truncate().text_size(12).text_color(t.dim)
+          .child(`${this.name ?? baseName(this.path)}${this.gallery ? ` (${this.index + 1}/${this.gallery.length})` : ""}`))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).pl(8).child(`${PLATFORM.zoomScroll} to zoom · drag to pan · 0 fit`))
         .child(btn("viewer-out", "−", "Zoom out (-)", () => this.zoomTo(this.z / STEP)))
         .child(btn("viewer-pct", `${pct} %`, "Fit (0)", () => this.refit()).min_w(52))
@@ -337,7 +373,7 @@ export class Viewer {
   dump() {
     return {
       viewer: {
-        renders: this.renders ?? 0, path: this.path, svg: this.svg, natural: this.natural, frame: this.frame, fit: this.fit,
+        renders: this.renders ?? 0, path: this.path, name: this.name, index: this.index, count: this.gallery?.length ?? 1, svg: this.svg, natural: this.natural, frame: this.frame, fit: this.fit,
         zoom: +this.z.toFixed(4), pct: Math.round(this.z * 100), fitPct: Math.round(this.fitScale() * 100),
         pan: { x: Math.round(this.x), y: Math.round(this.y) }, drawn: this.drawn ?? null,
         buckets: Object.fromEntries(this.buckets), wanted: this.bucketFor(this.z), under: this.under?.scale ?? null,
