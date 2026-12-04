@@ -48,6 +48,8 @@ state. For layout:
 
 - `sticky`, `top`, `viewH` (layout px), `shown` (the row ids built: on screen
   plus 400 px of overscan), `rows`;
+- `pad`: the room the timeline keeps under its last row for the floating composer,
+  `visibleH`: the part of `viewH` above it, `bottomH`: the composer's stack (window pt);
 - `scale`: the UI scale the mod uses (`uiScale()`), to check it against the zoom;
 - `rowsAt`: the same rows as `{id, y}`, each one's y in the viewport in layout px
   (negative: above the top). Multiply by `scale` to compare with a shot;

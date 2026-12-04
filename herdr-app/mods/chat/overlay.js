@@ -24,8 +24,8 @@ export function blocking(el) {
 
 // T3's topbar-scroll-fade: the timeline fades out over its top 24 px. GPUI
 // can't mask, so bands of the page's color, densest at the edge, cover it.
-const FADE = [0.9, 0.7, 0.42, 0.18, 0.04, 0];
+const FADE = Array.from({ length: 12 }, (_, i) => 0.92 * (1 - i / 11) ** 2);
 export function topFade(t) {
   return div().absolute().top(0).left(0).right(0).h(24).flex().flex_col()
-    .children(FADE.map((a) => div().h(4).w_full().bg(alpha(t.background, a))));
+    .children(FADE.map((a) => div().h(2).w_full().bg(alpha(t.background, a))));
 }

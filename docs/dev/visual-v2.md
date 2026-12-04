@@ -31,11 +31,14 @@ composer becomes a single rounded card:
 - **File chips** (PDFs, protocol.md v3.8): a row each under the text, above the image chips, as T3 Code's file list: a file icon, the name (a click opens it in the system's viewer), the size (`1 KB`, `1.2 MB`; `Attaching…` while the host copies it) and a ✕. A sent message shows each as a card in its bubble: the icon in a box, the name, `PDF · 1.2 MB`; a click opens the file. A message with files and no text is only the cards.
 - **The paperclip** (Attach files) sits at the left of the footer. It opens the system's file dialog (macOS `choose file`, Linux zenity or kdialog); what it picks goes in as a drop does: images and PDFs as chips, anything else as an `@path` mention.
 - **Queue and steer chips** sit just above the composer card, inside the same column.
+- **The composer floats** (T3 Code's composer overlay, `overlay.js`): the card and everything stacked on it (a sub-agent's approval, the dialog, the limit banner, widgets, the queue, the plan strip, background work, the reply banner, the hint line) sit in an overlay at the bottom of the chat, 8 px of padding above the stack, 4 px under the hint line. The timeline runs to the pane's bottom under it and keeps the overlay's height plus 12 px under its last row (`timeline.js` `pad`), so the end of the chat scrolls clear of the card and the stick-to-bottom follows the card as it grows and shrinks. The overlay takes the pointer only over its stack: presses, the wheel and hovers there stop at it, and beside the column the timeline scrolls and clicks as before. GPUI has no backdrop blur, so the card and the banners are opaque (the tinted ones on the page's color) where T3 is glass; the hint line has the page's color behind it while it shows something, as T3's context strip.
+- **Scroll to end**: scrolled up, T3's ScrollToEndButton floats 10 px above the overlay, centered: a 24 px pill, a chevron, "Scroll to end", and `· N queued` while messages wait. Hidden while find is open, as in T3.
+- **The top fade**: the timeline fades out under the top 24 px (T3's topbar-scroll-fade), drawn as bands of the page's color since GPUI can't mask; not with a banner over the timeline.
 - **The hint line** ("Enter sends…") shows only while the composer is empty and focused. It is dim, 11 px.
 
 ## 2. A centered content column
 
-- Timeline, dialogs, queue strip and composer share one column: `max_w(800)`, centered, 24 px side padding. Below ~600 px it shrinks to the pane width with 12 px padding.
+- Timeline, dialogs, queue strip and composer share one column: `max_w(800)`, centered, 24 px side padding. Below ~600 px it shrinks to the pane width with 12 px padding. The composer's column floats over the timeline's (§1).
 - Assistant prose and code fill the column. User messages are right-aligned bubbles, at most 85% of the column.
 - The scrollbar stays at the pane's edge, not the column's.
 
