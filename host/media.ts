@@ -24,6 +24,8 @@ const MAX_FETCHES = 6;
 /** The cache's size after a prune, oldest files out first. */
 const KEEP_BYTES = 512 * 1024 * 1024;
 const KEEP_DAYS = 30;
+/** How long a failed source waits before a retry may fetch it again: 2 s, doubling per failure, at most 30 s. */
+export const retryAfter = (fails: number) => Math.min(30_000, 2_000 * 2 ** Math.max(0, fails - 1));
 
 const hash = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 32);
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -69,6 +71,18 @@ function decodeData(uri: string): Buffer {
   return Buffer.from(decodeURIComponent(body), "utf8");
 }
 
+function keyOf(where: Source): string {
+  return where.kind === "url" ? `url:${where.url}` : where.kind === "file" ? `file:${where.path}` : `data:${hash(where.uri)}`;
+}
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export class MediaCache {
   private dir: string;
   private cwd: string;
@@ -76,6 +90,8 @@ export class MediaCache {
   /** Files in the cache, by name without the size and extension. */
   private files = new Map<string, { file: string; size: ImageSize | null }>();
   private states = new Map<string, MediaState>();
+  /** A failed source's last failure and how many in a row: retry() waits out retryAfter(fails). */
+  private failures = new Map<string, { at: number; fails: number }>();
   private waiting = new Map<string, Set<(s: MediaState) => void>>();
   private fetching = 0;
   private queue: (() => void)[] = [];
@@ -105,7 +121,7 @@ export class MediaCache {
   lookup(src: string, onSettled: (s: MediaState) => void): MediaState {
     const where = classify(src, this.cwd);
     if ("error" in where) return { status: "error", error: where.error };
-    const key = where.kind === "url" ? `url:${where.url}` : where.kind === "file" ? `file:${where.path}` : `data:${hash(where.uri)}`;
+    const key = keyOf(where);
     const known = this.states.get(key);
     if (known && known.status !== "loading") {
       if (known.status === "ready" && where.kind === "file" && this.stale(key, where.path)) this.states.delete(key);
@@ -120,6 +136,8 @@ export class MediaCache {
       this.states.set(key, { status: "loading" });
       void this.load(key, where).then((s) => {
         this.states.set(key, s);
+        if (s.status === "error") this.failures.set(key, { at: Date.now(), fails: (this.failures.get(key)?.fails ?? 0) + 1 });
+        else this.failures.delete(key);
         const fns = this.waiting.get(key);
         this.waiting.delete(key);
         for (const fn of fns ?? []) fn(s);
@@ -129,6 +147,51 @@ export class MediaCache {
     if (!fns) this.waiting.set(key, (fns = new Set()));
     fns.add(onSettled);
     return { status: "loading" };
+  }
+
+  /** What a source names: a local file (absolute), or a web address. */
+  describe(src: string): { file?: string; url?: string } {
+    const where = classify(src, this.cwd);
+    if ("error" in where || where.kind === "data") return {};
+    return where.kind === "file" ? { file: where.path } : { url: where.url };
+  }
+
+  /**
+   * Forgets the failures among `srcs` past their wait (retryAfter), so their next lookup fetches
+   * again (T3 Code retries on a reload): the sources forgotten.
+   */
+  retry(srcs: Iterable<string>, now = Date.now()): string[] {
+    const out: string[] = [];
+    for (const src of srcs) {
+      const where = classify(src, this.cwd);
+      if ("error" in where) continue;
+      const key = keyOf(where);
+      if (this.states.get(key)?.status !== "error") continue;
+      const f = this.failures.get(key);
+      if (f && now - f.at < retryAfter(f.fails)) continue;
+      this.states.delete(key);
+      out.push(src);
+    }
+    return out;
+  }
+
+  /**
+   * The local files among `srcs` rewritten since they were copied, or there now after they were
+   * missing: their next lookup reads them again.
+   */
+  changed(srcs: Iterable<string>): string[] {
+    const out: string[] = [];
+    for (const src of srcs) {
+      const where = classify(src, this.cwd);
+      if ("error" in where || where.kind !== "file") continue;
+      const key = keyOf(where);
+      const s = this.states.get(key);
+      const redo = s?.status === "ready" ? this.stale(key, where.path) : s?.status === "error" && isFile(where.path);
+      if (!redo) continue;
+      this.states.delete(key);
+      out.push(src);
+    }
+    return out;
   }
 
   // A local file rewritten since it was copied gets a fresh copy.

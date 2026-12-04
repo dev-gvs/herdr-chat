@@ -1,13 +1,17 @@
 // Images in an answer (protocol.md "v3.12 (fork): images in answers", visual-v2.md §3):
-// an `images` block is a row of the markdown images one paragraph held, each
-// drawn from the file the host resolved it to. Sizes, frames and states follow
-// T3 Code's ChatMarkdownMedia: at most 30rem (480 px) wide and high, never
-// enlarged, a rounded hairline border; an `<img>`'s width/height bound it. A
-// paragraph that is one image alone (`standalone`) holds a 16:9 frame while it
-// loads and shows "Image unavailable" in that frame; one of several shows
-// nothing while it loads and a small pill when it fails. A click opens the
-// viewer with the answer's other images as a gallery; a linked image opens its
-// link instead.
+// an `images` block is a row of the markdown images one paragraph held, and a
+// `tree` block (mdtree.js) places them in a sentence, a list, a quote or a
+// table; each is drawn from the file the host resolved it to. Sizes, frames and
+// states follow T3 Code's ChatMarkdownMedia: at most 30rem (480 px) wide and
+// high, never enlarged, a rounded hairline border; an `<img>`'s width/height
+// bound it. A paragraph that is one image alone (`standalone`) holds a 16:9
+// frame while it loads and shows "Image unavailable" in that frame; any other
+// image shows nothing while it loads and a small pill when it fails. A click on
+// "Image unavailable" asks the host to fetch it again. A click on an image opens
+// the viewer with the answer's other images as a gallery (T3 Code's
+// markdownImageGallery): a linked image whose link is an image is in it with the
+// link's image, another linked image opens its link. A right press opens the
+// image's menu (mediamenu.js).
 
 import { div, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
@@ -42,54 +46,103 @@ export function frameBox(im, colW) {
 }
 
 // What an image's file is: its size from the host, else an SVG's own (read by the mod).
-function natural(im, c) {
-  if (im.size) return im.size;
-  return /\.svg$/i.test(im.path ?? "") ? c.svgSize(im.path) : null;
+function natural(f, c) {
+  if (f.size) return f.size;
+  return /\.svg$/i.test(f.path ?? "") ? c.svgSize(f.path) : null;
 }
 
 const label = (im) => ["Image unavailable", im.alt].filter(Boolean).join(" · ");
+const drawable = (f) => f?.status === "ready" && f.path && homeRel(f.path, appHome());
 
-// The images of an answer the viewer pages through: the drawn ones, in order, not those in a link.
-export function gallery(it) {
-  return (it.blocks ?? []).flatMap((b) => (b.type === "images" ? b.images : []))
-    .filter((im) => im.status === "ready" && im.path && !im.href && homeRel(im.path, appHome()));
+// A link to an image, by its extension (T3 Code's mediaKindFromPath).
+export const isImageLink = (href) => /\.(png|jpe?g|gif|webp|bmp|svg|avif|heic|heif|tiff?|ico)$/i.test((href ?? "").replace(/[?#].*$/, ""));
+
+// Every image of a block, in reading order: an `images` block's, a `tree` block's (mdtree.js) wherever they sit.
+export function blockImages(b) {
+  if (b.type === "images") return b.images ?? [];
+  if (b.type !== "tree") return [];
+  const out = [];
+  const parts = (ps) => { for (const p of ps ?? []) if (p.t === "image") out.push(p.image); };
+  const walk = (ns) => {
+    for (const n of ns ?? []) {
+      if (n.t === "images") out.push(...n.images);
+      else if (n.t === "inline") parts(n.parts);
+      else if (n.t === "list") for (const i of n.items) walk(i.nodes);
+      else if (n.t === "quote") walk(n.nodes);
+      else if (n.t === "table") for (const r of [n.head, ...n.rows]) for (const cell of r) parts(cell);
+    }
+  };
+  walk(b.nodes);
+  return out;
+}
+
+// What the image's menu acts on (mediamenu.js): the drawn file, and the file or address it names.
+export function mediaSource(im, file, cwd) {
+  const link = file !== im;
+  return {
+    name: im.alt?.trim() || "image", path: drawable(file) ? file.path : null, cwd,
+    ...(link ? { url: im.href } : im.file ? { file: im.file } : im.url ? { url: im.url } : {}),
+  };
+}
+
+// The images the viewer pages through, in order (T3 Code's markdownImageGallery): each drawn image, a
+// linked one only when its link is an image (then the link's own, once the host has it), as
+// {im, path, size, name, source}.
+export function gallery(it, cwd = null) {
+  const out = [];
+  for (const im of (it.blocks ?? []).flatMap(blockImages)) {
+    if (im.href && !isImageLink(im.href)) continue;
+    const file = im.href && drawable(im.target) ? im.target : im;
+    if (!drawable(file)) continue;
+    out.push({ im, path: file.path, size: file.size ?? null, name: im.alt?.trim() || "image", source: mediaSource(im, file, cwd) });
+  }
+  return out;
 }
 
 function openLink(url) {
   if (/^https?:\/\//i.test(url)) void exec(PLATFORM.mac ? "open" : "xdg-open", [url]).catch(() => {});
 }
 
-// One `images` block: its images in a wrapping row.
-export function imagesRow(key, b, it, c) {
+// One image. `standalone`: the only thing in its paragraph (a 16:9 frame while it loads, "Image
+// unavailable" in it); else nothing while it loads and a pill when it fails.
+export function imageCell(id, im, standalone, it, c) {
   const t = c.t;
   const frame = alpha(t.border, 0.4);
-  const cells = b.images.map((im, k) => {
-    const id = `mdimg-${key}-${k}`;
-    const tip = im.title || im.href || (/^data:/i.test(im.src) ? im.alt || "image" : im.src);
-    if (im.status === "ready" && homeRel(im.path, appHome())) {
-      const box = imageBox(im, natural(im, c), c.colW);
-      const all = gallery(it);
-      const at = all.findIndex((g) => g.path === im.path);
-      return div().id(id).flex_none().w(box.w).h(box.h).rounded(8).overflow_hidden().border_1().border_color(frame)
-        .cursor_pointer().tooltip(tip)
-        .on_click((_e, cx) => {
-          if (im.href) return openLink(im.href);
-          c.enlarge(im.path, natural(im, c), cx, { items: all.map((g) => ({ path: g.path, size: natural(g, c), name: g.alt.trim() || "image" })), index: Math.max(0, at) });
-        })
-        .child(image(homeRel(im.path, appHome())).size_full());
-    }
-    const failed = im.status !== "loading";
-    if (!b.standalone) {
-      if (!failed) return null;
-      return h_flex().id(id).flex_none().gap(6).items_center().px(8).py(4).rounded(6).border_1().border_color(frame)
-        .bg(alpha(t.muted, 0.1)).text_size(12).text_color(t.muted).tooltip(im.error ? `${tip} · ${im.error}` : tip)
-        .child(icon("alert", 13)).child(div().max_w(MAX).truncate().child(label(im)));
-    }
-    const box = frameBox(im, c.colW);
-    return div().id(id).flex_none().w(box.w).h(box.h).rounded(8).overflow_hidden().border_1().border_color(frame)
-      .bg(alpha(t.muted, 0.15)).flex().items_center().justify_center().p(8)
-      .when(failed, (e) => e.tooltip(im.error ? `${tip} · ${im.error}` : tip)
-        .child(h_flex().gap(6).items_center().text_size(12).text_color(t.muted).child(icon("alert", 13)).child(div().min_w(0).truncate().child(label(im)))));
-  }).filter(Boolean);
+  const tip = im.title || im.href || (/^data:/i.test(im.src) ? im.alt || "image" : im.src);
+  const menu = (el) => el.on_mouse_down("right", (e, cx) => c.media.show(im, e, mediaSource(im, im, c.cwd), cx));
+  const wrap = (el) => div().relative().flex_none().child(el).children([c.media.view(im, t)].filter(Boolean));
+  if (drawable(im)) {
+    const box = imageBox(im, natural(im, c), c.colW);
+    return wrap(menu(div().id(id).w(box.w).h(box.h).rounded(8).overflow_hidden().border_1().border_color(frame)
+      .cursor_pointer().tooltip(tip)
+      .on_click((_e, cx) => {
+        if (im.href && !isImageLink(im.href)) return openLink(im.href);
+        const all = gallery(it, c.cwd);
+        const at = all.findIndex((g) => g.im === im);
+        if (at < 0) return;
+        const g = all[at];
+        c.enlarge(g.path, natural(g, c), cx, { items: all.map((x) => ({ ...x, size: natural(x, c) })), index: at });
+      })
+      .child(image(homeRel(im.path, appHome())).size_full())));
+  }
+  const failed = im.status !== "loading";
+  const retry = (el) => el.cursor_pointer().on_click((_e, cx) => c.media.retry?.(it.id, cx));
+  const why = im.error ? `${tip} · ${im.error} · click to try again` : tip;
+  if (!standalone) {
+    if (!failed) return null;
+    return wrap(menu(retry(h_flex().id(id).gap(6).items_center().px(8).py(4).rounded(6).border_1().border_color(frame)
+      .bg(alpha(t.muted, 0.1)).text_size(12).text_color(t.muted).tooltip(why)
+      .child(icon("alert", 13)).child(div().max_w(MAX).truncate().child(label(im))))));
+  }
+  const box = frameBox(im, c.colW);
+  return wrap(menu(div().id(id).w(box.w).h(box.h).rounded(8).overflow_hidden().border_1().border_color(frame)
+    .bg(alpha(t.muted, 0.15)).flex().items_center().justify_center().p(8)
+    .when(failed, (e) => retry(e.tooltip(why))
+      .child(h_flex().gap(6).items_center().text_size(12).text_color(t.muted).child(icon("alert", 13)).child(div().min_w(0).truncate().child(label(im)))))));
+}
+
+// A run of images in a wrapping row (an `images` block, or the same node in a tree).
+export function imagesRow(key, b, it, c) {
+  const cells = b.images.map((im, k) => imageCell(`mdimg-${key}-${k}`, im, b.standalone, it, c)).filter(Boolean);
   return h_flex().flex_wrap().gap(6).items_start().children(cells);
 }

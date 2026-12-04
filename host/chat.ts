@@ -718,12 +718,14 @@ export class Chat {
         return;
       case "run_settled":
         this.settle(ev.aborted);
+        this.refreshMedia();
         return;
       case "run_cause":
         this.setCause(ev.text);
         return;
       case "turn_end":
         this.refreshStats();
+        this.refreshMedia();
         return;
       case "queue_changed":
         this.agentQueue = ev;
@@ -819,8 +821,24 @@ export class Chat {
     }
     if (this.timeline.apply(ev)) {
       if (ev.type === "assistant_end" && ev.stopReason === "error") this.lastRunError = ev.error ?? "error";
+      // Any tool may have written an image an answer shows (an edit, a script's plot).
+      if (ev.type === "tool_ended") this.refreshMedia();
       this.schedule();
     }
+  }
+
+  /** An answer's images that are local files rewritten under the same path (or there now): read again (T3 Code's workspace mutation id). */
+  private refreshMedia(): void {
+    for (const id of this.render.refreshMedia()) this.timeline.touch(id);
+    this.schedule();
+  }
+
+  /** The failed images of answer `ids` (every answer when omitted) fetched again, past their wait: the answers retried. */
+  retryMedia(ids?: string[]): string[] {
+    const out = this.render.retryMedia(ids);
+    for (const id of out) this.timeline.touch(id);
+    if (out.length) this.schedule();
+    return out;
   }
 
   /** The lanes: the agent's queue, then the follow-ups the host holds, with each one's id, sender and whether it can be taken back. */
@@ -1968,6 +1986,8 @@ export class Chat {
         return this.history(a.before, a.limit);
       case "find":
         return this.find(a.query);
+      case "media_retry":
+        return { retried: this.retryMedia(typeof a.item === "string" ? [a.item] : undefined) };
       case "tool_output":
         return this.toolOutput(a.item);
       case "shell":

@@ -7,14 +7,14 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { splitBlocks } from "./blocks.ts";
-import { splitImages } from "./mdimages.ts";
+import { linkDefs, mapTree, splitImages, type Defs, type MdImage } from "./mdimages.ts";
 import type { MediaCache } from "./media.ts";
 import { highlight, langForPath, plainLines, warmHighlight, MAX_LINES } from "./highlight.ts";
 import { renderMermaid, warmMermaid, DEFAULT_THEME } from "./mermaid.ts";
 import type { Theme } from "./mermaid.ts";
 import { toSpans } from "./ansi.ts";
 import type { Span } from "./ansi.ts";
-import type { Item, AssistantItem, ToolItem, Block, DiffLine, WireImage } from "./timeline.ts";
+import type { Item, AssistantItem, ToolItem, Block, DiffLine, MediaFile, WireImage } from "./timeline.ts";
 
 /** Whether warmRender has loaded highlight.js and the mermaid renderer. Until then code is plain and diagrams ASCII, and nothing is cached. */
 let warm = false;
@@ -198,6 +198,11 @@ export function diffLines(diff: string, path: string): { lines: DiffLine[]; adde
 
 type Seen = { warm: boolean; text?: string; streaming?: boolean; theme?: string; output?: string; status?: string; detail?: object; diff?: string | null };
 
+/** A link to an image by its extension (T3 Code's mediaKindFromPath "image"). */
+function isImageLink(href: string): boolean {
+  return /\.(png|jpe?g|gif|webp|bmp|svg|avif|heic|heif|tiff?|ico)$/i.test(href.replace(/[?#].*$/, ""));
+}
+
 export class Renderer {
   theme: Theme = DEFAULT_THEME;
   private themeKey = hash(JSON.stringify(DEFAULT_THEME));
@@ -210,6 +215,10 @@ export class Renderer {
   private media: MediaCache | null;
   /** An item whose image finished loading: the caller re-sends it (prepare redoes its blocks). */
   onMedia: (itemId: string) => void = () => {};
+  /** Each answer's image sources (links to images too), for retries and refreshes. */
+  private sources = new Map<string, Set<string>>();
+  /** Answers whose blocks prepare redoes though their text is the same (an image retried or rewritten). */
+  private redo = new Set<string>();
 
   /**
    * @param dir where mermaid SVGs go (<stateDir>/images/<chat>); null: no SVGs, only ASCII art
@@ -258,10 +267,17 @@ export class Renderer {
 
   private prepareAssistant(item: AssistantItem): void {
     const s = this.seen.get(item);
-    if (s && s.warm === warm && s.text === item.text && s.streaming === item.streaming && s.theme === this.themeKey) return;
+    if (s && !this.redo.has(item.id) && s.warm === warm && s.text === item.text && s.streaming === item.streaming && s.theme === this.themeKey) return;
+    this.redo.delete(item.id);
     this.seen.set(item, { warm, text: item.text, streaming: item.streaming, theme: this.themeKey });
+    const defs: Defs = this.media ? linkDefs(item.text) : new Map();
+    const srcs = new Set<string>();
+    const image = (im: MdImage) => this.image(item, im, srcs);
     item.blocks = splitBlocks(item.text, item.streaming).flatMap((b): Block | Block[] => {
-      if (b.type === "markdown") return this.media ? splitImages(b.text).map((p) => (p.type === "markdown" ? p : { ...p, images: p.images.map((im) => this.image(item, im)) })) : b;
+      if (b.type === "markdown") {
+        if (!this.media) return b;
+        return splitImages(b.text, defs).map((p): Block => (p.type === "markdown" ? p : p.type === "images" ? { ...p, images: p.images.map(image) } : { ...p, nodes: mapTree(p.nodes, image) }));
+      }
       if (b.type === "code") {
         if (b.open) return { ...b, lines: highlight(b.code, b.lang, false).lines };
         const key = hash(b.lang ?? "", b.code);
@@ -275,6 +291,13 @@ export class Renderer {
       if (b.open) return b;
       return { ...b, ...this.renderMermaid(b.source) };
     });
+    if (srcs.size) this.sources.set(item.id, srcs);
+    else this.sources.delete(item.id);
+    // Each piece of a split answer is its own markdown view: the definitions its reference links need go with it.
+    if (defs.size && item.blocks.length > 1) {
+      const text = [...defs].map(([k, d]) => `[${k}]: <${d.url}>${d.title === undefined ? "" : ` "${d.title.replace(/["\\]/g, "\\$&")}"`}`).join("\n");
+      for (const b of item.blocks) if ((b.type === "markdown" || b.type === "tree") && b.text.includes("[")) b.defs = text;
+    }
     let spans = 0;
     for (const b of item.blocks) {
       if (b.type !== "code" || !b.lines) continue;
@@ -283,14 +306,45 @@ export class Renderer {
     }
   }
 
-  private image(item: AssistantItem, im: WireImage | Omit<WireImage, "status">): WireImage {
-    const s = this.media!.lookup(im.src, () => {
+  private image(item: AssistantItem, im: MdImage, srcs: Set<string>): WireImage {
+    const out: WireImage = { ...im, ...this.file(item, im.src, srcs), ...this.media!.describe(im.src) };
+    // A link to a web image is the image the gallery shows for it (T3 Code's markdownImageGallery).
+    if (im.href && isImageLink(im.href) && this.media!.describe(im.href).url) out.target = this.file(item, im.href, srcs);
+    return out;
+  }
+
+  private file(item: AssistantItem, src: string, srcs: Set<string>): MediaFile {
+    srcs.add(src);
+    const s = this.media!.lookup(src, () => {
       this.seen.delete(item);
       this.onMedia(item.id);
     });
-    if (s.status === "ready") return { ...im, status: "ready", path: s.path, size: s.size };
-    if (s.status === "error") return { ...im, status: "error", error: s.error };
-    return { ...im, status: "loading" };
+    if (s.status === "ready") return { status: "ready", path: s.path, size: s.size };
+    if (s.status === "error") return { status: "error", error: s.error };
+    return { status: "loading" };
+  }
+
+  /**
+   * Fetches the failed images of the answers `ids` (every answer when omitted) again, those past
+   * their wait (media.ts retryAfter): the answers to re-send, whose next prepare has them loading.
+   */
+  retryMedia(ids?: Iterable<string>): string[] {
+    return this.again(ids ?? this.sources.keys(), (srcs) => this.media!.retry(srcs));
+  }
+
+  /** Reads the local image files rewritten since they were copied (or there now) again: the answers to re-send. */
+  refreshMedia(): string[] {
+    return this.again(this.sources.keys(), (srcs) => this.media!.changed(srcs));
+  }
+
+  private again(ids: Iterable<string>, redo: (srcs: Set<string>) => string[]): string[] {
+    if (!this.media) return [];
+    const want = [...ids].filter((id) => this.sources.has(id));
+    const all = new Set(want.flatMap((id) => [...this.sources.get(id)!]));
+    const done = new Set(redo(all));
+    const out = want.filter((id) => [...this.sources.get(id)!].some((s) => done.has(s)));
+    for (const id of out) this.redo.add(id);
+    return out;
   }
 
   private renderMermaid(source: string): { svg?: string; ascii?: Span[][]; error?: string } {

@@ -19,7 +19,7 @@
 //   · shortcut:<action> (keys.default.json's actions, as their keys do) · find:type:<query>|next|prev|close (the find bar)
 //   controls: chip:model|thinking|permission, latest, send, stop, restart,
 //   dialog:submit|cancel|choice:<id>|reason:<text>|other:<q>:<text>,
-//   picker:<n>, picker:scope:<n> (its scope tabs: /resume's folder/all, /model's accounts), copy:<itemId>, edit:<itemId>, open:<itemId>, enlarge:<itemId>:<k> (the viewer: viewer.js, its own viewer:… commands), mdimg:<itemId>:<k> (an answer's k-th drawn image, its gallery: mdimages.js),
+//   picker:<n>, picker:scope:<n> (its scope tabs: /resume's folder/all, /model's accounts), copy:<itemId>, edit:<itemId>, open:<itemId>, enlarge:<itemId>:<k> (the viewer: viewer.js, its own viewer:… commands), mdimg:<itemId>:<k> (an answer's k-th drawn image, its gallery: mdimages.js), mdmenu:<itemId>:<k>[:<item>[:<folder to save in>]] (an answer's k-th image's right-click menu, or its item: mediamenu.js), mdretry:<itemId> (its failed images fetched again),
 //   reply:<itemId>, reply:cancel, quote:<itemId> (the clipboard's passage), go:<itemId> (a quote card: scroll to the answer),
 //   enlarge:chip:<i>, chip-x:<i> (a composer image chip's thumbnail and ✕),
 //   turndiff:<changed id>:<i> (a changed-files card's file i: the run's diff at it; turndiff.js has its own turndiff:… commands),
@@ -53,7 +53,8 @@ import { Debug } from "./debug.js";
 import { Updater, quiet } from "./update.js";
 import { CodeView, owners } from "./codeview.js";
 import { Viewer, readSvgSize } from "./viewer.js";
-import { gallery } from "./mdimages.js";
+import { blockImages, gallery, mediaSource } from "./mdimages.js";
+import { MediaMenu } from "./mediamenu.js";
 import { TermBar } from "./termbar.js";
 import { FindBar } from "./findbar.js";
 import { Quotes, citationOf, parseSent } from "./quote.js";
@@ -117,6 +118,7 @@ export default class HerdrChat extends View {
     this.timeline = new Timeline("herdr-chat-timeline", uiScale);
     this.find = new FindBar(this);
     this.quotes = new Quotes();
+    this.media = new MediaMenu({ say: (text, cx) => this.flash(text, cx), retry: (id, cx) => this.retryMedia(id, cx) });
     this.expanded = new Set();
     this.full = new Map();
     this.dialog = new DialogCard((cx) => { this.debug?.mark(); cx?.notify(); }, () => this.composer.focus());
@@ -216,6 +218,13 @@ export default class HerdrChat extends View {
     this.logLines.push(`${new Date().toISOString().slice(11, 23)} ${m}`);
     if (this.logLines.length > 60) this.logLines.shift();
     this.debug?.mark();
+  }
+
+  // An answer's failed images fetched again (mdimages.js: a click on "Image unavailable").
+  retryMedia(id, cx) {
+    this.req("media_retry", { item: id }, cx).then((r) => {
+      if (!r?.retried?.length) this.flash("Image unavailable · tried a moment ago, try again shortly", cx);
+    }).catch((e) => this.flash(`Could not retry: ${e?.message ?? e}`, cx));
   }
 
   flash(text, cx) {
@@ -1738,12 +1747,12 @@ export default class HerdrChat extends View {
     const h = Math.min(1000, Math.max(240, (size?.h ?? 600) + 80));
     this.enlarged = path;
     const items = gallery?.items?.length > 1
-      ? gallery.items.map((g) => ({ path: homeRel(g.path, appHome()), w: g.size?.w ?? null, h: g.size?.h ?? null, name: g.name })).filter((g) => g.path)
+      ? gallery.items.map((g) => ({ path: homeRel(g.path, appHome()), w: g.size?.w ?? null, h: g.size?.h ?? null, name: g.name, source: g.source ?? null })).filter((g) => g.path)
       : null;
     const name = gallery?.items?.[gallery.index]?.name ?? null;
     openOverlay({ mod: MOD, kind: "dialog", width: 0.85, height: 0.85, props: { viewer: {
-      path: rel, w: size?.w ?? null, h: size?.h ?? null, want: [w, h], name,
-      ...(items ? { gallery: items, index: Math.max(0, items.findIndex((g) => g.path === rel)) } : {}),
+      path: rel, w: size?.w ?? null, h: size?.h ?? null, want: [w, h], name, source: gallery?.items?.[gallery.index]?.source ?? null,
+      ...(items ? { gallery: items, index: items.length === gallery.items.length ? gallery.index : Math.max(0, items.findIndex((g) => g.path === rel)) } : {}),
     } } });
     this.debug.mark();
   }
@@ -1933,12 +1942,23 @@ export default class HerdrChat extends View {
           this.composer.removeChip(Number(what.slice(7)));
           break;
         }
+        if (what.startsWith("mdmenu:") || what.startsWith("mdretry:")) {
+          // An answer's k-th image (drawn or not): its right-click menu at (10, 10), or that menu's item;
+          // mdretry: a click on its "Image unavailable".
+          const [op, id, k, act, ...into] = what.split(":");
+          const it = this.store.get(id);
+          const im = (it?.blocks ?? []).flatMap(blockImages)[Number(k)];
+          if (op === "mdretry") this.retryMedia(id, cx);
+          else if (im && act) void this.media.act(act, mediaSource(im, im, this.cwd), cx, into.join(":") || null);
+          else if (im) { this.media.open = { on: im, x: 10, y: 10, src: mediaSource(im, im, this.cwd), n: (this.media.open?.n ?? 0) + 1 }; cx.notify(); }
+          break;
+        }
         if (what.startsWith("mdimg:")) {
           const [, id, k] = what.split(":");
           const it = this.store.get(id);
-          const all = it ? gallery(it) : [];
-          const im = all[Number(k)];
-          if (im) this.enlarge(im.path, im.size ?? this.svgSize(im.path), cx, { items: all.map((g) => ({ path: g.path, size: g.size ?? this.svgSize(g.path), name: g.alt.trim() || "image" })), index: Number(k) });
+          const all = (it ? gallery(it, this.cwd) : []).map((g) => ({ ...g, size: g.size ?? this.svgSize(g.path) }));
+          const g = all[Number(k)];
+          if (g) this.enlarge(g.path, g.size, cx, { items: all, index: Number(k) });
           break;
         }
         if (what.startsWith("enlarge:")) {
@@ -2334,7 +2354,7 @@ export default class HerdrChat extends View {
       picker: this.picker ? pickerDump(this.picker) : null,
       closedBy: this.closedBy ?? null, footerTier: this.footerTier ?? null, footerStatuses: this.footerStatuses ?? null, bottomH: this.bottomH ?? null, queueLabels: queueLabels(s).map((x) => x[0]), byeAt: this.byeAt ?? null,
       handoff: this.handoff, transcript: this.transcript, hostHandoff: s.handoff ?? null, conflict: s.conflict ?? null,
-      find: this.find.dump(), reply: this.quotes.reply, quotes: this.quotes.chips(this.composer).map((x) => this.quotes.cited.get(x.token.id)),
+      media: this.media.dump(), find: this.find.dump(), reply: this.quotes.reply, quotes: this.quotes.chips(this.composer).map((x) => this.quotes.cited.get(x.token.id)),
       confirmClose: Boolean(this.confirmClose),
       placeFrom: this.placeFrom, placeError: this.placeError ?? null, healed: this.healed ?? 0,
       hostHidden: this.hide?.hidden ?? null, hostNodePane: this.hide?.pane ?? null, hostNodeTab: this.hide?.tab ?? null, hideWrites: this.hide?.writes.length ?? 0, hideWaits: this.hide?.waits ?? 0, hidePhased: this.phased ?? 0, hideUnphased: this.unphased ?? 0,
@@ -2471,7 +2491,7 @@ export default class HerdrChat extends View {
       codeView: (key) => this.codeViews.get(key)?.entity ?? null,
       toggle: (id, cx) => this.toggle(id, cx), more: (id, cx) => this.more(id, cx),
       copy: (id, text, cx) => this.copy(id, text, cx), copied: (id) => this.copiedAt.has(id),
-      enlarge: (p, size, cx, gallery) => this.enlarge(p, size, cx, gallery), svgSize: (p) => this.svgSize(p), traceThumb: (p, w, h) => this.thumbsSeen?.add(p, w, h),
+      enlarge: (p, size, cx, gallery) => this.enlarge(p, size, cx, gallery), media: this.media, svgSize: (p) => this.svgSize(p), traceThumb: (p, w, h) => this.thumbsSeen?.add(p, w, h),
       openFile: (p, line, cx) => this.openFile(p, line, cx), editResend: (it, cx) => this.editResend(it, cx),
       openAttachment: (p, cx) => this.openAttachment(p, cx), openTurnDiff: (ch, abs, cx) => this.openTurnDiff(ch, abs, cx),
       setHover: (id, on, cx) => this.setHover(id, on, cx), svgHover: this.svgHover ?? null,

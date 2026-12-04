@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { startHost, idle, sleep } from "./harness.ts";
-import { splitImages } from "../../host/mdimages.ts";
+import { splitImages, treeImages } from "../../host/mdimages.ts";
 import { imageFormat, imageSize } from "../../host/imagesize.ts";
 import { CHAT_INSTRUCTIONS, withAppendedPrompt } from "../../host/providers/instructions.ts";
 import { startClaude } from "../fake-claude/host.ts";
@@ -41,12 +41,14 @@ test("markdown images: paragraphs split at their runs of images, code and lists 
   assert.equal(grid.length, 1);
   assert.equal(grid[0]!.type === "images" && grid[0]!.standalone, false, "four images in a paragraph: a row, not standalone");
   assert.deepEqual(grid[0]!.type === "images" && grid[0]!.images.map((i) => i.src), ["1.png", "2.png", "3.png", "4.png"]);
-  assert.deepEqual(splitImages("Here:\n![c](x.png \"T\")").map((b) => b.type), ["markdown", "images"], "text, then the image, from one paragraph");
+  assert.deepEqual(splitImages("Here:\n![c](x.png \"T\")"), [
+    { type: "tree", text: "Here:\n![c](x.png \"T\")", nodes: [{ t: "inline", parts: [{ t: "md", text: "Here:\n" }, { t: "image", image: { src: "x.png", alt: "c", title: "T" } }] }] },
+  ], "text and an image in one paragraph: one wrapping run");
   assert.deepEqual(splitImages('<p align="center"><img src="https://x.dev/a.png" width="400px" height="200" alt="A"></p>'), [
     { type: "images", text: '<p align="center"><img src="https://x.dev/a.png" width="400px" height="200" alt="A"></p>', standalone: true, images: [{ src: "https://x.dev/a.png", alt: "A", width: 400, height: 200 }] },
   ]);
-  assert.deepEqual(splitImages("[![ci](https://b.svg)](https://ci.dev) passing")[0], { type: "images", text: "[![ci](https://b.svg)](https://ci.dev)", standalone: false, images: [{ src: "https://b.svg", alt: "ci", href: "https://ci.dev" }] });
-  for (const t of ["text `![no](code.png)` more", "- ![item](l.png)", "> ![quote](q.png)", "    ![indented](i.png)", "\\![escaped](e.png)"]) {
+  assert.deepEqual(splitImages("[![ci](https://b.svg)](https://ci.dev) passing")[0], { type: "tree", text: "[![ci](https://b.svg)](https://ci.dev) passing", nodes: [{ t: "inline", parts: [{ t: "image", image: { src: "https://b.svg", alt: "ci", href: "https://ci.dev" } }, { t: "md", text: " passing" }] }] });
+  for (const t of ["text `![no](code.png)` more", "    ![indented](i.png)", "\\![escaped](e.png)", "```\n![fenced](f.png)\n```", "- no image here\n- [link](x)"]) {
     assert.deepEqual(splitImages(t), [{ type: "markdown", text: t }], t);
   }
 });
@@ -119,13 +121,13 @@ test("markdown images: remote, local, missing, data: and a grid resolve to files
     await c.waitFor(idle, 10_000);
     await c.req("send", { text: "show the pictures" });
     const answerOf = () => c.items.find((i: any) => i.kind === "assistant");
-    const all = (it: any) => (it?.blocks ?? []).filter((b: any) => b.type === "images").flatMap((b: any) => b.images);
+    const all = (it: any) => (it?.blocks ?? []).flatMap((b: any) => (b.type === "images" ? b.images : b.type === "tree" ? treeImages(b.nodes) : []));
     await c.waitFor(() => !answerOf()?.streaming && all(answerOf()).length === 11 && all(answerOf()).every((i: any) => i.status !== "loading"), 15_000, "every image settled")
       .catch((e) => { throw new Error(`${e.message}: ${JSON.stringify(answerOf()?.blocks?.map((b: any) => b.images ?? b.type))}`); });
 
     const it = answerOf()!;
     const blocks = it.blocks.map((b: any) => (b.type === "images" ? `images(${b.images.length}${b.standalone ? ",standalone" : ""})` : b.type));
-    assert.deepEqual(blocks, ["markdown", "images(1,standalone)", "markdown", "images(1,standalone)", "images(1,standalone)", "images(1,standalone)", "images(4)", "images(1,standalone)", "images(1)", "markdown", "images(1)", "markdown"]);
+    assert.deepEqual(blocks, ["markdown", "images(1,standalone)", "markdown", "images(1,standalone)", "images(1,standalone)", "images(1,standalone)", "images(4)", "images(1,standalone)", "tree"]);
     const by = Object.fromEntries(all(it).map((i: any) => [i.alt, i]));
     const media = join(h.stateDir, "media");
     for (const alt of ["Cover", "Local", "Late", "G1", "G2", "G3", "G4", "Sized"]) {
@@ -212,5 +214,112 @@ test("agents are told the chat draws images: Codex's developer instructions keep
     assert.equal(bare.requests("thread/start")[0].params.developerInstructions, CHAT_INSTRUCTIONS);
   } finally {
     await bare.stop();
+  }
+});
+
+test("markdown images: in a sentence, a list, a quote and a table cell; by reference; a linked one", () => {
+  const md = [
+    "Badge ![ci](b.svg) passing, **then *more* text**.",
+    "",
+    "- one",
+    "- two ![x](a.png) end",
+    "  - nested ![y](b.png)",
+    "- [x] done",
+    "",
+    "> quoted ![q][Q]",
+    "",
+    "| name | shot |",
+    "|:--|:-:|",
+    "| a \\| b | ![t](t.png) |",
+    "",
+    "[![thumb][T]][big]",
+    "",
+    "[q]: https://x.dev/q.png \"Q title\"",
+    "[t]: thumb.png",
+    "[big]: https://x.dev/big.png",
+  ].join("\n");
+  const out = splitImages(md);
+  assert.deepEqual(out.map((b) => b.type), ["tree", "tree", "tree", "tree", "images", "markdown"]);
+  const [sentence, list, quote, table, linked] = out as any[];
+  assert.deepEqual(sentence.nodes[0].parts.map((p: any) => p.t), ["md", "image", "md"]);
+  assert.deepEqual(list.nodes[0].items.map((i: any) => [i.marker, i.checked, i.nodes.map((n: any) => n.t)]), [
+    ["•", undefined, ["md"]], ["•", undefined, ["inline", "list"]], ["•", true, ["md"]],
+  ]);
+  assert.equal(list.nodes[0].items[1].nodes[1].items[0].nodes[0].parts[1].image.src, "b.png", "a nested item's image");
+  assert.deepEqual(quote.nodes[0].nodes[0].parts[1].image, { src: "https://x.dev/q.png", alt: "q", title: "Q title" }, "a reference resolved from the answer's definitions");
+  assert.deepEqual(table.nodes[0].align, ["left", "center"]);
+  assert.deepEqual(table.nodes[0].rows[0].map((c: any) => c.map((p: any) => p.t === "md" ? p.text : p.image.src)), [["a | b"], ["t.png"]]);
+  assert.deepEqual(linked.images[0], { src: "thumb.png", alt: "thumb", href: "https://x.dev/big.png" }, "a reference image in a reference link");
+  assert.deepEqual(splitImages("![a][missing] and ![b]"), [{ type: "markdown", text: "![a][missing] and ![b]" }], "an undefined reference stays text");
+});
+
+test("markdown images: a failed fetch is tried again on a reconnect and a click, after a short wait; a rewritten file is read again", async () => {
+  let fail = true;
+  let hits = 0;
+  const server: Server = createServer((req, res) => {
+    if (req.url === "/flaky.png") {
+      hits++;
+      if (fail) {
+        res.writeHead(503);
+        res.end();
+      } else {
+        res.writeHead(200, { "content-type": "image/png" });
+        res.end(png(30, 20));
+      }
+    } else if (req.url === "/big.png") {
+      res.writeHead(200, { "content-type": "image/png" });
+      res.end(png(300, 200));
+    } else {
+      res.writeHead(404);
+      res.end();
+    }
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const answer = [`![Flaky](${base}/flaky.png)`, "", "![Plot](out/plot.png)", "", `Thumb [![T](out/plot.png)](${base}/big.png) and [![L](out/plot.png)](https://example.invalid/page)`].join("\n");
+  const scenario = { prompts: [{ match: "show", steps: [{ assistant: { text: answer } }] }, { match: "again", steps: [{ assistant: { text: "Redrawn." } }] }] };
+  const h = await startHost({ name: "md-images-retry", scenario, speed: 1 });
+  try {
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(join(h.cwd, "out"), { recursive: true });
+    writeFileSync(join(h.cwd, "out", "plot.png"), png(40, 40));
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("send", { text: "show" });
+    const answerOf = (x: any) => x.items.find((i: any) => i.kind === "assistant");
+    const imgs = (x: any) => Object.fromEntries((answerOf(x)?.blocks ?? []).flatMap((b: any) => (b.type === "images" ? b.images : b.type === "tree" ? treeImages(b.nodes) : [])).map((i: any) => [i.alt, i]));
+    await c.waitFor((x: any) => imgs(x).Flaky?.status === "error" && imgs(x).Plot?.status === "ready" && imgs(x).T?.target?.status === "ready", 10_000, "settled");
+    assert.equal(imgs(c).Flaky.error, "HTTP 503");
+    assert.equal(imgs(c).Flaky.url, `${base}/flaky.png`);
+    assert.equal(imgs(c).Plot.file, join(h.cwd, "out", "plot.png"));
+    assert.deepEqual(imgs(c).T.target.size, { w: 300, h: 200 }, "a link to a web image: its image is fetched for the gallery");
+    assert.equal(imgs(c).L.target, undefined, "a link to a page isn't fetched");
+    const id = answerOf(c).id;
+
+    // Within the wait (2 s after the first failure) a click retries nothing.
+    assert.deepEqual((await c.req("media_retry", { item: id })).retried, []);
+    assert.equal(hits, 1);
+    // A mod reconnecting after the wait tries again (still failing: the wait doubles).
+    await sleep(2_100);
+    const m1 = await h.connect("mod");
+    await m1.waitFor(() => hits === 2, 5_000, "fetched again on the reconnect");
+    await c.waitFor((x: any) => imgs(x).Flaky?.status === "error", 5_000);
+    // A click after that wait, the server fixed: ready.
+    fail = false;
+    await sleep(4_100);
+    assert.deepEqual((await c.req("media_retry", { item: id })).retried, [id]);
+    await c.waitFor((x: any) => imgs(x).Flaky?.status === "ready", 5_000, "ready after the retry");
+    assert.equal(hits, 3);
+
+    // The file rewritten under the same path: the next turn's end reads it again.
+    const before = imgs(c).Plot.path;
+    writeFileSync(join(h.cwd, "out", "plot.png"), png(64, 32));
+    await c.req("send", { text: "again" });
+    await c.waitFor((x: any) => imgs(x).Plot?.size?.w === 64, 10_000, "the new picture");
+    assert.notEqual(imgs(c).Plot.path, before);
+    assert.deepEqual(imgs(c).T.size, { w: 64, h: 32 }, "every use of the file");
+  } finally {
+    await h.stop();
+    server.close();
   }
 });

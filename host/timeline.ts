@@ -4,7 +4,7 @@
 import { stripAnsi, toSpans } from "./ansi.ts";
 import type { Span } from "./ansi.ts";
 import { presentTool, applyResult, prettyArgs, NO_TOOLS, type ToolMap } from "./tools.ts";
-import type { MdImage } from "./mdimages.ts";
+import type { MdImage, TreeOf } from "./mdimages.ts";
 import type { NormalizedEvent, EventOf, ImageBlock, AssistantBlock, SkillRef } from "./providers/types.ts";
 import { imageSize, type ImageFile, type ImageSize } from "./imagesize.ts";
 import { splitAttachedFiles, type AttachedFile } from "./documents.ts";
@@ -46,12 +46,19 @@ export type UserItem = Nested & {
 };
 export type DiffLine = { kind: "hunk" | "add" | "del" | "ctx" | "meta"; old?: number; new?: number; spans: Span[] };
 export type Block =
-  | { type: "markdown"; text: string }
+  /** `defs`: the answer's link reference definitions, when it was split (each piece needs them). */
+  | { type: "markdown"; text: string; defs?: string }
   | { type: "code"; lang: string | null; code: string; open: boolean; lines?: Span[][] }
   | { type: "mermaid"; source: string; open: boolean; svg?: string; ascii?: Span[][]; error?: string }
-  | { type: "images"; text: string; standalone: boolean; images: WireImage[] };
-/** A markdown image (mdimages.ts) and its file (media.ts): `path` and `size` once ready. */
-export type WireImage = MdImage & { status: "loading" | "ready" | "error"; path?: string; size?: ImageSize | null; error?: string };
+  | { type: "images"; text: string; standalone: boolean; images: WireImage[] }
+  | { type: "tree"; text: string; nodes: TreeOf<WireImage>[]; defs?: string };
+/** A source's file (media.ts): `path` and `size` once ready. */
+export type MediaFile = { status: "loading" | "ready" | "error"; path?: string; size?: ImageSize | null; error?: string };
+/**
+ * A markdown image (mdimages.ts) and its file. `file`: the local file it names (absolute); `url`: the
+ * web address it names. `target`: a linked image's link when that is a web image, its own file.
+ */
+export type WireImage = MdImage & MediaFile & { file?: string; url?: string; target?: MediaFile };
 export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number | null };
 export type AssistantItem = Nested & {
   id: string; kind: "assistant"; ts: number; text: string; streaming: boolean; stopReason?: StopReason; error?: string; autonomous?: true;

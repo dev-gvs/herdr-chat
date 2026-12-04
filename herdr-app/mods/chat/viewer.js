@@ -34,6 +34,7 @@ import { stateDir } from "./connection.js";
 import { Debug } from "./debug.js";
 import { alpha, baseName, homeRel, uiScale } from "./util.js";
 import { PLATFORM } from "./platform.js";
+import { MediaMenu } from "./mediamenu.js";
 
 const MIN = 0.1;
 const MAX = 8;
@@ -50,6 +51,8 @@ export class Viewer {
     // An answer's images (mdimages.js): ← → and the side buttons page through them, wrapping as T3 Code's preview does.
     this.gallery = v.gallery?.length > 1 ? v.gallery : null;
     this.index = this.gallery ? Math.min(this.gallery.length - 1, Math.max(0, v.index ?? 0)) : 0;
+    // An answer's image has T3 Code's media menu here too (a right press on the frame): what it acts on is `source`.
+    this.media = new MediaMenu({ say: (text, cx) => { this.note = { text, at: Date.now() }; this.debug.mark(); cx.notify(); cx.spawn(async (cx) => { await cx.sleep(4100); cx.notify(); }); } });
     const [W, H] = v.want ?? [900, 600];
     this.framePt = { w: W - 32, h: H - 84, measured: false }; // window pt, until on_size_change says
     this.show(v, cx);
@@ -83,6 +86,7 @@ export class Viewer {
   show(v, cx) {
     this.path = v.path;
     this.name = v.name || null;
+    this.mediaSrc = v.source ?? null;
     this.abs = `${appHome().replace(/\/$/, "")}/${v.path}`;
     this.svg = /\.svg$/i.test(v.path);
     // A raster's size comes with its item or chip (protocol.md v3.7); without one (an older host) it's a
@@ -209,6 +213,10 @@ export class Viewer {
       this.dragEnd();
     } else if (op === "key") this.key(a.join(":"), cx);
     else if (op === "fit") this.refit();
+    else if (op === "menu" && this.mediaSrc) {
+      if (a[0]) void this.media.act(a[0], this.mediaSrc, cx);
+      else this.media.open = { on: this, x: 20, y: 20, src: this.mediaSrc, n: (this.media.open?.n ?? 0) + 1 };
+    }
     this.want(cx);
   }
 
@@ -333,6 +341,7 @@ export class Viewer {
         cx.stop_propagation();
         cx.notify();
       })
+      .when(Boolean(this.mediaSrc), (e) => e.on_mouse_down("right", (e, cx) => this.media.show(this, e, this.mediaSrc, cx)))
       .on_mouse_down("left", (e, cx) => {
         this.focus.focus();
         const p = local(e);
@@ -342,7 +351,8 @@ export class Viewer {
       })
       .children(this.under && this.under.scale !== b ? [placed(this.under.scale)] : [])
       .child(placed(b))
-      .children(this.gallery ? [nav("prev", -1), nav("next", 1)] : []);
+      .children(this.gallery ? [nav("prev", -1), nav("next", 1)] : [])
+      .children([this.media.view(this, t)].filter(Boolean));
     return v_flex().id("viewer").size_full().bg(t.background).p(16).gap(10)
       .track_focus(this.focus)
       .on_key_down((e, cx) => {
@@ -360,7 +370,8 @@ export class Viewer {
       .child(h_flex().gap(4).items_center()
         .child(div().flex_none().max_w(260).truncate().text_size(12).text_color(t.dim)
           .child(`${this.name ?? baseName(this.path)}${this.gallery ? ` (${this.index + 1}/${this.gallery.length})` : ""}`))
-        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).pl(8).child(`${PLATFORM.zoomScroll} to zoom · drag to pan · 0 fit`))
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).pl(8)
+          .child(this.note && Date.now() - this.note.at < 4000 ? this.note.text : `${PLATFORM.zoomScroll} to zoom · drag to pan · 0 fit${this.mediaSrc ? " · right-click for more" : ""}`))
         .child(btn("viewer-out", "−", "Zoom out (-)", () => this.zoomTo(this.z / STEP)))
         .child(btn("viewer-pct", `${pct} %`, "Fit (0)", () => this.refit()).min_w(52))
         .child(btn("viewer-in", "+", "Zoom in (+)", () => this.zoomTo(this.z * STEP)))
@@ -378,7 +389,7 @@ export class Viewer {
         pan: { x: Math.round(this.x), y: Math.round(this.y) }, drawn: this.drawn ?? null,
         buckets: Object.fromEntries(this.buckets), wanted: this.bucketFor(this.z), under: this.under?.scale ?? null,
         focused: this.focus.is_focused(), dragging: Boolean(this.drag), drags: this.drags ?? 0, wheels: this.wheels,
-        lastKey: this.lastKey ?? null, bucketError: this.bucketError ?? null, error: this.lastError ?? null,
+        lastKey: this.lastKey ?? null, source: this.mediaSrc, media: this.media.dump(), note: this.note?.text ?? null, bucketError: this.bucketError ?? null, error: this.lastError ?? null,
       },
     };
   }

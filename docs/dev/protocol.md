@@ -741,6 +741,7 @@ T3 Code's PDF attachments (its commit `532023a24`):
 
 | op | args | data | notes |
 |---|---|---|---|
+| `media_retry` (fork) | `item?` | `{retried: string[]}` | v3.12: fetch the failed images of answer `item` (every answer when omitted) again, those past their wait; `retried`: the answers whose images went back to `loading` (re-sent) |
 | `find` | `query` | `{matches: {id, count}[], total}` | the top-level user and assistant items that hold `query` (trimmed, at most 200 characters), oldest first, with how many times each. Over the host's whole timeline, so it counts history the client hasn't paged in; `id` is an item id the client can page to with `history`. Case folded as t3code's thread find does (a straight apostrophe finds a curly one); occurrences don't overlap. Counted over the text the chat shows (`host/find.ts`): an answer's prose and code blocks (not a mermaid source), a user message without its quote envelopes (below) and without an `<hc from>` wrapper. A subagent's own items (`parent`) aren't searched. An empty query answers no matches |
 
 ### Quotes and replies (no new record: text conventions)
@@ -837,29 +838,48 @@ type Selection = { model: string /* "provider/id" */; name: string; thinking: st
 
 ## v3.12 (fork): images in answers (additive)
 
-An answer's markdown images are drawn, as T3 Code draws them. The host splits each prose paragraph that holds images out of its `markdown` block (`host/mdimages.ts`) and resolves every image to a file the mod can draw (`host/media.ts`).
+An answer's markdown images are drawn, as T3 Code draws them. The mod's markdown view (`TextView.markdown`) lays out a box for an image but never paints it, from any source (an absolute path, one relative to the app's home, `file://`, the mod's own icons, http; raw `<img>` too: probed in the e2e app). So the host takes apart the markdown that holds images (`host/mdimages.ts`) and resolves every image to a file the mod draws itself (`host/media.ts`).
 
 ```ts
 type Block = … | { type: "images";
   text: string;          // the markdown the images came from (an older mod shows it as markdown: the alt text, as before)
   standalone: boolean;   // the paragraph is this one image and nothing else (T3 Code's data-standalone)
-  images: WireImage[] };
-type WireImage = {
-  src: string; alt: string; title?: string;
-  href?: string;                     // a linked image's link: a click opens it
-  width?: number; height?: number;   // an <img>'s width/height attributes, px
+  images: WireImage[] }
+  | { type: "tree";
+  text: string;          // the markdown the nodes came from (an older mod shows it as markdown)
+  nodes: Node<WireImage>[];
+  defs?: string };       // the answer's link reference definitions, when it was split: each markdown view appends them
+// `markdown` blocks carry `defs` too, on the same condition.
+type Node<I> =
+  | { t: "md"; text: string }                                   // markdown, drawn by the markdown view
+  | { t: "images"; standalone: boolean; images: I[] }           // a paragraph that is only images
+  | { t: "inline"; parts: ({ t: "md"; text: string } | { t: "image"; image: I } | { t: "br" })[] }   // text and images wrapping together
+  | { t: "list"; items: { marker: string; checked?: boolean; nodes: Node<I>[] }[] }   // marker: "•", or "3." / "3)"
+  | { t: "quote"; nodes: Node<I>[] }
+  | { t: "table"; align: ("left" | "center" | "right" | null)[]; head: Inline<I>[][]; rows: Inline<I>[][][] };
+type MediaFile = {
   status: "loading" | "ready" | "error";
   path?: string;                     // ready: the cached file, under the app's home
   size?: { w: number; h: number } | null;   // ready: its pixel size (null: unknown)
   error?: string };                  // error: why ("no such file", "HTTP 404", "not an image (text/html)", "AVIF isn't supported")
+type WireImage = MediaFile & {
+  src: string; alt: string; title?: string;   // src: as written, a reference resolved
+  href?: string;                     // a linked image's link
+  width?: number; height?: number;   // an <img>'s width/height attributes, px
+  file?: string;                     // the local file src names (absolute)
+  url?: string;                      // the web address src names
+  target?: MediaFile };              // href is a web image (by its extension): that image's file, for the gallery
 ```
 
-- **What counts.** `![alt](src "title")`, `[![alt](src)](href)` and raw `<img src alt title width height>` (in `<a href>`, too), in a paragraph of plain prose: not in a list, quote, table, heading, code span or indented code. A paragraph that is only images (with space, `<br>` and wrapper tags such as `<p align>` or `<picture>` between) is one `images` block. In a paragraph with text, each run of images (apart only by space or `<br>`) is its own block between the text before and after it: the mod's markdown view can't hold an element inline. Reference-style images (`![a][ref]`) are left to the markdown view.
+- **What counts.** `![alt](src "title")`, the reference forms `![alt][ref]`, `![alt][]` and `![alt]` (resolved with the definitions anywhere in the answer, outside code; an undefined one stays text), a linked image `[<image>](href)` or `[<image>][ref]`, and raw `<img src alt title width height>` (in `<a href>`, too). Not in a code span, a fenced or indented code block, or a heading.
+- **Where.** A paragraph that is only images (with space, `<br>` and wrapper tags such as `<p align>` or `<picture>` between) is one `images` block. Any other chunk (between blank lines) that holds an image is a `tree` block: a paragraph with text is an `inline` run (soft line breaks are spaces, `<br>` and hard breaks are `br`); a list is its items (nested lists, task boxes, ordered markers as written), a quote its nodes, a table its cells (alignment from the delimiter row, `\|` kept as a pipe). What holds no image inside a tree stays `md`.
 - **Sources.** `http(s)://` and `//host/…` are downloaded: redirects followed, 20 s timeout, at most 20 MB, a content type of `image/*` or `application/octet-stream` (else "not an image (…)"), six at a time, no cookies or credentials. A path (absolute, `~/`, `file://`, or relative to the chat's folder, query and fragment dropped) is copied, and copied again once its size or mtime changes. A `data:` URI is decoded. Another scheme is an error.
 - **Formats.** What GPUI's image loader draws, by the file's bytes: PNG, JPEG, GIF, WebP, BMP, SVG. Anything else is an error naming it when known (AVIF, HEIC, TIFF, ICO, PDF, video).
-- **The cache.** `<stateDir>/media/<sha256(source)[:32]>-<w>x<h>.<ext>`, shared by every chat, so a reconnect, a re-render or a host started later never fetches a source again; the size in the name gives `size` without reading the file. A host's start drops files unused for 30 days, then the oldest past 512 MB. A failure is remembered for the host's life (no retry loop).
+- **The cache.** `<stateDir>/media/<sha256(source)[:32]>-<w>x<h>.<ext>`, shared by every chat, so a reconnect, a re-render or a host started later never fetches a source again; the size in the name gives `size` without reading the file. A host's start drops files unused for 30 days, then the oldest past 512 MB.
+- **Retries** (T3 Code retries on a reload). A failure is kept until something asks again, never in a loop: a mod connecting (`hello` with `client: "mod"`: a chat opened, a mod reloaded) retries every answer's failed images, and `media_retry` (below; a click on "Image unavailable") one answer's. A source that failed waits 2 s before it is fetched again, doubling per failure in a row up to 30 s, so a dead URL isn't hammered while an answer streams. A retried image goes back to `loading` and the item is re-sent.
+- **Local files rewritten.** At each tool's end, each turn's end and each run's end, the host stats every answer's local image files: one rewritten (mtime or size) since it was copied, or there now after it was missing, is copied again and its answers re-sent (T3 Code's workspace mutation id).
 - **Streaming.** An image is matched only once its syntax closes, so a half-written URL stays text. A source not in the cache is `loading`; when it settles the host re-sends the item (an upsert) with the image `ready` or `error`. A source in the cache is `ready` in the first record that has it.
-- **The mod** (`mdimages.js`, visual-v2.md §3): sizes, frames and states as T3 Code's; a click opens the viewer with the answer's drawn images as a gallery (← →); a linked image opens its link.
+- **The mod** (`mdimages.js`, `mdtree.js`, visual-v2.md §3): sizes, frames and states as T3 Code's; a click opens the viewer with the answer's drawn images as a gallery (← →), in reading order. A linked image whose link is an image is in the gallery with `target`'s file (its own until that is ready) and a click opens it there; another linked image is left out and a click opens its link. A right press opens the image's menu (`mediamenu.js`, in the viewer too).
 - **Agents are told.** Each agent's system prompt gets one sentence (`host/providers/instructions.ts`): images render inline from Markdown image syntax with an absolute path or an http(s) URL, in these formats; video and audio don't. Claude Code: `--append-system-prompt`, after the user's own (`--append-system-prompt` or `-file` in `claude.args`, merged into one flag). Codex: `developerInstructions` on `thread/start` and `thread/resume`, after the user's own `developer_instructions` (read with `config/read`), since a thread's own replace the config's. Pi: nothing (providers.md "What the agent is told").
 
 ## v3.9: a restart keeps the conversation (additive)

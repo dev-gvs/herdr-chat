@@ -10,6 +10,7 @@ import { v_flex, h_flex, TextView } from "gpui-base";
 import { alpha, codeLine, homeRel, icon, plural, spinner } from "./util.js";
 import { SPACE } from "./space.js";
 import { imagesRow } from "./mdimages.js";
+import { treeView } from "./mdtree.js";
 
 export const CODE_CAP = 30; // lines shown before "Show all N lines"
 const RENDER_MAX = 600; // lines ever built for one block (the rest: copy it)
@@ -89,8 +90,8 @@ export function blocks(it, c) {
     else if (b.type === "images") {
       marks?.skip(b.text ?? ""); // the host counts the images' markdown as prose (find.ts)
       el = imagesRow(key, b, it, c);
-    }
-    else el = c.codeView?.(key) || markdown(`md-${it.id}-${i}`, marks ? marks.markdown(b.text) : b.text);
+    } else if (b.type === "tree") el = treeView(key, b, it, c, marks);
+    else el = c.codeView?.(key) || markdown(`md-${it.id}-${i}`, (marks ? marks.markdown(b.text) : b.text) + (b.defs ? `\n\n${b.defs}` : ""));
     return div().pt(gap).child(el);
   }));
 }
