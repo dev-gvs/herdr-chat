@@ -1,13 +1,15 @@
 // Claude Code as a provider: `claude -p` in stream-json mode with the control
 // protocol (docs/dev/research/provider-claude.md §1, §7). The user's own CLI and
 // login; no API keys, no SDK runtime.
+import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { ClaudeProcess } from "./process.ts";
 import type { ClaudeRecord } from "./process.ts";
 import { ClaudeMapper } from "./mapper.ts";
 import { mcpFailureNotice } from "../mcp.ts";
 import { agentEnv } from "../env.ts";
+import { CHAT_INSTRUCTIONS, withAppendedPrompt } from "../instructions.ts";
 import type { Priority } from "./mapper.ts";
 import { historyEvents, hasMessages, forkPoints } from "./history.ts";
 import { sessionPath, sessionIdOf, sessionFiles, describeSession, liveHolder, readUserSettings, lastPicks, codeModeSession } from "./sessions.ts";
@@ -176,7 +178,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       ...(this.modelValue ? ["--model", this.modelValue] : []),
       ...(this.effort ? ["--effort", this.effort] : []),
       ...(fork ? ["--resume", fork.from, "--fork-session", "--session-id", id, "--resume-session-at", fork.at] : resume ? ["--resume", id] : ["--session-id", id]),
-      ...this.opts.args,
+      ...withAppendedPrompt(this.opts.args, CHAT_INSTRUCTIONS, (f) => readFileSync(resolve(this.opts.cwd, f), "utf8")),
     ];
     host.log(`spawn ${this.opts.command} ${args.join(" ")}`);
     const env = agentEnv({ CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" });

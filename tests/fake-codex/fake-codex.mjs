@@ -623,6 +623,8 @@ async function handle(msg) {
       return { account: { type: "chatgpt", email: "<email>", planType: "plus" }, requiresOpenaiAuth: true };
     case "skills/list":
       return { data: [{ cwd: CWD, skills: SKILLS, errors: [] }] };
+    case "config/read": // the user's developer_instructions: the scenario's `developerInstructions`
+      return { config: { developer_instructions: scenario.developerInstructions ?? null }, origins: {}, layers: null };
     case "thread/start": {
       const t = newThread({ cwd: p.cwd, model: p.model, approvalPolicy: p.approvalPolicy, sandbox: p.sandbox, ephemeral: p.ephemeral });
       t.config = p.config ?? null;

@@ -113,6 +113,15 @@ Find in chat, quotes and replies (protocol v3.8) need nothing from an agent: the
 - The registry records it, so reopening uses the same provider.
 - The Herdr agent status (OSC 7501) reports `app=pi|claude|codex|antigravity` (the registry's `herdrApp`, else the id), so Herdr shows the right icon.
 
+## What the agent is told
+
+One sentence about the chat goes into each agent's system prompt (`host/providers/instructions.ts`, as T3 Code's `runtimeInstructions.ts` does): images in a reply render inline from Markdown image syntax with an absolute path or an http(s) URL. Nothing about video, audio or file links: the chat shows no video or audio and doesn't open a path an answer links.
+
+- **Claude Code:** `--append-system-prompt`. Claude Code takes one, so a user's own `--append-system-prompt` or `--append-system-prompt-file` (relative to the chat's folder) in `claude.args` is merged into it, first. A `-file` the host can't read is left as is, and the chat's sentence is dropped.
+- **Codex:** `developerInstructions` on `thread/start` and `thread/resume`. A thread's own replace the config's, so the user's `developer_instructions` (from `config/read`) go first. T3 Code sends its text as a turn's `additionalContext`, which Codex 0.173 doesn't have.
+- **Pi:** nothing. Pi's `--append-system-prompt` replaces the user's `APPEND_SYSTEM.md` (research/sources/findings-paseo.md), and the extension route (`before_agent_start`, as T3 Code and Paseo do) wasn't checked against a Pi here.
+- **Antigravity:** nothing.
+
 ## Adding an agent
 
 1. `host/providers/<id>/`: the adapter (`ProviderAdapter`), its `tools.ts` (ToolMap), a fake agent under `tests/fake-<id>/`, host tests.

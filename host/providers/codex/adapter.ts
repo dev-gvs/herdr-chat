@@ -24,6 +24,7 @@ import type { LimitWindow } from "../types.ts";
 import { mcpFailureNotice } from "../mcp.ts";
 import { CodexBackground } from "./background.ts";
 import { agentEnv } from "../env.ts";
+import { CHAT_INSTRUCTIONS } from "../instructions.ts";
 import type { McpFailure } from "../mcp.ts";
 import type {
   ProviderAdapter, AdapterHost, AdapterOptions, Capabilities, StartInfo, NormalizedEvent, AskAnswer, ImageBlock, Ask,
@@ -328,7 +329,7 @@ export class CodexAdapter implements ProviderAdapter {
     const id = session ? threadIdOf(session) : null;
     if (session && !id) this.emit({ type: "notice", level: "warning", source: "host", text: `"${session}" is not a Codex session; starting a new one.` });
     if (id) {
-      const params: Rec = { threadId: id, excludeTurns: true, cwd: this.opts.cwd, config: THREAD_CONFIG };
+      const params: Rec = { threadId: id, excludeTurns: true, cwd: this.opts.cwd, config: THREAD_CONFIG, developerInstructions: await this.developerInstructions() };
       if (session && session.endsWith(".jsonl") && existsSync(session)) params.path = session;
       try {
         const r = await this.resumeThread(params);
@@ -343,9 +344,25 @@ export class CodexAdapter implements ProviderAdapter {
         this.emit({ type: "notice", level: "warning", source: "host", text: `Could not resume the Codex session (${msg}); started a new one.` });
       }
     }
-    const r = await proc.request("thread/start", { cwd: this.opts.cwd, config: THREAD_CONFIG }, 60_000);
+    const r = await proc.request("thread/start", { cwd: this.opts.cwd, config: THREAD_CONFIG, developerInstructions: await this.developerInstructions() }, 60_000);
     this.applyThread(r, false);
     return false;
+  }
+
+  /**
+   * The thread's developer instructions: the user's own (`developer_instructions` in their
+   * config, which a thread's own would replace), then the chat's (as T3 Code tells Codex).
+   */
+  private async developerInstructions(): Promise<string> {
+    let own = "";
+    try {
+      const r = (await this.require().request("config/read", { cwd: this.opts.cwd }, 10_000)) as Rec;
+      const v = (r?.config as Rec | undefined)?.developer_instructions;
+      if (typeof v === "string") own = v.trimEnd();
+    } catch (e) {
+      this.host?.log(`config/read failed: ${errText(e)}`);
+    }
+    return [own, CHAT_INSTRUCTIONS].filter(Boolean).join("\n\n");
   }
 
   private async resumeThread(params: Rec): Promise<Rec> {
@@ -1397,7 +1414,7 @@ export class CodexAdapter implements ProviderAdapter {
   async newSession(): Promise<void> {
     const proc = this.require();
     this.resetRun();
-    const r = await proc.request("thread/start", { cwd: this.opts.cwd, config: THREAD_CONFIG }, 60_000);
+    const r = await proc.request("thread/start", { cwd: this.opts.cwd, config: THREAD_CONFIG, developerInstructions: await this.developerInstructions() }, 60_000);
     this.applyThread(r, false);
   }
 
@@ -1405,7 +1422,7 @@ export class CodexAdapter implements ProviderAdapter {
     const id = threadIdOf(path);
     if (!id) throw new Error(`"${path}" is not a Codex session`);
     this.resetRun();
-    const params: Rec = { threadId: id, excludeTurns: true, cwd: this.opts.cwd, config: THREAD_CONFIG };
+    const params: Rec = { threadId: id, excludeTurns: true, cwd: this.opts.cwd, config: THREAD_CONFIG, developerInstructions: await this.developerInstructions() };
     if (path.endsWith(".jsonl") && existsSync(path)) params.path = path;
     try {
       this.applyThread(await this.resumeThread(params), true);
