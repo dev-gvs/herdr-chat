@@ -21,8 +21,6 @@ export function shellCommandOf(text, state) {
 /** The composer is in shell mode. */
 export const shellMode = (text, state) => shellCommandOf(text, state) !== null;
 
-export const SHELL_HINT = "Runs in the chat's folder · the agent sees the output next turn";
-
 // The footer's mode chip: "›_ Shell · <folder>".
 export function shellChip(v, t) {
   const cwd = (v.store.state.cwd || v.cwd || "").replace(/\/+$/, "");

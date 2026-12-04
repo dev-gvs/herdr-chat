@@ -76,16 +76,6 @@ export function footerControls(v, t, { width }) {
     left.push(h_flex().flex_none().items_center().child(modelChip).child(effortChip));
     drawn.push("thinking");
   } else left.push(modelChip.child(chevron()));
-  const modes = caps?.permissionModes ?? [];
-  if (modes.length) {
-    const m = modes.find((x) => x.id === s.permissionMode);
-    const label = m?.label ?? s.permissionMode ?? "mode";
-    const iconOnly = tier === "xs" || tier === "sm";
-    left.push(chipEl("chip-permission", t, { tip: withKey(withKey(`${label}: ${m?.description ?? "Permission mode"} · click to change`, "mode"), "cycleMode"), onClick: (_e, cx) => v.control("chip:permission", cx) })
-      .when(iconOnly, (e) => e.px(6))
-      .child(icon("shield", 12.5)).when(!iconOnly, (e) => e.child(div().max_w(tier === "md" ? 80 : 120).truncate().child(label))).child(chevron()));
-    drawn.push("permission");
-  }
   const u = s.usage;
   const usage = [];
   if (u && (u.percent != null || u.contextTokens != null)) {
@@ -103,7 +93,7 @@ export function footerControls(v, t, { width }) {
   }
   v.footerChips = drawn;
   // Statuses: as many chips as fit, then "+N".
-  const leftW = 20 + Math.min(name.length * 6.8, tier === "md" ? 120 : 180) + 46 + (thinkingChip ? 80 : 0) + (modes.length ? (tier === "md" ? 80 : 100) : 0) + (u ? (small ? 70 : 100) : 0);
+  const leftW = 20 + Math.min(name.length * 6.8, tier === "md" ? 120 : 180) + 46 + (thinkingChip ? 80 : 0) + (u ? (small ? 70 : 100) : 0);
   let room = tier === "xs" || tier === "sm" ? 0 : Math.max(0, width - leftW - 40);
   const list = caps?.extensionUi === false ? [] : v.visibleStatuses();
   const shown = [];

@@ -59,7 +59,7 @@ import { TermBar } from "./termbar.js";
 import { FindBar } from "./findbar.js";
 import { Quotes, citationOf, parseSent } from "./quote.js";
 import { BackgroundWork, presentBackground } from "./background.js";
-import { SHELL_HINT, shellChip, shellCommandOf } from "./shell.js";
+import { shellChip, shellCommandOf } from "./shell.js";
 import { recoveryBanner } from "./limits.js";
 import { blocking, solid, topFade } from "./overlay.js";
 import { PlanCards } from "./plancard.js";
@@ -2573,14 +2573,7 @@ export default class HerdrChat extends View {
     this.shellMode = shell;
     const footer = shell ? h_flex().min_w(0).gap(2).items_center().child(shellChip(this, t)).child(footerControls(this, t, { width: this.colW() - 170 }))
       : footerControls(this, t, { width: this.colW() - 50 });
-    const keyName = (a, plain) => (chordOf(a) === "enter" ? plain : keyHint(a));
-    const sendKey = keyName("steer", "Enter");
-    const followKey = keyName("followUp", null);
-    const hintText = this.flashText?.text ?? (s.dialog ? (s.dialog.method === "permission"
-      ? (this.composer.value.trim() ? `${sendKey ?? "Enter"} declines the request and sends this instead` : "Answer above · Esc denies · Send a message to decline and redirect the agent")
-      : "Answer above · Esc cancels") : working
-      ? [sendKey && `${sendKey} ${s.capabilities?.steer === false ? "queues" : "steers"}`, followKey && `${followKey} after this run`, "Esc stops"].filter(Boolean).join(" · ")
-      : this.peekMode && this.composer.focused && !this.composer.value ? "Esc closes" : shell ? SHELL_HINT : null);
+    const hintText = this.flashText?.text ?? null;
     const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, shell, action: (a, cx) => this.action(a, cx), attach: (cx) => this.pickAttachments(cx) }))
       .anchor("bottom_left").w_full()
       .when(Boolean(menu), (e) => e.content(div().w(this.colW()).pb(8).child(menu)));
@@ -2593,7 +2586,7 @@ export default class HerdrChat extends View {
       .children([this.quotes.banner(t, { go: (id, cx) => this.find.bring(id, cx), cancel: (cx) => { this.quotes.reply = null; this.debug.mark(); cx.notify(); } })].filter(Boolean))
       .child(composer)
       .children([solid(widgetTray(this, below, t), 10, t)].filter(Boolean))
-      // The hint line, and the branch at its right end. It has the page's color when there's
+      // A flash message and the branch, under the card. It has the page's color when there's
       // something on it, as T3 Code's context strip under the card, so the timeline doesn't show through.
       .child(h_flex().h(16).mt(-4).px(6).gap(10).items_center().rounded(6).when(Boolean(hintText) || Boolean(s.git?.name), (e) => e.bg(t.background))
         .child(empty && !hintText ? folderChip(this, t) : div().flex_1().min_w(0).text_size(11).truncate().text_color(this.flashText ? t.blocked : t.dim).child(hintText ?? ""))

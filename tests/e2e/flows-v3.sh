@@ -185,7 +185,7 @@ if want v3 || want claude; then
   [ "$(d '[d["provider"], d["providerName"]]')" = '["claude", "Claude Code"]' ] && ok "provider Claude Code" || fail "provider $(d '[d["provider"], d["providerName"]]')"
   [ "$(d 'd["permissionMode"]')" = default ] && ok "permission mode default" || fail "mode $(d 'd["permissionMode"]')"
   if needs_frames "the footer's chips (drawn)"; then
-    expect '[ "$(d "[c for c in d[\"footerChips\"] if c in (\"thinking\", \"permission\")]")" = "[\"thinking\", \"permission\"]" ]' "the footer draws the effort and permission-mode chips ($(d 'd["footerChips"]'))" 5
+    expect '[ "$(d "[c for c in d[\"footerChips\"] if c in (\"thinking\", \"permission\")]")" = "[\"thinking\"]" ]' "the footer draws the effort chip and no permission-mode chip ($(d 'd["footerChips"]'))" 5
   fi
   shot v3-6-empty-claude 0.5
   cmd click:chip:thinking
@@ -465,7 +465,7 @@ if want v3 || want codex; then
   ask_key "text:1" '[ "$(d "d[\"dialog\"] is None and d[\"lastAnswer\"] is not None")" = true ]' "1 answers the command's card"
   expect '[ "$(phase)" = idle ] && [ "$(last_tool status)" = done ]' "the command ran" 15
   if needs_frames "the footer's chips (drawn)"; then
-    expect '[ "$(d "[c for c in d[\"footerChips\"] if c in (\"thinking\", \"permission\", \"cost\")]")" = "[\"thinking\", \"permission\"]" ]' "the footer draws the effort and preset chips, no cost ($(d 'd["footerChips"]'))" 5
+    expect '[ "$(d "[c for c in d[\"footerChips\"] if c in (\"thinking\", \"permission\", \"cost\")]")" = "[\"thinking\"]" ]' "the footer draws the effort chip, no preset chip, no cost ($(d 'd["footerChips"]'))" 5
   fi
   send_text "clean the build"
   open_dialog permission "a card for rm -rf build"
