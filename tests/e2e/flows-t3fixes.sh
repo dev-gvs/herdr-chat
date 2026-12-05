@@ -1,4 +1,4 @@
-# T3 Code fixes (2026-12-03), sourced by run.sh: flow `helddigit`. A digit key
+# T3 Code fixes (2026-12-03), sourced by run.sh: flows `helddigit`, `stopped`, `queuemove`. A digit key
 # held on a card answers once (t3code b7d20ab548): its auto-repeat neither
 # toggles a multi-select option back and forth nor, once a permission card has
 # closed, types the digit into the composer. Linux only: keys.py holds a key
@@ -74,4 +74,22 @@ if want stopped; then
   expect '[ "$(phase)" = idle ] && [ "$(d "d[\"items\"][-1][\"kind\"]")" = assistant ]' "the next run answers" 15
   [ "$(d "[f['stopped'] for f in d['folds']]")" = "[true, true]" ] && ok "both stopped runs are folded as stopped" || fail "folds $(d "d['folds']")"
   shot stopped-3-folded 0.4
+fi
+
+# Flow `queuemove`: ⇄ on a queued skill message says it runs next, since a
+# command or skill can't join a running turn (t3code 75ba1e99ba).
+if want queuemove; then
+  step "claude: a skill sent while it works waits; ⇄ says it runs next, not that it steers"
+  CHAT=$(open_chat_p queuemove claude t3fixes)
+  ready
+  send_text "build it"
+  expect '[ "$(phase)" = working ]' "Claude works (a 30 s tool)" 8
+  send_text "/tdd the parser"
+  expect '[ "$(d "d[\"queue\"][\"followUp\"]")" = "[\"/tdd the parser\"]" ]' "the skill waits as a follow-up" 5
+  ID=$(d 'd["queue"]["followUpIds"][0]')
+  cmd "click:queue:move:$ID"
+  expect '[ "$(d "d[\"flash\"]")" = "Commands and skills can'"'"'t join a running turn: it runs next" ]' "the flash says it runs next" 5
+  [ "$(d "d['queue']['followUp']")" = '["/tdd the parser"]' ] && ok "still first among the follow-ups" || fail "queue $(d "d['queue']")"
+  shot queuemove-1-runs-next 0.2
+  expect '[ "$(phase)" = idle ] && [ "$(d "[i[\"skills\"] for i in d[\"items\"] if i[\"kind\"] == \"user\"][-1] == [\"tdd\"]")" = true ] && [ "$(d "d[\"items\"][-1][\"kind\"]")" = assistant ]' "the skill ran after the build" 45
 fi
