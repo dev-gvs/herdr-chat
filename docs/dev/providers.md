@@ -126,6 +126,17 @@ Find in chat, quotes and replies (protocol v3.8) need nothing from an agent: the
   the first terminal labelled with the chat: hiding, labels, the seen mark,
   restarts and the update question all act on that one. Its orphan sweep ends
   a chat's other host terminals (a second host from before the claim).
+- **What a Claude Code CLI leaves running (fork, from T3 Code).** Its Bash tool starts each shell in a
+  session of its own, so the group kill misses a dev server or a `nohup … &` job a Bash call (or a
+  `!command`) started. When the CLI exits (stop, `/new`, `/clear`, `/reload`, the chat closing, a crash)
+  the host SIGKILLs what it left: what it recorded in the CLI's process tree that is still the same
+  process (pid and start time), and what started since the CLI with its marker in the environment
+  (`HERDR_CHAT_CLAUDE_CLI=<a uuid per CLI>`). The tree is read (`ps`) every second only while the CLI
+  works, from a prompt or `!command` to the run's result, so an idle chat costs nothing
+  (`host/providers/claude/leftovers.ts`). Never touched: what the CLI didn't start, such as sub-agent
+  chats (`hc run` starts them from Herdr, without the marker), the local backend and its reaper (the
+  host's), anything from another terminal. Not on Windows (the CLI's tree is ended with `taskkill /T`).
+  A host killed with SIGKILL leaves them, as before.
 - **Launcher:** ⌘I opens `new-chat`, which offers each agent install found.
 - The provider is a chat prop: `{chat, cwd, provider}`. The host gets it as `serve --provider pi|claude|codex|agy`.
 - The registry records it, so reopening uses the same provider.
