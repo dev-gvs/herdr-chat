@@ -247,7 +247,12 @@ async function deliverSteers(a) {
 async function runStep(a, step) {
   ensureActive(a);
   const t = a.thread;
-  if (step.wait !== undefined) return wait(a, step.wait);
+  if (step.wait !== undefined) {
+    await wait(a, step.wait);
+    // Codex acknowledged these steers but the turn moves on without reading them (a stop, a failure, a race at its end).
+    if (step.dropSteers) a.steers = [];
+    return;
+  }
   if (step.text !== undefined) {
     const item = { type: "agentMessage", id: uid("msg_"), text: "", phase: step.phase ?? "final_answer", memoryCitation: null, delivery: null, questions: null };
     itemStarted(a, item);

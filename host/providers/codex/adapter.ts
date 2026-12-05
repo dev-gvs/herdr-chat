@@ -32,6 +32,8 @@ import type {
 } from "../types.ts";
 
 type Rec = Record<string, any>;
+/** A message waiting in Codex's turn (a steer) or in this adapter (a follow-up); `id` goes to Codex as clientUserMessageId. */
+type Queued = { id: string; text: string; lead?: SkillLead; images: ImageBlock[] };
 
 const CLIENT_NAME = "herdr_chat";
 const CLIENT_VERSION = "0.1.0";
@@ -201,8 +203,8 @@ export class CodexAdapter implements ProviderAdapter {
   private turnStarting: Promise<unknown> | null = null;
   private aborting = false;
   private interruptPending = false;
-  private steering: { text: string; clientId: string }[] = [];
-  private followUps: { id: string; text: string; lead?: SkillLead; images: ImageBlock[] }[] = [];
+  private steering: Queued[] = [];
+  private followUps: Queued[] = [];
   private retryAttempt = 0;
   /** The plan's last rate-limit windows: a turn that fails on a limit resets when the full ones do. */
   private limitWindows: LimitWindow[] = [];
@@ -690,9 +692,8 @@ export class CodexAdapter implements ProviderAdapter {
     else this.endRetry(true);
     this.activeTurn = null;
     if (this.steering.length) {
-      this.host?.log(`turn ${id} ended with ${this.steering.length} steer(s) not echoed`);
-      this.steering = [];
-      this.emitQueue();
+      this.host?.log(`turn ${id} ended with ${this.steering.length} steer(s) not echoed: they go next`);
+      this.requeueSteers();
     }
     const aborted = status === "interrupted" || this.aborting;
     if (aborted) {
@@ -724,9 +725,20 @@ export class CodexAdapter implements ProviderAdapter {
     return true;
   }
 
+  /**
+   * Codex acknowledges a steer before it reads it, and a turn that ends first (stopped elsewhere,
+   * failed, or finished) drops it: only its echo proves delivery. So the unread ones go next.
+   */
+  private requeueSteers(): void {
+    if (!this.steering.length) return;
+    this.followUps.unshift(...this.steering);
+    this.steering = [];
+    this.emitQueue();
+  }
+
   private onUserEcho(item: Rec): void {
     const clientId = str(item.clientId);
-    const i = clientId ? this.steering.findIndex((s) => s.clientId === clientId) : -1;
+    const i = clientId ? this.steering.findIndex((s) => s.id === clientId) : -1;
     if (i < 0) return;
     this.steering.splice(i, 1);
     this.emitQueue();
@@ -735,7 +747,7 @@ export class CodexAdapter implements ProviderAdapter {
   private emitQueue(): void {
     this.emit({
       type: "queue_changed", steering: this.steering.map((s) => s.text), followUp: this.followUps.map((f) => f.text),
-      steeringIds: this.steering.map((s) => s.clientId), followUpIds: this.followUps.map((f) => f.id),
+      steeringIds: this.steering.map((s) => s.id), followUpIds: this.followUps.map((f) => f.id),
     });
   }
 
@@ -989,7 +1001,7 @@ export class CodexAdapter implements ProviderAdapter {
         this.host?.log(`settled by thread/read probe (${why}, status ${status})`);
         if (this.thread) this.emitAll(this.mapper.turnCompleted(this.thread, { status: this.aborting ? "interrupted" : "completed" }));
         const aborted = this.aborting;
-        this.steering = [];
+        this.requeueSteers();
         if (!aborted && this.drainFollowUp()) return;
         this.settle(aborted);
       }
@@ -1076,14 +1088,16 @@ export class CodexAdapter implements ProviderAdapter {
       const turn = this.activeTurn;
       if (turn) {
         const clientId = p.id;
-        this.steering.push({ text: p.text, clientId });
+        this.steering.push({ id: clientId, text: p.text, ...(p.lead ? { lead: p.lead } : {}), images: p.images });
         this.emitQueue();
         try {
           await this.require().request("turn/steer", { threadId: this.thread, expectedTurnId: turn, input: this.buildInput(p, p.images), clientUserMessageId: clientId }, 30_000);
           return { disposition: "queued" };
         } catch (e) {
-          const i = this.steering.findIndex((s) => s.clientId === clientId);
-          if (i >= 0) this.steering.splice(i, 1);
+          const i = this.steering.findIndex((s) => s.id === clientId);
+          // The turn's end already made it a follow-up (requeueSteers), which goes, or went, on its own.
+          if (i < 0) return { disposition: "queued" };
+          this.steering.splice(i, 1);
           this.emitQueue();
           if (!(e instanceof CodexRpcError) || e.code !== -32600) throw e;
           // The turn just ended: start a new one with it.

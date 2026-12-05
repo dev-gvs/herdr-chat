@@ -43,9 +43,34 @@ test("a held command moved to steer goes to the front of the follow-ups", async 
     await c.req("send", { text: "first follow-up", mode: "followUp" });
     await c.req("send", { text: "/compact", mode: "followUp" });
     await c.waitFor((x) => x.state.queue.followUp.length === 2, 2000, "two held");
-    await c.req("queue_move", { message: c.state.queue.followUpIds[1], to: "steer" });
+    const moved = await c.req("queue_move", { message: c.state.queue.followUpIds[1], to: "steer" });
+    assert.deepEqual(moved, { held: true }, "the answer says it runs next");
     await c.waitFor((x) => x.state.queue.followUp[0] === "/compact", 2000, "the command first");
     assert.equal(c.state.queue.steering.length, 0, "not steered");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("a held skill message moved to steer says it runs next, and a plain one says it steered", async () => {
+  const h = await startClaude({
+    name: "t3-skill-front", speed: 2,
+    scenario: { turns: [{ match: "long job", steps: [{ sleep: 3000 }, { text: "Job done." }] }] },
+  });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("send", { text: "Run the long job" });
+    await c.waitFor((x) => x.state.phase === "working", 5000, "working");
+    await c.req("send", { text: "plain follow-up", mode: "followUp" });
+    await c.req("send", { text: "/tdd the parser", mode: "followUp" });
+    await c.waitFor((x) => x.state.queue.followUp.length === 2, 2000, "two held");
+    assert.deepEqual(await c.req("queue_move", { message: c.state.queue.followUpIds[1], to: "steer" }), { held: true });
+    await c.waitFor((x) => x.state.queue.followUp[0] === "/tdd the parser", 2000, "the skill first");
+    assert.ok(!h.inputs().some((x) => x.type === "user" && userTexts(x).some((t) => t.includes("/tdd"))), "not sent during the run");
+    const plain = c.state.queue.followUpIds[c.state.queue.followUp.indexOf("plain follow-up")];
+    assert.deepEqual(await c.req("queue_move", { message: plain, to: "steer" }), {});
+    await c.waitFor(() => h.inputs().some((x) => x.type === "user" && userTexts(x).includes("plain follow-up")), 2000, "steered");
   } finally {
     await h.stop();
   }

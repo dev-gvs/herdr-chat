@@ -600,7 +600,7 @@ Which steers can be taken back, per provider (`ProviderAdapter.canRemoveQueued` 
 |---|---|---|
 | Pi | `clear_queue`, then the others re-sent as steers, in order | every entry of Pi's queue is the host's (it has their text and images) |
 | Claude Code | `control cancel_async_message {message_uuid}` | until the CLI dequeues it (`cancelled: false` → "Too late") |
-| Codex | no: `turn/steer` has no way back | never; only a follow-up the adapter holds (sent while compacting or between turns) |
+| Codex | no: `turn/steer` has no way back | never; only a follow-up the adapter holds (sent while compacting or between turns). A steer stays in `steering` until Codex echoes it (its `clientId`); one its turn ended without reading moves to the front of the follow-ups (fork, from T3 Code) |
 | Antigravity | takes no steers (`capabilities.steer: false`): every message sent mid-run is a held follow-up, `queue_move` to steer is refused | always, as a held follow-up |
 
 Held follow-ups can always be taken back.
@@ -613,7 +613,7 @@ Held follow-ups can always be taken back.
 |---|---|---|---|
 | `queue_remove` | `message` (an id from `state.queue`) | `{}` | the row's ×. Errors: "That message is no longer queued", "<Agent> can't take back a message it already has…", "Too late: <Agent> already took that message." |
 | `queue_edit` | `message` | `{text, images: string[]}` | the row leaves the queue; the client puts `text` and the image paths in the composer. Sending again queues it anew |
-| `queue_move` | `message`, `to: "steer" \| "followUp"` | `{}` | the row's ⇄. A follow-up is sent as a steer now; a steer the agent gives back joins the follow-ups' tail. Already in that lane: nothing happens |
+| `queue_move` | `message`, `to: "steer" \| "followUp"` | `{held?: true}` | the row's ⇄. A follow-up is sent as a steer now; a steer the agent gives back joins the follow-ups' tail. Already in that lane: nothing happens. `held` (fork, from T3 Code): a command or skill (a message that is only `/name …`) went first among the follow-ups instead of steering, and the client says it runs next |
 
 ## v3.3: sub-agent chats (no wire change)
 

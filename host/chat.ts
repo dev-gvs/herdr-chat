@@ -1497,8 +1497,11 @@ export class Chat {
     return { text: m.text, images: m.images };
   }
 
-  /** queue_move: the row's ⇄. A follow-up becomes a steer now; a steer the agent gives back waits for the run's end. */
-  async queueMove(id: string, to: string): Promise<Record<string, never>> {
+  /**
+   * queue_move: the row's ⇄. A follow-up becomes a steer now; a steer the agent gives back waits for the run's end.
+   * `held`: the message went first among the follow-ups instead, as a command or a skill can't join a running turn.
+   */
+  async queueMove(id: string, to: string): Promise<{ held?: true }> {
     if (to !== "steer" && to !== "followUp") throw new Error("queue_move needs `to`: \"steer\" or \"followUp\"");
     const inLane = to === "steer" ? this.agentQueue.steeringIds?.includes(id) : this.held.some((h) => h.id === id) || this.agentQueue.followUpIds?.includes(id);
     if (inLane) return {};
@@ -1507,9 +1510,13 @@ export class Chat {
     const args = { text: m.text, images: m.images, ...(m.from ? { from: m.from } : {}) };
     // It has left its lane: rejected, it goes back to the composer, as a held follow-up does (drainHeld).
     const onRejected = () => this.returnToComposer([m.text]);
-    if (to === "steer") await this.send({ ...args, mode: "steer", front: true }, { onRejected });
-    else await this.send({ ...args, mode: "followUp" }, { onRejected }); // held while working; sent now if the run just ended
-    return {};
+    if (to === "followUp") {
+      await this.send({ ...args, mode: "followUp" }, { onRejected }); // held while working; sent now if the run just ended
+      return {};
+    }
+    const heldBefore = this.held.length;
+    await this.send({ ...args, mode: "steer", front: true }, { onRejected });
+    return this.held.length > heldBefore ? { held: true } : {};
   }
 
   /** Declines every open approval (`send` with `decline`); false when none was open. */
