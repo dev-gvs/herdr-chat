@@ -3,7 +3,7 @@
 // $HOME/.gemini/antigravity-cli/conversations/, never in the runner's home.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Host, idle, sleep, ROOT } from "./harness.ts";
 import type { HostOptions } from "./harness.ts";
@@ -165,6 +165,57 @@ test("agy: /resume replays a conversation's history and names the chat with its 
     assert.equal(c.state.sessionName, "Previous Session");
     assert.ok(c.items.some((i: any) => i.kind === "assistant" && /Old answer/.test(i.text)));
     h.artifact("agy-resume");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("agy: /compact is offered when advertised, sends bare /compact, and updates the compaction notice", async () => {
+  const h = await start("agy-compact");
+  const log = join(h.dir, "prompts.jsonl");
+  try {
+    // Re-start with prompt logging enabled so we can verify the exact prompt sent.
+    await h.stop();
+  } catch {}
+  const h2 = await start("agy-compact-logged", undefined, { env: { FAKE_AGY_LOG: log } });
+  try {
+    const c = h2.client;
+    await c.waitFor((x) => x.state.capabilities.compact === true, 3000, "compact advertised");
+    assert.ok(c.state.commands.some((cmd: any) => cmd.name === "compact"), "/compact is in the slash menu");
+    await c.req("send", { text: "check the repo" });
+    await c.waitFor(answered(/Hello world!/), 10_000, "answered");
+    const beforeAssistants = c.items.filter((i: any) => i.kind === "assistant").length;
+    await c.req("compact", {});
+    await c.waitFor(
+      (x) => idle(x) && x.items.some((i: any) => i.kind === "notice" && i.source === "compaction" && /Compacted the conversation/.test(i.text)),
+      5000,
+      "compacted",
+    );
+    const notice = c.items.find((i: any) => i.kind === "notice" && i.source === "compaction");
+    assert.match(notice.text, /2k → 0k tokens/);
+    assert.equal(c.items.filter((i: any) => i.kind === "assistant").length, beforeAssistants, "compaction does not add a stray assistant bubble");
+    const prompts = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l).text);
+    assert.deepEqual(prompts, ["check the repo", "/compact"]);
+    assert.deepEqual(errors(c), []);
+    h2.artifact("agy-compact");
+  } finally {
+    await h2.stop();
+  }
+});
+
+test("agy: /compact is hidden and rejected when the runtime does not advertise it", async () => {
+  const h = await start("agy-no-compact", undefined, { env: { FAKE_AGY_NO_COMPACT: "1" } });
+  try {
+    const c = h.client;
+    assert.equal(c.state.capabilities.compact, false);
+    assert.ok(!c.state.commands.some((cmd: any) => cmd.name === "compact"), "/compact is not in the slash menu");
+    await c.req("compact", {});
+    await c.waitFor(
+      (x) => x.items.some((i: any) => i.kind === "notice" && i.level === "error" && /does not advertise \/compact/.test(i.text)),
+      5000,
+      "rejected",
+    );
+    h.artifact("agy-no-compact");
   } finally {
     await h.stop();
   }

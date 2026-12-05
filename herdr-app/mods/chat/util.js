@@ -17,16 +17,23 @@ export const spinner = (size = 12, color) => {
 };
 // An agent's mark: Herdr's program icons (copied into icons/providers/).
 // Pi's is one color (tinted like text); the others keep their colors.
-const FULL_COLOR = new Set(["claude", "codex", "agy"]);
+const FULL_COLOR = new Set(["claude", "codex", "agy", "opencode", "local"]);
 // The agents a chat can run (host/providers/index.ts has the same ids): name and icon.
-export const PROVIDER_NAMES = { pi: "Pi", claude: "Claude Code", codex: "Codex", agy: "Antigravity" }; // until the host says (state.providerName)
+export const PROVIDER_NAMES = { pi: "Pi", claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode", local: "Local" }; // until the host says (state.providerName)
 export const PROVIDERS = Object.keys(PROVIDER_NAMES);
-// A chat opened with no agent named (a layout block `{mod: "chat"}`) and no registry entry.
+// The agent of a registry entry written before v3, which has no `provider`. A chat with no agent named and no
+// entry has none until the person picks a model (connection.js "undecided").
 export const DEFAULT_PROVIDER = "pi";
 export function providerIcon(provider, size = 14) {
   if (!PROVIDERS.includes(provider)) return icon("terminal", size).flex_none();
   const path = `mods/${MOD}/icons/providers/${provider}.svg`;
   return (FULL_COLOR.has(provider) ? image(path) : svg(path)).size(size).flex_none();
+}
+export function modelIcon(name, fallbackProvider, size = 16) {
+  if (typeof name === "string" && /^[\w-]+$/.test(name)) {
+    return image(`mods/${MOD}/icons/models/${name}.svg`).size(size).flex_none();
+  }
+  return providerIcon(fallbackProvider, size);
 }
 
 // The app's UI zoom: window pt per layout px. Elements take layout px (w(), h(),

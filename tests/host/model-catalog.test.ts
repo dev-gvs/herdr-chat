@@ -1,0 +1,134 @@
+// A new chat has no agent until its picker picks a model, so the picker lists every installed agent's models
+// from catalogs on disk (<stateDir>/models/<provider>.json, protocol.md v3.13): `herdr-chat-host models`
+// probes one agent (start on a new session, list, stop) and writes its catalog; a running host writes its
+// own agent's whenever it lists them; `serve --model` starts a new chat on the model picked.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FAKE_PI, HOST_ENTRY, HOST_NODE, Host, ROOT, idle, startHost } from "./harness.ts";
+import { FAKE_CLAUDE } from "../fake-claude/host.ts";
+import { FAKE_CODEX } from "../fake-codex/host.ts";
+import { catalogPath, readCatalog } from "../../host/catalog.ts";
+
+const FAKE_AGY = join(ROOT, "tests", "fake-agy", "fake-agy.mjs");
+for (const f of [FAKE_AGY, FAKE_CLAUDE, FAKE_CODEX, FAKE_PI]) chmodSync(f, 0o755);
+
+type Run = { code: number | null; out: any; stderr: string; dir: string; stateDir: string; home: string };
+
+/** `herdr-chat-host models --provider <p>` on the fake agent, HOME and every agent's own dirs in a temp dir. */
+function probe(provider: string, agent: string, o: { dir?: string; args?: string[] } = {}): Promise<Run> {
+  const dir = o.dir ?? realpathSync(mkdtempSync(join(tmpdir(), `pich-catalog-${provider}-`)));
+  const home = join(dir, "home");
+  const stateDir = join(dir, "state");
+  const cwd = join(dir, "cwd");
+  mkdirSync(cwd, { recursive: true });
+  mkdirSync(join(home, ".gemini", "antigravity-cli"), { recursive: true });
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("HC_") && !k.startsWith("HERDR_")) env[k] = v;
+  Object.assign(env, {
+    HOME: home, HERDR_APP_HOME: join(dir, "app-home"),
+    AGY_SETTINGS_PATH: join(home, ".gemini", "antigravity-cli", "settings.json"),
+    CLAUDE_CONFIG_DIR: join(dir, "claude-config"), FAKE_CLAUDE_LOG: join(dir, "claude-in.jsonl"), ANTHROPIC_MODEL: "",
+    FAKE_CODEX_HOME: join(dir, "codex-home"), CODEX_HOME: join(dir, "codex-home"), FAKE_CODEX_LOG: join(dir, "codex-rpc.jsonl"),
+    FAKE_PI_LOG: join(dir, "pi-commands.jsonl"),
+  });
+  const args = [HOST_ENTRY, "models", "--provider", provider, "--cwd", cwd, "--state-dir", stateDir, `--${provider}`, agent, ...(o.args?.length ? ["--", ...o.args] : [])];
+  return new Promise((resolve) => {
+    const p = spawn(HOST_NODE, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let stderr = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.stderr.on("data", (d) => (stderr += d));
+    p.on("exit", (code) => {
+      let parsed: any = null;
+      try {
+        parsed = JSON.parse(out);
+      } catch {}
+      resolve({ code, out: parsed, stderr, dir, stateDir, home });
+    });
+  });
+}
+
+const files = (d: string): string[] => (existsSync(d) ? readdirSync(d, { recursive: true }).map(String) : []);
+
+test("models: each agent's catalog is probed and written, and the probe leaves no session behind", async () => {
+  const runs = await Promise.all([
+    probe("agy", FAKE_AGY),
+    probe("claude", FAKE_CLAUDE),
+    probe("codex", FAKE_CODEX),
+    probe("pi", FAKE_PI, { args: ["--session-dir", "SESSIONS"] }),
+  ]);
+  const [agy, claude, codex, pi] = runs;
+  for (const [r, provider, name] of [[agy, "agy", "Antigravity"], [claude, "claude", "Claude Code"], [codex, "codex", "Codex"], [pi, "pi", "Pi"]] as const) {
+    assert.equal(r.code, 0, `${provider}: ${r.stderr}`);
+    assert.equal(r.out.provider, provider);
+    assert.equal(r.out.name, name);
+    assert.equal(r.out.error, null);
+    assert.ok(r.out.models.length > 0, `${provider} listed models`);
+    assert.deepEqual(readCatalog(r.stateDir, provider), r.out, `${provider}: the file is what it printed`);
+  }
+  assert.ok(agy.out.models.some((m: any) => m.provider === "antigravity" && m.id === "gemini-3.8-flash"), "agy's model option values");
+  assert.deepEqual(files(join(agy.home, ".gemini", "antigravity-cli", "conversations")), [], "agy wrote no conversation");
+  assert.deepEqual(files(join(claude.dir, "claude-config", "projects")).filter((f) => f.endsWith(".jsonl")), [], "claude wrote no transcript");
+  assert.deepEqual(files(join(codex.dir, "codex-home", "sessions")), [], "codex wrote no rollout");
+  assert.deepEqual(files(join(pi.dir, "cwd", "SESSIONS")), [], "pi wrote no session");
+});
+
+test("models: an agent that can't list them: exit 2, the error, and the last list that worked kept", async () => {
+  const ok = await probe("agy", FAKE_AGY);
+  assert.equal(ok.code, 0);
+  const missing = join(ok.dir, "no-such-agy");
+  const bad = await probe("agy", missing, { dir: ok.dir });
+  assert.equal(bad.code, 2);
+  assert.match(bad.out.error, /Antigravity exited|ENOENT|no-such-agy/);
+  assert.deepEqual(bad.out.models, ok.out.models);
+  assert.ok(bad.out.at >= ok.out.at);
+  assert.ok(existsSync(join(ok.stateDir, "logs", "models-agy.log")), "why it failed is logged");
+});
+
+test("serve --model: a new chat starts on the model picked, and its models op refreshes the catalog", async () => {
+  const h = new Host({ name: "catalog-serve", provider: "agy", agent: FAKE_AGY, hostArgs: ["--model", "antigravity/gemini-3.8-flash"] });
+  const home = join(h.dir, "home");
+  mkdirSync(join(home, ".gemini", "antigravity-cli"), { recursive: true });
+  h.opts.env = { HOME: home, AGY_SETTINGS_PATH: join(home, ".gemini", "antigravity-cli", "settings.json") };
+  try {
+    await h.start();
+    await h.client.waitFor((x) => idle(x) && x.state.model?.id === "gemini-3.8-flash", 10_000, "the model picked");
+    assert.equal(existsSync(catalogPath(h.stateDir, "agy")), false);
+    const d = await h.client.req("models");
+    const c = readCatalog(h.stateDir, "agy")!;
+    assert.equal(c.name, "Antigravity");
+    assert.equal(c.error, null);
+    assert.deepEqual(c.models, d.models);
+  } finally {
+    await h.stop();
+  }
+});
+
+test("serve --model: a chat that already has a session keeps its own model", async () => {
+  const a = await startHost({ name: "catalog-session", chat: "c-s" });
+  let file: string;
+  let model: string | undefined;
+  try {
+    await a.client.waitFor(idle, 10_000);
+    await a.client.req("send", { text: "hello" });
+    await a.client.waitFor((x) => idle(x) && x.items.some((i: any) => i.kind === "assistant" && i.text === "ok: hello"), 5000);
+    file = a.client.state.sessionFile!;
+    model = a.client.state.model?.id;
+  } finally {
+    await a.stop();
+  }
+  assert.notEqual(model, "gpt-5.6-luna");
+  const b = await new Host({ name: "catalog-session-b", dir: a.dir, chat: "c-s", hostArgs: ["--model", "openai-codex/gpt-5.6-luna"] }).start();
+  try {
+    await b.client.waitFor((x) => idle(x) && x.items.some((i: any) => i.text === "ok: hello"), 10_000, "the session's history");
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(b.client.state.sessionFile, file);
+    assert.equal(b.client.state.model?.id, model);
+  } finally {
+    await b.stop();
+  }
+});

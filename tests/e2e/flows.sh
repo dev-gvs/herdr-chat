@@ -102,24 +102,28 @@ if want commands; then
   shot commands-1-slash 0.3
   press enter '[ "$(d "d[\"picker\"][\"kind\"]")" = model ]'
   expect '[ "$(d "d[\"picker\"][\"kind\"]")" = model ]' "Enter on /model opens the model picker" 8
-  [ "$(d "d['picker']['scope'] == 0 and d['picker']['scopeLabels'][0] == 'All' and len(d['picker']['scopeLabels']) >= 3 and d['picker']['scopeLabels'][1:] == sorted(d['picker']['scopeLabels'][1:])")" = true ] \
-    && ok "a tab per account, All first, the rest in order: $(d "d['picker']['scopeLabels']")" || fail "tabs: $(d "d['picker']['scopeLabels']")"
-  [ "$(d "len({i.split('/')[0] for i in d['picker']['items']}) > 1")" = true ] && ok "All lists every account's models" || fail "all: $(d 'd["picker"]["items"]')"
-  keys_or tab '[ "$(d "d[\"picker\"][\"scope\"]")" = 1 ]' "click:picker:scope:1" "Tab: the next account"
-  [ "$(d "len(d['picker']['items']) > 0 and len({i.split('/')[0] for i in d['picker']['items']}) == 1")" = true ] \
-    && ok "that tab lists only its own account's models ($(d "d['picker']['scopeLabels'][1]"))" || fail "scoped: $(d 'd["picker"]["items"]')"
+  # T3 Code's picker: the rail (Favorites, then the agents) with the chat's agent open; Pi's accounts are its
+  # backends, each its models or a heading (modelpicker.js).
+  [ "$(d "d['picker']['scopeLabels'][0] == 'Favorites' and d['picker']['tab'] == 'pi'")" = true ] \
+    && ok "the rail: Favorites first, Pi's tab open: $(d "d['picker']['scopeLabels']")" || fail "rail: $(d "d['picker']['scopeLabels']"), tab $(d "d['picker']['tab']")"
+  [ "$(d "len({i.split('/')[0] for i, t in zip(d['picker']['items'], d['picker']['types']) if t == 'model'} | {i.split(':')[2] for i in d['picker']['items'] if i.startswith('section:')}) > 1")" = true ] \
+    && ok "Pi's tab lists every account" || fail "Pi's tab: $(d 'd["picker"]["items"]')"
   shot commands-2a-model-tabs 0.3
-  cmd "click:picker:scope:0"
-  expect '[ "$(d "d[\"picker\"][\"scope\"]")" = 0 ]' "back to All" 5
   FIRST=$(d 'd["model"]')
   sleep 0.3
   S0=$(d 'd["picker"]["sel"]')
-  keys_or down '[ "$(d "d[\"picker\"][\"sel\"]")" != "$S0" ]' "key:down" "↓ moves the selection"
+  keys_or down '[ "$(d "d[\"picker\"][\"sel\"]")" != "$S0" ]' "key:down" "↓ moves the highlight"
   shot commands-2-model-picker 0.3
-  TARGET=$(d 'd["picker"]["items"][d["picker"]["sel"]]')
-  press enter '[ "$(d "d[\"picker\"]")" = null ]'
-  expect '[ "$(d "d[\"model\"]")" = "$TARGET" ] && [ "$TARGET" != "$FIRST" ]' "↓ Enter switched the model to $TARGET" 8
-  [ "$(d 'd["picker"]')" = null ] && ok "the picker closed" || fail "picker open"
+  other="next((k for k, (i, t) in enumerate(zip(d['picker']['items'], d['picker']['types'])) if t == 'model' and i != '$FIRST'), -1)"
+  I=$(d "$other")
+  # Every other model under a shut heading: open the first one.
+  if [ "$I" -lt 0 ]; then cmd "click:picker:$(d "d['picker']['types'].index('section')")"; sleep 0.3; I=$(d "$other"); fi
+  TARGET=$(d "d['picker']['items'][$I]")
+  cmd "click:picker:$I"
+  expect '[ "$(d "d[\"model\"]")" = "$TARGET" ] && [ "$TARGET" != "$FIRST" ]' "a click on a row switched the model to $TARGET" 8
+  [ "$(d 'd["picker"] is not None')" = true ] && ok "the picker stays open on the model's levels (T3's docked effort column)" || fail "the picker closed"
+  press esc '[ "$(d "d[\"picker\"]")" = null ]'
+  expect '[ "$(d "d[\"picker\"]")" = null ]' "Esc closes it" 5
   cmd focus; sleep 0.3
   send_text "/thinking high"
   expect '[ "$(d "d[\"thinking\"]")" = high ]' "/thinking high" 8
@@ -132,20 +136,21 @@ if want commands; then
   expect '[ "$(d "d[\"menu\"][\"kind\"]")" = files ] && [ "$(d "d[\"menu\"][\"items\"][0]")" = README.md ]' "@READ lists README.md" 8
   press enter '[ "$(d "d[\"composer\"][\"text\"]")" = "see @README.md " ]'
   expect '[ "$(d "d[\"composer\"][\"text\"]")" = "see @README.md " ]' "Enter inserts @README.md" 5
-  # Six providers, two of them Claude Code logins that serve the same model id: the
-  # widest strip the picker draws, and the case the tabs exist for. The tab names are
-  # the agent's provider ids with the dashes out: checked by count and order, not by word.
+  # Six providers, two of them Claude Code logins that serve the same model id: the case
+  # Pi's backend headings exist for. Their names are the agent's provider ids with the
+  # dashes out: checked by id, not by word.
   CHAT=$(open_chat accounts accounts)
   ready
   cmd "shortcut:model"
   expect '[ "$(d "d[\"picker\"][\"kind\"]")" = model ]' "the model picker on six accounts" 8
-  [ "$(d "len(d['picker']['scopeLabels']) == 7 and d['picker']['scopeLabels'][0] == 'All'")" = true ] \
-    && ok "seven tabs, All first: $(d "d['picker']['scopeLabels']")" || fail "tabs: $(d "d['picker']['scopeLabels']")"
-  cmd "click:picker:scope:3"
-  expect '[ "$(d "d[\"picker\"][\"items\"] == [\"claude-code-2/claude-opus-5-5\"]")" = true ]' "the second login's tab lists only its own model" 5
+  [ "$(d "len({i.split('/')[0] for i, t in zip(d['picker']['items'], d['picker']['types']) if t == 'model'} | {i.split(':')[2] for i in d['picker']['items'] if i.startswith('section:')}) == 6")" = true ] \
+    && ok "six accounts in Pi's tab: $(d "d['picker']['labels']")" || fail "accounts: $(d "d['picker']['items']")"
+  I=$(d "d['picker']['items'].index('section:pi:claude-code-2') if 'section:pi:claude-code-2' in d['picker']['items'] else -1")
+  [ "$I" -ge 0 ] && cmd "click:picker:$I" && sleep 0.3
+  I=$(d "d['picker']['items'].index('claude-code-2/claude-opus-5-5')")
   shot commands-2b-six-accounts 0.3
-  press enter '[ "$(d "d[\"picker\"]")" = null ]'
-  expect '[ "$(d "d[\"model\"]")" = claude-code-2/claude-opus-5-5 ]' "Enter there picks the second login's Opus, not the first's" 8
+  cmd "click:picker:$I"
+  expect '[ "$(d "d[\"model\"]")" = claude-code-2/claude-opus-5-5 ]' "the second login's Opus is picked, not the first's" 8
 fi
 
 # --- flow: messages from outside (hc send), with the sender shown -------------------------------

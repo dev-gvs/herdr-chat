@@ -132,8 +132,8 @@ test("claude: model, effort and permission mode switch live and reach the CLI", 
     // Nothing configured: the chip stays on Claude Code's own "default" entry.
     assert.deepEqual([c.state.model.id, c.state.model.name], ["default", "Default"]);
     const { models } = await c.req("models");
-    assert.deepEqual(models.map((m: any) => m.id), ["default", "opus", "sonnet", "haiku"]);
-    assert.deepEqual(models[2], { provider: "anthropic", id: "sonnet", name: "Sonnet 5.5", reasoning: true, enabled: true });
+    assert.deepEqual(models.map((m: any) => m.id), ["haiku", "sonnet", "opus"]);
+    assert.deepEqual(models[1], { provider: "anthropic", id: "sonnet", name: "Sonnet 5.5", reasoning: true, enabled: true });
     await c.req("set_model", { provider: "anthropic", modelId: "haiku" });
     await c.waitFor((x) => x.state.model?.id === "haiku", 2000);
     assert.equal(c.state.model.name, "Haiku 5.5");

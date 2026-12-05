@@ -36,6 +36,8 @@ import { getDoc, hideHost, locate } from "./hostpane.js";
 import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
 import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
+import { installedAgents, probingNow, readCatalog, refreshCatalog } from "./catalog.js";
+import { ModelPicker } from "./modelpicker.js";
 import { Store } from "./store.js";
 import { Timeline } from "./timeline.js";
 import { lineOf, planProgress, row, samePlan } from "./cards.js";
@@ -48,6 +50,7 @@ import { TurnDiff } from "./turndiff.js";
 import { Composer } from "./composer.js";
 import { Picker, menuView, slashItems, wheel as wheelMenu } from "./menus.js";
 import { DialogCard } from "./dialogs.js";
+import { rewindCard } from "./rewind.js";
 import { ChildApprovals } from "./childapprovals.js";
 import { Debug } from "./debug.js";
 import { Updater, quiet } from "./update.js";
@@ -63,7 +66,7 @@ import { shellChip, shellCommandOf } from "./shell.js";
 import { recoveryBanner } from "./limits.js";
 import { blocking, solid, topFade } from "./overlay.js";
 import { PlanCards } from "./plancard.js";
-import { DEFAULT_PROVIDER, MOD, PROVIDERS, PROVIDER_NAMES, alpha, baseName, count, hexId, homeRel, icon, message, monoFont, plural, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
+import { MOD, PROVIDERS, PROVIDER_NAMES, alpha, baseName, count, hexId, homeRel, icon, message, monoFont, plural, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
 
 const COL_MAX = 800;
 // The composer floats over the timeline (T3 Code's composer overlay): OVERLAY_TOP is the
@@ -78,10 +81,6 @@ let VIEWS = 0;
 
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 
-// A model provider's name for the model picker's scope tabs: its id with the dashes
-// out. The agent names its providers (two Claude Code logins are two providers, so an
-// account is a tab); the mod names none of them.
-const modelTab = (p) => p.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
 export default class HerdrChat extends View {
   init(_props, cx) {
@@ -108,7 +107,7 @@ export default class HerdrChat extends View {
     // layout writes); `subagent`: the chat in a tab of its own (Open as tab), the host left paneless.
     this.sub = p.peek || p.subagent || null;
     this.peekMode = Boolean(p.peek);
-    this.provider = p.provider ?? null; // an id of PROVIDERS; null: the registry's, else DEFAULT_PROVIDER
+    this.provider = p.provider || null; // an id of PROVIDERS; null: the registry's, else none yet (the model picker chooses)
     this.cwd = p.cwd || null;
     // Messages another mod opens the chat with: one, or a list sent as one turn after another. Props come
     // back with the tab on every start of Herdr, so that they went out once is kept with the chat's own storage.
@@ -124,6 +123,8 @@ export default class HerdrChat extends View {
     this.dialog = new DialogCard((cx) => { this.debug?.mark(); cx?.notify(); }, () => this.composer.focus());
     this.planCards = new PlanCards(this);
     this.picker = null;
+    this.catalogs = new Map(); // agent → its model catalog (catalog.js), for the picker while the agent is still open
+    this.agents = null; // the installed agents, once read
     this.handoff = null;
     this.transcript = false;
     this.flashText = null;
@@ -383,6 +384,10 @@ export default class HerdrChat extends View {
 
   tick(cx) {
     if (!this.peekMode && !this.findPlace()) this.lookupPlace(cx);
+    if (this.undecided() && !this.catalogsAsked) {
+      this.catalogsAsked = true;
+      this.loadCatalogs(cx);
+    }
     this.applyZoom();
     if (this.store.loaded && !this.sub) this.renameTab();
     const me = this.myPane();
@@ -974,6 +979,13 @@ export default class HerdrChat extends View {
     const text = this.composer.message().replace(/\s+$/, "");
     const images = draft.images.map((c) => c.path);
     if (!text.trim() && !images.length) return;
+    // No agent yet: the draft stays while the person picks one (/model only opens the picker).
+    if (this.undecided()) {
+      const pick = /^\/model\s*$/.test(text.trim()) && !images.length;
+      if (pick) this.composer.clear();
+      this.openModelPicker(cx);
+      return pick ? undefined : this.flash("Choose a model to start the chat", cx);
+    }
     const command = images.length ? null : shellCommandOf(text, this.store.state);
     if (command !== null) {
       if (!command) return;
@@ -1041,7 +1053,7 @@ export default class HerdrChat extends View {
     }
     if (name === "thinking") {
       if (rest) return this.fire("set_thinking", { level: rest }, cx);
-      return this.openThinkingPicker(cx);
+      return this.openEffort(cx);
     }
     if (name === "resume") return this.openSessionsPicker(cx);
     if (name === "usage-limits") {
@@ -1273,7 +1285,7 @@ export default class HerdrChat extends View {
       case "model": return toggle("model", () => this.openModelPicker(cx));
       case "effort":
         if (!this.hasThinking()) return this.flash(`${this.providerName()} has no thinking levels for this model`, cx);
-        return toggle("thinking", () => this.openThinkingPicker(cx));
+        return toggle("model", () => this.openEffort(cx));
       case "cycleEffort": return this.cycleEffort(cx);
       case "mode": return toggle("permission", () => this.openModePicker(cx));
       case "cycleMode": return this.cycleMode(cx);
@@ -1346,55 +1358,226 @@ export default class HerdrChat extends View {
     this.log(`unknown queue control ${op}`);
   }
 
-  // A new chat tab beside this one: same agent, this folder, or `cwd` on `session` (/resume, another folder's).
+  // A new chat tab beside this one: same agent (none yet: the new one picks its own too), this folder, or `cwd`
+  // on `session` (/resume, another folder's).
   newChat(cx, { cwd = this.cwd, session = null } = {}) {
     const place = this.findPlace();
     const provider = this.providerId();
     const chat = `c-${hexId(8)}`;
     const hostEnv = props()?.hostEnv; // (E2E: the fake agent's scenario)
     this.lastNewChat = chat;
-    run("tab.new", { name: provider, ...(place?.space ? { space: place.space } : {}), mod: MOD,
-      props: { chat, provider, ...(cwd ? { cwd } : {}), ...(session ? { session } : {}), ...(hostEnv ? { hostEnv } : {}) } });
+    run("tab.new", { name: provider ?? "chat", ...(place?.space ? { space: place.space } : {}), mod: MOD,
+      props: { chat, ...(provider ? { provider } : {}), ...(cwd ? { cwd } : {}), ...(session ? { session } : {}), ...(hostEnv ? { hostEnv } : {}) } });
     this.debug.mark();
   }
 
-  openModelPicker(cx) {
+  // T3 Code's model picker (modelpicker.js): every installed agent on the rail, any agent's model pickable
+  // (agentLocked: not in a sub-agent's chat), from the catalogs on disk, each refreshed in the background
+  // (loadCatalogs) and taken by the open picker as it comes; the chat's own agent lists its models live. Another
+  // agent's model picked after the first message is a portable handoff (chooseModel). focus "effort": the keys
+  // start in the effort column.
+  openModelPicker(cx, { focus = "list" } = {}) {
+    const open = !this.agentLocked();
+    const picker = new ModelPicker(this.pickerSource(), { hint: keyHint("model"), focus });
+    if (focus === "effort" && !picker.enterEffort()) picker.area = "list";
+    this.openPicker(picker, cx);
+    // Its field is drawn in a popup on the trigger, which exists only from the next frame: focus it then too.
+    cx.spawn(async (cx) => {
+      await cx.sleep(30);
+      if (this.picker === picker) picker.focus();
+    });
+    if (open) this.loadCatalogs(cx);
+    else this.loadAgents(cx);
+    if (this.conn.status === "connected") {
+      const agent = this.providerId();
+      cx.spawn(async (cx) => {
+        try {
+          const d = await this.req("models", {}, cx);
+          this.liveModels = { agent, list: d?.models ?? [] };
+        } catch (e) {
+          this.liveModels = null;
+          this.flash(`models: ${message(e)}`, cx);
+        }
+        this.catalogsChanged(cx);
+      });
+    }
+  }
+
+  // The effort shortcut and the effort in the trigger: the model picker with the keys in its levels (T3's composer.effort).
+  openEffort(cx) {
+    if (!this.hasThinking()) return this.flash(`${this.providerName()} has no thinking levels for this model`, cx);
+    this.openModelPicker(cx, { focus: "effort" });
+  }
+
+  // What the picker reads and does, from this view.
+  pickerSource() {
+    const v = this;
+    return {
+      agents: () => (v.agents ? v.agents.map((id) => ({ id, name: PROVIDER_NAMES[id] ?? id })) : null),
+      models: (id) => {
+        const live = v.liveModels?.agent === id ? v.liveModels.list : null;
+        const c = v.catalogs.get(id);
+        const list = live?.length ? live : c?.models?.length ? c.models : null;
+        const note = list ? null : probingNow(id) ? "Listing its models..." : c?.error ? `Couldn't list its models: ${c.error}` : null;
+        return { list, note };
+      },
+      active: () => {
+        if (v.undecided()) {
+          const last = v.lastPick();
+          return { agent: last?.agent && v.agents?.includes(last.agent) ? last.agent : v.agents?.[0] ?? null, model: last?.model ?? null };
+        }
+        const m = v.store.state.model;
+        return { agent: v.providerId(), model: m ? `${m.provider}/${m.id}` : null };
+      },
+      // A model picked in this empty chat starts its host: the rail stays open meanwhile, not locked to the agent
+      // that is still starting.
+      locked: () => (v.agentLocked() ? v.providerId() : null),
+      effort: (hi) => {
+        const isSameActive = !v.undecided() && (!hi || (hi.agent === v.providerId() && hi.m.id === v.store.state.model?.id));
+        if (isSameActive) {
+          if (v.hasThinking()) return { levels: v.thinkingLevels(), current: v.store.state.thinking ?? null, modelLabel: v.store.state.model?.name ?? v.store.state.model?.id ?? "" };
+          if (hi?.m?.efforts?.length) return { levels: hi.m.efforts, current: v.store.state.thinking ?? hi.m.defaultEffort ?? null, modelLabel: hi.m.name ?? hi.m.id };
+          return null;
+        }
+        if (hi?.m?.efforts?.length) {
+          const key = `${hi.agent}:${hi.m.provider}/${hi.m.id}`;
+          const cur = v.pendingEfforts?.get(key) ?? hi.m.defaultEffort ?? null;
+          return { levels: hi.m.efforts, current: cur, modelLabel: hi.m.name ?? hi.m.id };
+        }
+        return v.undecided() || !v.hasThinking() ? null : { levels: v.thinkingLevels(), current: v.store.state.thinking ?? null, modelLabel: v.store.state.model?.name ?? v.store.state.model?.id ?? "" };
+      },
+      modes: () => {
+        const s = v.store.state;
+        const modes = v.undecided() ? [] : s.capabilities?.permissionModes ?? [];
+        return modes.length ? { modes, current: s.permissionMode ?? null } : null;
+      },
+      modelLabel: () => (v.undecided() ? "" : v.store.state.model?.name ?? v.store.state.model?.id ?? ""),
+      pick: (agent, m, cx) => v.chooseModel(agent, m, cx),
+      setEffort: (level, cx, hi) => {
+        const isSameActive = !v.undecided() && (!hi || (hi.agent === v.providerId() && hi.m.id === v.store.state.model?.id));
+        if (isSameActive) return v.fire("set_thinking", { level }, cx);
+        if (hi?.m) {
+          if (!v.pendingEfforts) v.pendingEfforts = new Map();
+          v.pendingEfforts.set(`${hi.agent}:${hi.m.provider}/${hi.m.id}`, level);
+          cx.notify();
+        }
+      },
+      setMode: (mode, cx) => v.fire("set_permission_mode", { mode }, cx),
+      close: (cx) => v.closePicker(cx),
+      changed: () => v.debug.mark(),
+    };
+  }
+
+  // The rail of a picker whose agent is locked: the installed agents, without probing their models.
+  loadAgents(cx) {
+    if (this.agents) return;
+    cx.spawn(async (cx) => {
+      const { agents } = await installedAgents();
+      this.agents = agents;
+      this.catalogsChanged(cx);
+    });
+  }
+
+  // The catalog files, then a probe of each agent whose file is old (catalog.js).
+  loadCatalogs(cx) {
+    if (this.catalogsLoading) return;
+    this.catalogsLoading = true;
     cx.spawn(async (cx) => {
       try {
-        const d = await this.req("models", {}, cx);
-        const cur = this.store.state.model;
-        const models = [...(d?.models ?? [])].sort((a, b) => Number(Boolean(b.enabled)) - Number(Boolean(a.enabled)));
-        const rows = (provider) => models.filter((m) => !provider || m.provider === provider)
-          .map((m) => ({ value: `${m.provider}/${m.id}`, label: m.name || m.id, detail: `${m.provider}/${m.id}${m.enabled ? "" : " · not enabled"}`, current: cur && cur.provider === m.provider && cur.id === m.id, m }));
-        // One tab per provider, after All, so a model is picked from one account at a
-        // time. In id order: the agent lists its models in no order the tabs can keep.
-        const providers = [...new Set(models.map((m) => m.provider))].sort();
-        const tabs = [{ label: "All", provider: null }, ...providers.map((p) => ({ label: modelTab(p), provider: p }))];
-        const picker = new Picker("model", "Model", rows(null), (it, cx) => {
-          this.closePicker(cx);
-          this.fire("set_model", { provider: it.m.provider, modelId: it.m.id }, cx);
-        }, {
-          hint: keyHint("model"),
-          scopes: providers.length < 2 ? null
-            : {
-              labels: tabs.map((x) => x.label), index: 0,
-              onChange: (i, cx) => { picker.setItems(rows(tabs[i].provider), {}, cx); this.debug.mark(); },
-            },
-        });
-        this.openPicker(picker, cx);
-      } catch (e) {
-        this.flash(`models: ${message(e)}`, cx);
+        const { cfg, agents } = await installedAgents();
+        for (const id of agents) this.catalogs.set(id, await readCatalog(id, cfg));
+        this.agents = agents;
+        this.catalogsChanged(cx);
+        await Promise.all(agents.map(async (id) => {
+          const c = await refreshCatalog(cfg, id, this.cwd ?? home(), { at: this.catalogs.get(id)?.at ?? 0, log: (m) => this.log(m) });
+          if (c) this.catalogs.set(id, c);
+          this.catalogsChanged(cx);
+        }));
+      } finally {
+        this.catalogsLoading = false;
       }
     });
   }
 
-  openThinkingPicker(cx) {
-    const cur = this.store.state.thinking ?? "off";
-    const items = this.thinkingLevels().map((l) => ({ value: l, label: l, current: l === cur }));
-    this.openPicker(new Picker("thinking", "Thinking level", items, (it, cx) => {
-      this.closePicker(cx);
-      this.fire("set_thinking", { level: it.value }, cx);
-    }, { hint: keyHint("effort") }), cx);
+  catalogsChanged(cx) {
+    if (this.picker instanceof ModelPicker) this.picker.refresh();
+    this.debug.mark();
+    cx.notify();
+  }
+
+  // Nothing said yet in a chat of its own: another agent replaces the running one outright (the empty chat's
+  // pick). After that, another agent is a portable handoff (switch_agent, protocol.md v3.14).
+  agentOpen() {
+    if (this.sub || this.conn.o.session || this.conn.o.handOver) return false;
+    return this.undecided() || (this.conn.status === "connected" && this.isEmpty());
+  }
+
+  // A sub-agent's chat keeps its agent: its parent drives the session.
+  agentLocked() {
+    return Boolean(this.sub);
+  }
+
+  undecided() {
+    return this.conn?.status === "undecided";
+  }
+
+  lastPick() {
+    try {
+      return JSON.parse(localStorage.getItem("herdr-chat.lastPick") ?? "null");
+    } catch {
+      return null;
+    }
+  }
+
+  // A model picked while the agent is open: an undecided chat starts that agent's host on it; the running
+  // agent's own model is set; another agent's host replaces the running one.
+  chooseModel(agent, m, cx) {
+    const model = m ? `${m.provider}/${m.id}` : null;
+    const thinking = m ? (this.pendingEfforts?.get(`${agent}:${m.provider}/${m.id}`) ?? m.defaultEffort ?? null) : null;
+    this.pickedAgent = agent;
+    try {
+      localStorage.setItem("herdr-chat.lastPick", JSON.stringify({ agent, model }));
+    } catch {}
+    if (this.undecided()) {
+      this.log(`picked ${agent} ${model ?? "(its default)"}${thinking ? ` effort=${thinking}` : ""}`);
+      this.conn.choose(agent, model, { thinking });
+      return this.flash(null, cx);
+    }
+    const switchLocalModel = agent === "local" && this.providerId() === "local" && m && m.id !== this.store.state.model?.id;
+    if (agent === this.providerId() && !switchLocalModel) {
+      if (m) this.fire("set_model", { provider: m.provider, modelId: m.id }, cx);
+      return;
+    }
+    const term = this.conn.hostTerminal();
+    if (!term || this.replacing()) return this.flash(`${this.providerName()} is still starting: pick again in a moment`, cx);
+    if (!this.agentOpen()) return this.handOff(term, agent, model, cx, { thinking });
+    this.log(`switching ${this.providerId()} → ${agent} ${model ?? "(its default)"} before the first message`);
+    this.conn.choose(agent, model, { thinking });
+    // Until the new host's snapshot: its agent, not the old one's model and controls.
+    this.store.state = { ...this.store.state, provider: agent, providerName: PROVIDER_NAMES[agent] ?? agent, model: null, capabilities: null, thinking: null };
+    this.replaceHost(term, "agent", cx);
+    this.debug.mark();
+    cx.notify();
+  }
+
+  // A portable handoff (T3 Code's): the host keeps this agent's part of the timeline (switch_agent), then the next
+  // agent's host starts in its place and its first prompt carries the conversation so far.
+  handOff(term, agent, model, cx, { thinking = null } = {}) {
+    if (this.store.working()) return this.flash(`Wait until ${this.providerName()} is done, or press Esc, before switching agents`, cx);
+    const from = this.providerId();
+    cx.spawn(async (cx) => {
+      try {
+        const d = await this.req("switch_agent", { provider: agent }, cx);
+        this.log(`handoff ${from} → ${agent} ${model ?? "(its default)"}: ${d?.handoff ? "with the conversation" : "nothing to carry"}`);
+      } catch (e) {
+        return this.flash(`Couldn't switch to ${PROVIDER_NAMES[agent] ?? agent}: ${message(e)}`, cx);
+      }
+      this.conn.choose(agent, model, { handoff: true, thinking });
+      this.store.state = { ...this.store.state, provider: agent, providerName: PROVIDER_NAMES[agent] ?? agent, model: null, capabilities: null, thinking: null };
+      this.replaceHost(term, "handoff", cx);
+      this.debug.mark();
+      cx.notify();
+    });
   }
 
   // Permission modes (capabilities.permissionModes): Ask, Accept edits, Plan… as the agent names them.
@@ -1417,8 +1600,9 @@ export default class HerdrChat extends View {
     return this.caps()?.thinkingLevels ?? [];
   }
 
+  /** The chat's agent; null while the person hasn't picked one (undecided). */
   providerId() {
-    return this.store.state.provider ?? this.conn.provider ?? this.provider ?? DEFAULT_PROVIDER;
+    return this.store.state.provider ?? this.conn.provider ?? this.provider ?? null;
   }
 
   providerName() {
@@ -1522,6 +1706,8 @@ export default class HerdrChat extends View {
         if (dlg.method === "select") this.answer("value", dlg.options[this.dialog.sel], cx);
         else this.answer("confirm", this.dialog.sel === 0, cx);
       } else if (n) this.dialog.sel = (this.dialog.sel + (a === "herdrchat_up" ? -1 : 1) + n) % n;
+    } else if (pk instanceof ModelPicker) {
+      return pk.action(a, cx);
     } else if (pk) {
       if (a === "herdrchat_up") pk.move(-1);
       else if (a === "herdrchat_down") pk.move(1);
@@ -1538,6 +1724,7 @@ export default class HerdrChat extends View {
     else if (a === "herdrchat_stop") this.abort(cx);
     else if (a === "herdrchat_escape") {
       if (m) this.composer.menu = null;
+      else if (this.rewindAsk) this.rewindAsk = null;
       else if (this.store.state.dialog) this.answer("cancel", null, cx);
       else if (this.store.working()) this.abort(cx);
       else if (this.peekMode) return this.closePeek();
@@ -1738,6 +1925,45 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
+  // "Rewind to here": the host's preview, then the confirmation card over the composer (rewind.js).
+  askRewind(it, cx) {
+    if (this.store.working()) return this.flash(`Wait until ${this.providerName()} is done, or press Esc, before rewinding`, cx);
+    cx.spawn(async (cx) => {
+      try {
+        const preview = await this.req("rewind_preview", { item: it.id }, cx);
+        this.rewindAsk = { item: it.id, preview, busy: false };
+      } catch (e) {
+        this.flash(`Rewind: ${message(e)}`, cx);
+      }
+      this.debug.mark();
+      cx.notify();
+    });
+  }
+
+  rewindAct(kind, cx) {
+    const ask = this.rewindAsk;
+    if (!ask || ask.busy) return;
+    if (kind === "cancel") this.rewindAsk = null;
+    else {
+      ask.busy = true;
+      const files = kind === "files";
+      cx.spawn(async (cx) => {
+        try {
+          const r = await this.req("rewind", { item: ask.item, files, ...(files ? { token: ask.preview.files?.token } : {}) }, cx);
+          this.composer.set(r?.text ?? "");
+          this.composer.focus();
+        } catch (e) {
+          this.flash(`Rewind: ${message(e)}`, cx);
+        }
+        this.rewindAsk = null;
+        this.debug.mark();
+        cx.notify();
+      });
+    }
+    this.debug.mark();
+    cx.notify();
+  }
+
   // An image or diagram, big, in a dialog over the window. `gallery` ({items: [{path, size, name}], index}):
   // the answer's images the viewer pages through with ← →, the one shown among them.
   enlarge(path, size, cx, gallery = null) {
@@ -1852,7 +2078,7 @@ export default class HerdrChat extends View {
     const d = this.store.state.dialog;
     switch (what) {
       case "chip:model": return this.openModelPicker(cx);
-      case "chip:thinking": return this.openThinkingPicker(cx);
+      case "chip:thinking": return this.openEffort(cx);
       case "chip:permission": return this.openModePicker(cx);
       case "handoff:return": return this.returnToChat(cx);
       case "handoff:show": return this.showHandoff(cx);
@@ -1915,6 +2141,8 @@ export default class HerdrChat extends View {
           return this.planCards.pick(act, it, cx);
         }
         if (what.startsWith("picker:scope:")) return this.picker?.scope(Number(what.slice(13)), cx);
+        if (what.startsWith("picker:fav:")) return this.picker?.toggleFavorite?.(Number(what.slice(11)), cx);
+        if (what.startsWith("picker:effort:")) return this.picker?.pickEffort?.(Number(what.slice(14)), cx);
         if (what.startsWith("picker:")) return this.picker?.choose(Number(what.slice(7)), cx);
         if (what.startsWith("copy:")) {
           const it = this.store.get(what.slice(5));
@@ -2356,6 +2584,8 @@ export default class HerdrChat extends View {
       handoff: this.handoff, transcript: this.transcript, hostHandoff: s.handoff ?? null, conflict: s.conflict ?? null,
       media: this.media.dump(), find: this.find.dump(), reply: this.quotes.reply, quotes: this.quotes.chips(this.composer).map((x) => this.quotes.cited.get(x.token.id)),
       confirmClose: Boolean(this.confirmClose),
+      rewindAsk: this.rewindAsk ? { item: this.rewindAsk.item, busy: this.rewindAsk.busy, conversation: this.rewindAsk.preview?.conversation, files: this.rewindAsk.preview?.files?.count ?? null } : null,
+      checkpoints: s.checkpoints ?? null,
       placeFrom: this.placeFrom, placeError: this.placeError ?? null, healed: this.healed ?? 0,
       hostHidden: this.hide?.hidden ?? null, hostNodePane: this.hide?.pane ?? null, hostNodeTab: this.hide?.tab ?? null, hideWrites: this.hide?.writes.length ?? 0, hideWaits: this.hide?.waits ?? 0, hidePhased: this.phased ?? 0, hideUnphased: this.unphased ?? 0,
       hideError: this.hide?.error ?? null, widths: this.widths ?? [],
@@ -2408,12 +2638,17 @@ export default class HerdrChat extends View {
     const restart = (label) => [["banner-btn", label, "restart"]];
     if (this.sub && (c.status === "stopped" || c.status === "failed")) return row(t.muted, icon("info", 13), "The sub-agent ended. Its parent started it and ends it; the session is kept.");
     if (c.status === "stopped" && this.byeAt) return row(t.muted, icon("info", 13), "This chat was closed: its session moved to another chat (Take over there).", restart("Reopen here"));
+    if (c.status === "undecided") return null;
     if (c.status === "stopped") return row(t.blocked, icon("alert", 13), "The chat's host stopped. The session is kept.", restart("Restart"));
     if (c.status === "failed") return row(t.ansi1, icon("alert", 13), c.error ?? "Couldn't start the host", restart("Retry"));
     if (c.status === "starting") return row(t.muted, spinner(12), `Starting ${this.providerName()}…`);
     if (c.status === "connecting" && !this.store.loaded) return row(t.muted, spinner(12), c.error ? `Connecting… (${c.error})` : "Connecting…");
     if (c.status === "reconnecting" || c.status === "connecting") return row(t.blocked, spinner(12), "Reconnecting…");
     if (s.phase === "exited" || s.phase === "error") return row(t.ansi1, icon("alert", 13), s.error ?? `${this.providerName()} exited`, restart(`Restart ${this.providerName()}`));
+    const backendSt = (s.statuses ?? []).find((x) => x.key === "local-backend");
+    const backendText = backendSt ? spansText(backendSt.spans).trim() : "";
+    if (backendText) return row(t.muted, spinner(12), backendText);
+    if (s.phase === "starting") return row(t.muted, spinner(12), `Starting ${s.model?.name ?? this.providerName()}…`);
     if (s.phase === "handoff") {
       if (this.confirmClose) return row(t.blocked, icon("terminal", 13), `Close ${this.providerName()}'s terminal UI? What it's doing there stops.`,
         [["handoff-close", "Close it", "handoff:close"], ["handoff-cancel", "Cancel", "handoff:cancel"]]);
@@ -2435,6 +2670,7 @@ export default class HerdrChat extends View {
 
   // A new chat: nothing said yet (startup notices don't count).
   isEmpty() {
+    if (this.undecided()) return true;
     return this.store.loaded && !this.store.hasOlder && !this.store.items.some((it) => it.kind !== "notice") && !this.store.working();
   }
 
@@ -2500,6 +2736,7 @@ export default class HerdrChat extends View {
       modelName: (m) => this.modelName(m), showCost: this.caps()?.cost !== false, planCards: this.planCards,
       children: this.children, color: (fg) => (fg?.startsWith("#") ? fg : theme()[fg] ?? null),
       find: (id) => this.find.marker(id), goTo: (id, cx) => this.find.bring(id, cx),
+      rewind: this.sub ? null : (it, cx) => this.askRewind(it, cx),
       reply: (it, cx) => this.replyTo(it, cx), quotable: (it) => this.quotes.clipCitation(it), quote: (it, cx) => this.quoteClip(it, cx),
     };
   }
@@ -2565,7 +2802,7 @@ export default class HerdrChat extends View {
     const below = widgets.filter((w) => w.placement === "belowEditor");
     // The open menu or picker: an overlay above the composer (a Popup anchored to it,
     // painted over the timeline), never in the flow.
-    const menu = this.picker ? this.picker.view(t, (a, cx) => this.action(a, cx), { onOutside: (cx) => this.outside(cx) })
+    const menu = this.picker instanceof ModelPicker ? null : this.picker ? this.picker.view(t, (a, cx) => this.action(a, cx), { onOutside: (cx) => this.outside(cx) })
       : menuView(this.composer.menu, t, { onPick: (i, cx) => this.pickMenu(i, cx), onWheel: (dy, cx) => this.wheel(dy, cx),
         onOutside: (cx) => this.outside(cx), keys: (name) => this.slashKey(name) });
     const working = this.store.working();
@@ -2581,6 +2818,7 @@ export default class HerdrChat extends View {
     const bottom = v_flex().id("chat-bottom").w_full().gap(8).pb(4)
       .on_size_change((sz, cx) => { if (sz.height !== this.bottomH) { this.bottomH = sz.height; this.debug.mark(); cx.notify(); } })
       .children([this.childApprovals.view(t, c)].filter(Boolean))
+      .when(Boolean(this.rewindAsk) && !working, (e) => e.child(rewindCard(this.rewindAsk, t, c, (k, cx) => this.rewindAct(k, cx))))
       .when(Boolean(s.dialog), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), { ...c, room: this.dialogRoom() })))
       .children([solid(recoveryBanner(this, t), 10, t), solid(widgetTray(this, above, t), 10, t), solid(queueChips(this, s, t), 10, t), planStrip(this, s, t), this.bgWork.view(t, c)].filter(Boolean))
       .children([this.quotes.banner(t, { go: (id, cx) => this.find.bring(id, cx), cancel: (cx) => { this.quotes.reply = null; this.debug.mark(); cx.notify(); } })].filter(Boolean))
@@ -2680,6 +2918,7 @@ export default class HerdrChat extends View {
 
 // The open picker in the debug dump: its first 12 rows.
 function pickerDump(pk) {
+  if (pk.dump) return pk.dump();
   const items = pk.items();
   const top = items.slice(0, 12);
   return {

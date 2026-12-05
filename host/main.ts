@@ -12,22 +12,30 @@ import { writeRegistry, readRegistry, pidAlive } from "./registry.ts";
 import { claimChat } from "./claim.ts";
 import type { RegistryEntry } from "./registry.ts";
 import { ChatClient, parseWait } from "./client.ts";
-import { createAdapter, DEFAULT_PROVIDER, findTui, herdrApp, providerNames, tuiSession } from "./providers/index.ts";
+import { createAdapter, createLocalAdapter, DEFAULT_PROVIDER, findTui, herdrApp, probeModels, providerLabel, providerNames, tuiSession } from "./providers/index.ts";
+import { LocalAdapter } from "./providers/local/adapter.ts";
+import { runBackendReaper } from "./backend.ts";
+import { nextCatalog, readCatalog, writeCatalog } from "./catalog.ts";
+import { Segments } from "./portable.ts";
 import { parseTuiGroup, terminalView, tuiBusy } from "./providers/tui.ts";
 import { processTable } from "./process.ts";
 import { parseArgs } from "./args.ts";
 import type { Args } from "./args.ts";
 import { appHomeOf, labelSelf, newChatId, planSubagent } from "./subagent.ts";
-import { readChatConfig } from "./settings.ts";
+import { readChatConfig, type LocalModelConfig } from "./settings.ts";
 import { PaneWatch } from "./panewatch.ts";
 import { hostBuild } from "./build.ts";
 import { applyEnvCommand } from "./envcommand.ts";
 
-const USAGE = `herdr-chat-host serve   --chat <id> --cwd <dir> --state-dir <dir> [--provider pi] [--session <file>] [--after-pid <pid> [--model <provider/id>] [--thinking <level>]] [--app-home <dir>] [--<provider> <cmd>] [-- <agent args>]
+const USAGE = `herdr-chat-host serve   --chat <id> --cwd <dir> --state-dir <dir> [--provider pi] [--session <file>] [--model <provider/id>] [--after-pid <pid> [--thinking <level>]] [--app-home <dir>] [--<provider> <cmd>] [-- <agent args>]
+  (--model: the model a new chat starts on (no session yet), or with --after-pid the TUI's; a restart of a chat with a session ignores it)
   (--app-home: the Herdr app's home, whose app it asks to close its hidden pane once its chat's pane is gone; default $HERDR_APP_HOME, else ~/.config/herdr-app)
   (--provider defaults to the chat's registered provider, else pi; --pi <cmd> or HERDR_CHAT_PI picks the pi binary)
 herdr-chat-host run     [--provider pi|claude|codex|agy] [--session <file>] [--cwd <dir>] [-- <agent args>]
   (a sub-agent chat, for \`hc run\`: a fresh chat id, the app's state dir and the chat mod's config.json, labels its own terminal)
+herdr-chat-host models  --provider <id> --cwd <dir> --state-dir <dir> [--app-home <dir>] [--<provider> <cmd>] [-- <agent args>]
+  (the agent's model catalog: starts it on a new session, lists its models, stops it; writes <state-dir>/models/<id>.json
+   and prints it as JSON {v, provider, name, models, at, error}; exit 2 when the agent couldn't list them)
 herdr-chat-host tui-session --provider <id> --terminal <json> --cwd <dir> [--label <session>]
   (Continue as chat: the TUI's process and the session it has open, as JSON {pid, group, session, model, thinking, args}; exit 2 with why not.
    --terminal: the terminal as \`hc get --json\` reports it, at least {pid, argv, foreground: {pid, argv}})
@@ -80,9 +88,30 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   const previous = readRegistry(stateDir, chatId);
   const provider = a.flags.get("provider")?.[0] ?? previous?.provider ?? DEFAULT_PROVIDER;
   if (!providerNames().includes(provider)) die(`unknown --provider ${provider} (known: ${providerNames().join(", ")})`);
+  const appHome = resolve(a.flags.get("app-home")?.[0] ?? appHomeOf(process.env, homedir()));
+  let localSpec: LocalModelConfig | null = null;
+  let localModels: LocalModelConfig[] = [];
   let envApplied: string | null = null;
   try {
-    envApplied = applyAgentEnv(provider, cwd, resolve(a.flags.get("app-home")?.[0] ?? appHomeOf(process.env, homedir())));
+    if (provider === "local") {
+      const cfg = readChatConfig(appHome);
+      localModels = cfg.local.models;
+      const requested = a.flags.get("model")?.[0] ?? null;
+      const reqId = requested && requested.includes("/") ? requested.slice(requested.indexOf("/") + 1) : requested;
+      const pickId = reqId ?? previous?.localModel ?? localModels[0]?.id ?? null;
+      localSpec = localModels.find((m) => m.id === pickId) ?? localModels[0] ?? null;
+      if (!localSpec) die("no local models configured under local.models in settings.json");
+      if (Array.isArray(localSpec.envCommand) && localSpec.envCommand.length) {
+        const changes = applyEnvCommand(localSpec.envCommand, cwd);
+        envApplied = changes.map((c) => ("unset" in c ? `-${c.unset}` : Object.keys(c.set)[0])).join(" ");
+      } else if (localSpec.envCommand === null) {
+        envApplied = applyAgentEnv(localSpec.harness, cwd, appHome);
+      }
+      for (const k of localSpec.unsetEnv) delete process.env[k];
+      Object.assign(process.env, localSpec.env);
+    } else {
+      envApplied = applyAgentEnv(provider, cwd, appHome);
+    }
   } catch (e) {
     die(e instanceof Error ? e.message : String(e));
   }
@@ -104,11 +133,30 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   // tab keeps the props) keeps the chat's own choices.
   const afterPid = Number(a.flags.get("after-pid")?.[0]) || null;
   const handOver = Boolean(afterPid && session && (!previous || pidAlive(afterPid)));
-  const handModel = handOver ? a.flags.get("model")?.[0] ?? null : null;
-  const handThinking = handOver ? a.flags.get("thinking")?.[0] ?? null : null;
+  const sessionKey = localSpec ? `local:${localSpec.id}` : provider;
+  const sameLocal = localSpec ? previous?.provider === "local" && previous.localModel === localSpec.id : previous?.provider === provider;
+  const sessionFile = session ?? (sameLocal ? previous?.sessionFile ?? null : previous?.sessions?.[sessionKey] ?? null);
+  // The earlier agents' parts of a chat that moved between agents (portable.ts).
+  const segments = new Segments(stateDir, chatId);
+  if (segments.active) segments.adopt(sessionKey);
+  // A new chat's first model: the one picked in its empty chat (the mod's picker), or the one picked for a handoff.
+  // A chat with a session otherwise keeps its own.
+  const startModel = handOver || !sessionFile || segments.data?.pending ? a.flags.get("model")?.[0] ?? null : null;
+  const startThinking = handOver || !sessionFile || segments.data?.pending ? (a.flags.get("thinking")?.[0] ?? localSpec?.defaultEffort ?? null) : null;
   const token = randomBytes(32).toString("hex");
-  const adapter = createAdapter(provider, { cwd, args: a.after, log, ...(agentCommand ? { command: agentCommand } : {}) });
-  log(`serve chat=${chatId} cwd=${cwd} session=${session ?? "-"} provider=${provider} cmd=${agentCommand ?? "(default)"} pid=${process.pid}`);
+  const adapter = localSpec
+    ? createLocalAdapter({
+        spec: localSpec,
+        allModels: localModels,
+        stateDir,
+        chatId,
+        cwd,
+        args: a.after,
+        ...(agentCommand ?? readChatConfig(appHome).agent(localSpec.harness).command ? { command: (agentCommand ?? readChatConfig(appHome).agent(localSpec.harness).command)! } : {}),
+        log,
+      })
+    : createAdapter(provider, { cwd, args: a.after, log, ...(agentCommand ? { command: agentCommand } : {}) });
+  log(`serve chat=${chatId} cwd=${cwd} session=${session ?? "-"} provider=${provider}${localSpec ? ` local=${localSpec.id} (${localSpec.harness})` : ""} cmd=${agentCommand ?? "(default)"} pid=${process.pid}`);
   if (envApplied !== null) log(`envCommand: ${envApplied || "(no changes)"}`);
 
   // Images saved by an earlier run of this chat belong to items that no longer exist.
@@ -117,8 +165,10 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   let entry: RegistryEntry = {
     v: 1, chat: chatId, pid: process.pid, port: null, wsPort: null, token, cwd,
     provider,
+    ...(localSpec ? { localModel: localSpec.id } : {}),
     // A session of another provider can't be resumed by this one.
-    sessionFile: session ?? (previous?.provider === provider ? previous?.sessionFile ?? null : null),
+    sessionFile,
+    ...(previous?.sessions ? { sessions: previous.sessions } : {}),
     terminal: terminalId, startedAt, agentVersion: null, ...hostBuild(),
   };
   // Only the chat's claim holder writes the registry: none after the claim is released.
@@ -139,12 +189,20 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   };
 
   let shuttingDown = false;
+  let switched = false;
   let registryCheck: NodeJS.Timeout | undefined;
   const attachments = new Attachments(join(stateDir, "attachments", chatId));
   const term = new Terminal(process.stdout, process.stdin, herdrApp(provider));
   const chat = new Chat({
     chat: chatId, cwd, session, adapter, terminal: terminalId, log,
     afterPid: handOver ? afterPid : null,
+    segments,
+    // From here the registry is the next agent's: this host only shuts down.
+    onSwitchAgent: (to) => {
+      const sessions = { ...entry.sessions, [sessionKey]: entry.sessionFile };
+      switched = true;
+      save({ provider: to, localModel: null, sessionFile: sessions[to] ?? null, sessions });
+    },
     imageDir: join(stateDir, "images", chatId),
     attachments,
     stateDir,
@@ -152,7 +210,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     ...(Number(process.env.HERDR_CHAT_HANDOFF_POLL_MS) > 0 ? { handoffPollMs: Number(process.env.HERDR_CHAT_HANDOFF_POLL_MS) } : {}),
     ...(Number(process.env.HERDR_CHAT_HANDOFF_GRACE_MS) >= 0 && process.env.HERDR_CHAT_HANDOFF_GRACE_MS ? { handoffGraceMs: Number(process.env.HERDR_CHAT_HANDOFF_GRACE_MS) } : {}),
     onSessionFile: (f) => {
-      if (f && f !== entry.sessionFile) save({ sessionFile: f });
+      if (!switched && f && f !== entry.sessionFile) save({ sessionFile: f });
     },
     onVersion: (v) => save({ agentVersion: v }),
     onShutdown: () => void exit(0),
@@ -184,7 +242,8 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     ? new PaneWatch({ chat: chatId, terminal: terminalId, appHome: resolve(a.flags.get("app-home")?.[0] ?? appHomeOf(process.env, homedir())),
         hc: process.env.HERDR_CHAT_HC || "hc", log, onGone: () => {
           attachments.clear();
-          void exit(0);
+          // Its checkpoints' refs and index go with it; a slow git doesn't hold the exit up long.
+          void Promise.race([chat.checkpoints.dispose().catch(() => {}), new Promise((r) => setTimeout(r, 5_000))]).then(() => exit(0));
         } })
     : null;
   const exit = async (code: number) => {
@@ -196,6 +255,11 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     try {
       await chat.stopAgent();
     } catch {}
+    if (adapter instanceof LocalAdapter) {
+      try {
+        await adapter.releaseBackend();
+      } catch {}
+    }
     chat.releaseLock();
     // Cleared only while the registry names this host: a second host from before the claim may have
     // written it since, and the chat (connected to that one) must keep finding it.
@@ -209,6 +273,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(sig, () => void exit(0));
   process.on("exit", () => {
     chat.killAgent();
+    if (adapter instanceof LocalAdapter) adapter.releaseBackendSync();
     release();
   });
   process.on("uncaughtException", (e) => {
@@ -243,12 +308,12 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     for (const t0 = Date.now(); pidAlive(afterPid!) && Date.now() - t0 < waitMs; ) await new Promise((r) => setTimeout(r, 100));
   }
   chat.start(entry.sessionFile);
-  if (handModel || handThinking) {
+  if ((startModel && provider !== "local") || startThinking) {
     void chat.whenReady().then(async () => {
       if (chat.state.phase === "conflict") return;
-      const slash = handModel?.indexOf("/") ?? -1;
-      if (handModel && slash > 0) await chat.setModel(handModel.slice(0, slash), handModel.slice(slash + 1)).catch((e) => log(`--model ${handModel}: ${e}`));
-      if (handThinking) await chat.setThinking(handThinking).catch((e) => log(`--thinking ${handThinking}: ${e}`));
+      const slash = startModel?.indexOf("/") ?? -1;
+      if (startModel && provider !== "local" && slash > 0) await chat.setModel(startModel.slice(0, slash), startModel.slice(slash + 1)).catch((e) => log(`--model ${startModel}: ${e}`));
+      if (startThinking) await chat.setThinking(startThinking).catch((e) => log(`--thinking ${startThinking}: ${e}`));
     });
   }
 }
@@ -296,6 +361,57 @@ async function main(): Promise<void> {
       Object.assign(process.env, plan.env);
       const warning = labelSelf(plan);
       return serve(plan.serve, { hint: plan.hint, warning });
+    }
+    case "backend-reap": {
+      const stateDir = resolve(a.flags.get("state-dir")?.[0] ?? defaultStateDir());
+      const group = a.flags.get("group")?.[0] ?? die("backend-reap needs --group");
+      const token = a.flags.get("token")?.[0] ?? die("backend-reap needs --token");
+      const graceSec = Number(a.flags.get("grace-sec")?.[0] ?? 30);
+      const container = a.flags.get("container")?.[0];
+      return runBackendReaper({ stateDir, group, token, graceSec, ...(container ? { container } : {}), ...(a.after.length ? { stop: a.after } : {}) });
+    }
+    case "models": {
+      const provider = a.flags.get("provider")?.[0] ?? "";
+      if (!providerNames().includes(provider)) die(`models needs --provider (known: ${providerNames().join(", ")})`);
+      const cwd = resolve(a.flags.get("cwd")?.[0] ?? process.cwd());
+      const stateDir = resolve(a.flags.get("state-dir")?.[0] ?? defaultStateDir());
+      const appHome = resolve(a.flags.get("app-home")?.[0] ?? appHomeOf(process.env, homedir()));
+      if (provider === "local") {
+        const models = readChatConfig(appHome).local.models.map((m) => ({
+          provider: m.harness, id: m.id, name: m.name, reasoning: m.reasoning, enabled: true,
+          ...(m.icon ? { icon: m.icon } : {}),
+          ...(m.efforts.length ? { efforts: m.efforts } : {}),
+          ...(m.defaultEffort ? { defaultEffort: m.defaultEffort } : {}),
+        }));
+        const c = nextCatalog(readCatalog(stateDir, provider), provider, providerLabel(provider), { models });
+        writeCatalog(stateDir, c);
+        process.stdout.write(JSON.stringify(c) + "\n", () => process.exit(0));
+        return;
+      }
+      try {
+        applyAgentEnv(provider, cwd, appHome);
+      } catch (e) {
+        die(e instanceof Error ? e.message : String(e));
+      }
+      const agentCommand = a.flags.get(provider)?.[0];
+      const lines: string[] = [];
+      let r: { models: Awaited<ReturnType<typeof probeModels>> } | { error: string };
+      try {
+        r = { models: await probeModels(provider, { cwd, args: a.after, log: (m) => lines.push(m), ...(agentCommand ? { command: agentCommand } : {}) }) };
+      } catch (e) {
+        r = { error: e instanceof Error ? e.message : String(e) };
+      }
+      const c = nextCatalog(readCatalog(stateDir, provider), provider, providerLabel(provider), r);
+      writeCatalog(stateDir, c);
+      if (c.error) {
+        try {
+          mkdirSync(join(stateDir, "logs"), { recursive: true, mode: 0o700 });
+          appendFileSync(join(stateDir, "logs", `models-${provider}.log`), `${new Date().toISOString()} ${c.error}\n${lines.map((l) => `  ${l}\n`).join("")}`);
+        } catch {}
+      }
+      // An agent's helper processes can outlive its dispose: exit once the answer is out.
+      process.stdout.write(JSON.stringify(c) + "\n", () => process.exit(c.error ? 2 : 0));
+      return;
     }
     case "tui-session": {
       const provider = a.flags.get("provider")?.[0] ?? "";

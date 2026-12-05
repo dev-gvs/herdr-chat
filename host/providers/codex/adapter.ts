@@ -1476,4 +1476,25 @@ export class CodexAdapter implements ProviderAdapter {
     if (effort && this.settings.effort !== effort) await this.setThinking(effort).catch((e) => this.host?.log(`fork: effort ${effort}: ${errText(e)}`));
     return { text: turns[i]!.text };
   }
+
+  /**
+   * Codex cuts the thread itself (`thread/revert`, 0.174: the turns from that one on leave its durable
+   * history; the files are the chat's to restore), so the session stays the same. It is experimental and
+   * only for paginated threads: where Codex refuses it, the rewind is a fork.
+   */
+  async rewind(point: string): Promise<{ text: string }> {
+    const turns = await this.promptTurns();
+    const i = turns.findIndex((t) => t.id === point);
+    if (i < 0) throw new Error("That message isn't in this session any more");
+    // Before the first turn nothing is kept: a new thread, as a fork there gives.
+    if (i === 0) return this.fork(point);
+    try {
+      await this.require().request("thread/revert", { threadId: this.requireThread(), beforeTurnId: point }, 60_000);
+    } catch (e) {
+      this.host?.log(`thread/revert: ${errText(e)}; rewinding with thread/fork`);
+      return this.fork(point);
+    }
+    this.resetRun();
+    return { text: turns[i]!.text };
+  }
 }

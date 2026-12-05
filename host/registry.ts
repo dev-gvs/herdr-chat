@@ -7,8 +7,10 @@ import { commandLine, startStamp } from "./process.ts";
 export type RegistryEntry = {
   v: 1;
   chat: string;
-  /** The provider (pi, claude, codex); reopening the chat uses the same one. Absent in entries written before v3 (= pi). */
+  /** The provider (pi, claude, codex, agy, opencode, local); reopening the chat uses the same one. Absent in entries written before v3 (= pi). */
   provider?: string;
+  /** Selected local model id when `provider === "local"`. */
+  localModel?: string | null;
   pid: number | null;
   /** JSONL over TCP (the CLI, tests, other hosts). */
   port: number | null;
@@ -17,6 +19,11 @@ export type RegistryEntry = {
   token: string;
   cwd: string;
   sessionFile: string | null;
+  /**
+   * Each agent's own session in this chat, once it moved between agents (switch_agent, protocol.md v3.14):
+   * switching back resumes that one. Its presence makes the registry's `provider` the chat's agent over its props.
+   */
+  sessions?: Record<string, string | null>;
   terminal: string | null;
   startedAt: number;
   agentVersion: string | null;

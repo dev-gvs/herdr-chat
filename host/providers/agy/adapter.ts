@@ -125,11 +125,13 @@ export class AgyAdapter implements ProviderAdapter {
   private currentModeId: string | null = "default";
   private availableModes: PermissionMode[] = AGY_PERMISSION_MODES;
   private availableCommands: AgentCommand[] = [];
+  private compactAdvertised = false;
 
   private contextUsed: number | null = null;
   private contextWindow: number | null = null;
 
   private activePrompt = false;
+  private compacting = false;
   /** Bumped by every reset: a session/prompt reply from before it is ignored. */
   private promptGen = 0;
   private aborting = false;
@@ -247,6 +249,7 @@ export class AgyAdapter implements ProviderAdapter {
       capabilities: {
         thinkingLevels: levels,
         permissionModes: this.availableModes,
+        compact: this.compactAdvertised,
       },
     });
     if (typeof thought?.currentValue === "string") {
@@ -260,6 +263,7 @@ export class AgyAdapter implements ProviderAdapter {
 
   private resetRunState(): void {
     this.activePrompt = false;
+    this.compacting = false;
     this.promptGen++;
     this.aborting = false;
     this.asks.clear();
@@ -280,6 +284,8 @@ export class AgyAdapter implements ProviderAdapter {
     this.host = host;
     this.mapper.reset();
     this.resetRunState();
+    this.availableCommands = [];
+    this.compactAdvertised = false;
     this.loadedHistory = [];
     this.replayBuffer = null;
 
@@ -456,6 +462,11 @@ export class AgyAdapter implements ProviderAdapter {
             description: str(c.description) ?? "",
             source: "extension" as const,
           }));
+        const canCompact = this.availableCommands.some((c) => c.name === "compact");
+        if (canCompact !== this.compactAdvertised) {
+          this.compactAdvertised = canCompact;
+          this.emit({ type: "capabilities", capabilities: { compact: canCompact } });
+        }
       }
       return;
     }
@@ -475,6 +486,7 @@ export class AgyAdapter implements ProviderAdapter {
     }
 
     if (kind === "current_mode_update") this.setModeCache(str(u.currentModeId));
+    if (this.compacting) return;
     const replay = this.replayBuffer !== null;
     const evs = this.mapper.onUpdate(u, { replay, model: this.modelRef() });
     if (replay) {
@@ -722,7 +734,48 @@ export class AgyAdapter implements ProviderAdapter {
   }
 
   async compact(): Promise<void> {
-    throw new AgentError("Antigravity can't compact from the chat.");
+    const proc = this.require();
+    const sessionId = this.requireSession();
+    if (!this.compactAdvertised) {
+      throw new AgentError("This Antigravity version does not advertise /compact.");
+    }
+    if (this.fresh) throw new AgentError("Nothing to compact yet.");
+    if (this.activePrompt) {
+      throw new AgentError("Antigravity is still working: wait until it is done, or press Esc, before compacting.");
+    }
+    const tokensBefore = this.contextUsed !== null && this.contextUsed > 0 ? this.contextUsed : undefined;
+    this.activePrompt = true;
+    this.compacting = true;
+    this.aborting = false;
+    this.mapper.reset();
+    const gen = this.promptGen;
+    this.emit({ type: "compaction", phase: "start", reason: "manual" });
+    try {
+      const res = await proc.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "/compact" }] }, 0);
+      if (this.proc !== proc || gen !== this.promptGen) return;
+      const aborted = this.aborting || mapStopReason(res?.stopReason) === "aborted";
+      this.activePrompt = false;
+      this.compacting = false;
+      this.aborting = false;
+      if (aborted) {
+        this.emit({ type: "compaction", phase: "end", outcome: "aborted" });
+        return;
+      }
+      const tokensAfter = this.contextUsed ?? undefined;
+      this.emit({
+        type: "compaction",
+        phase: "end",
+        outcome: "done",
+        ...(tokensBefore !== undefined ? { tokensBefore, ...(tokensAfter !== undefined ? { tokensAfter } : {}) } : {}),
+      });
+    } catch (err) {
+      if (this.proc !== proc || gen !== this.promptGen) return;
+      this.activePrompt = false;
+      this.compacting = false;
+      this.aborting = false;
+      if (err instanceof AgyRpcError && err.agentExited) return;
+      this.emit({ type: "compaction", phase: "end", outcome: "failed", error: errText(err) });
+    }
   }
 
   async newSession(): Promise<void> {

@@ -20,6 +20,7 @@ import { bindComposerKeys } from "./composer.js";
 import { bindCodeKeys } from "./codeview.js";
 import { bindShortcuts } from "./shortcuts.js";
 import { bindFindKeys } from "./findbar.js";
+import { modelPickerBindings } from "./modelpicker.js";
 import { PLATFORM } from "./platform.js";
 
 const AFTER_WRITE = [300, 1500]; // ms after the last write to keys.json: the installs
@@ -34,6 +35,7 @@ function install(cx) {
   bindShortcuts(cx);
   bindCodeKeys(cx);
   bindFindKeys(cx);
+  cx.bind_keys(modelPickerBindings());
 }
 
 // Each watching chat sees the write; the installs are no chat's, so one that

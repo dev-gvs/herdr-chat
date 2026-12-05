@@ -3,11 +3,15 @@ import { PiAdapter } from "./pi/adapter.ts";
 import { ClaudeAdapter } from "./claude/adapter.ts";
 import { CodexAdapter } from "./codex/adapter.ts";
 import { AgyAdapter } from "./agy/adapter.ts";
+import { OpenCodeAdapter } from "./opencode/adapter.ts";
+import { LocalAdapter } from "./local/adapter.ts";
 import { piTuiSession } from "./pi/tui.ts";
 import { claudeTuiSession } from "./claude/tui.ts";
 import { codexTuiSession } from "./codex/tui.ts";
 import { agyTuiSession } from "./agy/tui.ts";
-import type { ProviderAdapter, AdapterOptions } from "./types.ts";
+import { opencodeTuiSession } from "./opencode/tui.ts";
+import type { LocalModelConfig } from "../settings.ts";
+import type { ProviderAdapter, AdapterOptions, AdapterHost, AgentModel } from "./types.ts";
 import { processTable } from "../process.ts";
 import { tuiProcess, type TerminalView, type TuiFound, type TuiQuery, type TuiSession } from "./tui.ts";
 
@@ -29,6 +33,13 @@ export const PROVIDERS: Record<string, Factory> = {
   claude: { command: "claude", label: "Claude Code", create: (o) => new ClaudeAdapter(o), tuiSession: claudeTuiSession },
   codex: { command: "codex", label: "Codex", create: (o) => new CodexAdapter(o), tuiSession: codexTuiSession },
   agy: { command: "agy", label: "Antigravity", herdrApp: "antigravity", create: (o) => new AgyAdapter(o), tuiSession: agyTuiSession },
+  opencode: { command: "opencode", label: "OpenCode", create: (o) => new OpenCodeAdapter(o), tuiSession: opencodeTuiSession },
+  local: {
+    command: "local",
+    label: "Local",
+    create: () => { throw new Error("Local provider requires createLocalAdapter() with a LocalModelConfig"); },
+    tuiSession: () => { throw new Error("Continue as chat from a terminal isn't available for local profiles"); },
+  },
 };
 
 export function tuiSession(provider: string, q: TuiQuery): TuiSession {
@@ -59,9 +70,71 @@ export function providerNames(): string[] {
   return Object.keys(PROVIDERS);
 }
 
+export function providerLabel(provider: string): string {
+  return factory(provider).label;
+}
+
+/**
+ * The agent's models without a chat (the catalog of a new chat that has no agent yet): the adapter starts
+ * on a new session, lists its models and is stopped. Nothing is saved: every agent writes a session only at
+ * its first turn. Rejects when the agent exits or doesn't answer within `timeoutMs`.
+ */
+export async function probeModels(provider: string, opts: Omit<AdapterOptions, "command"> & { command?: string }, timeoutMs = 45_000): Promise<AgentModel[]> {
+  const adapter = createAdapter(provider, opts);
+  let fail!: (e: Error) => void;
+  const failed = new Promise<never>((_, reject) => (fail = reject));
+  failed.catch(() => {});
+  const host: AdapterHost = {
+    emit: (ev) => {
+      if (ev.type !== "exited") return;
+      const why = ev.spawnError ?? ev.stderrTail.trim().split("\n").pop() ?? "";
+      fail(new Error(`${providerLabel(provider)} exited${ev.code != null ? ` (code ${ev.code})` : ev.signal ? ` (${ev.signal})` : ""}${why ? `: ${why}` : ""}`));
+    },
+    log: opts.log,
+    running: false,
+    working: false,
+  };
+  const timer = setTimeout(() => fail(new Error(`${providerLabel(provider)} listed no models within ${Math.round(timeoutMs / 1000)} s`)), timeoutMs);
+  try {
+    return await Promise.race([adapter.start(null, host).then(() => adapter.listModels()), failed]);
+  } finally {
+    clearTimeout(timer);
+    await adapter.dispose().catch(() => adapter.kill());
+  }
+}
+
 /** The agent command: `--<provider> <cmd>`, else `HERDR_CHAT_<PROVIDER>`, else the provider's own CLI. */
 export function createAdapter(provider: string, opts: Omit<AdapterOptions, "command"> & { command?: string }): ProviderAdapter {
   const f = PROVIDERS[provider];
   if (!f) throw new Error(`Unknown provider "${provider}" (known: ${providerNames().join(", ")})`);
   return f.create({ ...opts, command: opts.command ?? process.env[`HERDR_CHAT_${provider.toUpperCase()}`] ?? f.command });
+}
+
+export function createLocalAdapter(opts: {
+  spec: LocalModelConfig;
+  allModels: LocalModelConfig[];
+  stateDir: string;
+  chatId: string;
+  cwd: string;
+  args: string[];
+  command?: string;
+  log: (msg: string) => void;
+}): LocalAdapter {
+  const extraArgs = [...opts.spec.args, ...opts.args];
+  if (opts.spec.harness === "claude" && opts.spec.model && !extraArgs.some((a) => a === "--model" || a.startsWith("--model="))) {
+    extraArgs.unshift("--model", opts.spec.model);
+  }
+  const inner = createAdapter(opts.spec.harness, {
+    cwd: opts.cwd,
+    args: extraArgs,
+    log: opts.log,
+    ...(opts.command ?? opts.spec.command ? { command: (opts.command ?? opts.spec.command)! } : {}),
+  });
+  return new LocalAdapter({
+    inner,
+    spec: opts.spec,
+    allModels: opts.allModels,
+    stateDir: opts.stateDir,
+    chatId: opts.chatId,
+  });
 }

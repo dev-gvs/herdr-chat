@@ -34,7 +34,20 @@ export async function readConfig() {
       tui: list(a.tui),
     };
   };
-  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, agent };
+  const localModels = Array.isArray(mine.local?.models)
+    ? mine.local.models
+        .filter((m) => m && typeof m === "object" && typeof m.id === "string" && m.id && typeof m.harness === "string" && m.harness)
+        .map((m) => ({
+          id: String(m.id),
+          name: typeof m.name === "string" && m.name ? m.name : String(m.id),
+          harness: String(m.harness),
+          reasoning: m.reasoning !== false,
+          ...(typeof m.icon === "string" && m.icon ? { icon: m.icon } : {}),
+          ...(Array.isArray(m.efforts) && m.efforts.length ? { efforts: m.efforts.map(String) } : {}),
+          ...(typeof m.defaultEffort === "string" && m.defaultEffort ? { defaultEffort: m.defaultEffort } : {}),
+        }))
+    : [];
+  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, agent, local: { models: localModels } };
 }
 
 export async function readRegistry(chat) {
@@ -95,10 +108,11 @@ const START_MAX = 60000;
 export class NotTaken extends Error {}
 
 export class Connection {
-  // opts: {chat, cwd, attachOnly (never start a host), place: () => ({space, tab}) | null (a host starts only once the chat's tab is known), session, hostEnv, handOver ({pid, model, thinking} | null), onRecord(rec, cx), onChange(cx), log}
+  // opts: {chat, cwd, provider (null: the registry's; none there either: undecided), attachOnly (never start a host), place: () => ({space, tab}) | null (a host starts only once the chat's tab is known), session, hostEnv, handOver ({pid, model, thinking} | null), onRecord(rec, cx), onChange(cx), log}
   constructor(opts) {
     this.o = opts;
-    this.status = "connecting"; // connecting | starting | connected | reconnecting | stopped | failed
+    // undecided: a new chat with no agent yet; its host starts once the person picks a model (choose).
+    this.status = "connecting"; // connecting | undecided | starting | connected | reconnecting | stopped | failed
     this.error = null;
     this.link = null;
     this.pending = new Map();
@@ -120,6 +134,26 @@ export class Connection {
     this.startFailed = false;
     this.autoStart = true;
     this.attempt = 0;
+  }
+
+  /**
+   * The chat's agent and the model it starts on ("provider/id", null: the agent's own default). The next
+   * host this connection starts runs it; a host already running is the caller's to end (main.js switchAgent).
+   */
+  choose(provider, model, { handoff = false, thinking = null } = {}) {
+    this.o.provider = provider;
+    this.o.model = model;
+    this.o.thinking = thinking;
+    this.o.chosen = true;
+    // A handoff's next host resumes that agent's own session in this chat (the registry's), if it has one.
+    if (handoff) {
+      this.o.session = null;
+      this.o.handOver = null;
+      this.o.handoff = true;
+    }
+    this.provider = provider;
+    this.restart();
+    this.wake = true;
   }
 
   /** The chat's host terminal (the registry's, as of the last connection attempt), while it runs; null otherwise. */
@@ -155,7 +189,10 @@ export class Connection {
         }
         this.failPending("disconnected");
         if (this.closed) return;
-        await cx.sleep(this.startingUp() ? 100 : BACKOFF[Math.min(this.attempt++, BACKOFF.length - 1)]);
+        // An undecided chat waits on the person: a pick (choose) ends the wait at once.
+        const ms = this.startingUp() ? 100 : BACKOFF[Math.min(this.attempt++, BACKOFF.length - 1)];
+        for (let t = 0; t < ms && !this.wake && !this.closed; t += 100) await cx.sleep(Math.min(100, ms - t));
+        this.wake = false;
       }
     });
     // Requests nobody answered within their time: fail them, keep the loop.
@@ -173,7 +210,7 @@ export class Connection {
   // First open of this chat, waiting for its tab or for the host just started to register: poll
   // fast, the wait is short and the backoff is for a host that is really down.
   startingUp() {
-    if (this.connects || this.closed) return false;
+    if (this.connects || this.closed || this.status === "undecided") return false;
     if (this.started) return Date.now() - this.started.at < 4000;
     return !this.o.attachOnly && this.autoStart && !this.startFailed && !this.o.place?.();
   }
@@ -259,6 +296,17 @@ export class Connection {
       this.set("stopped", "The chat's host stopped", cx);
       return;
     }
+    // The chat's agent: its props, else what the registry recorded (a reopened chat keeps it). An entry from
+    // before v3, or a session named without its agent, is Pi's. None of these: a new chat whose agent the
+    // person hasn't picked yet.
+    // A chat that moved between agents (registry `sessions`, protocol.md v3.14) is on the registry's agent, whatever
+    // its props say, until the person picks again (choose).
+    const moved = Boolean(entry?.sessions) && !this.o.chosen;
+    const provider = (moved ? entry.provider : null) || this.o.provider || entry?.provider || (entry || this.o.session ? DEFAULT_PROVIDER : null);
+    if (!provider) {
+      this.set("undecided", null, cx);
+      return;
+    }
     const place = this.o.place?.();
     if (!place) {
       this.set("connecting", "waiting for the chat's tab", cx);
@@ -267,8 +315,6 @@ export class Connection {
     const started = (this.started = { address: null, at: Date.now() });
     this.set("starting", null, cx);
     const cfg = await readConfig();
-    // The chat's agent: its props, else what the registry recorded (a reopened chat keeps it).
-    const provider = this.o.provider ?? entry?.provider ?? DEFAULT_PROVIDER;
     this.provider = provider;
     const host = cfg.host;
     const agent = cfg.agent(provider);
@@ -280,7 +326,8 @@ export class Connection {
     }
     const env = { ...agent.env, ...(this.o.hostEnv ?? {}) };
     if (cfg.node) env.HERDR_CHAT_NODE = cfg.node;
-    const session = this.o.session ?? entry?.sessionFile ?? null;
+    // The registry's session is its agent's: another agent (picked before the first message) starts anew.
+    const session = (moved ? null : this.o.session) ?? ((entry?.provider ?? DEFAULT_PROVIDER) === provider ? entry?.sessionFile ?? null : entry?.sessions?.[provider] ?? null);
     const args = [
       // No --name: the registry and the herdr-chat.chat label identify it, and
       // Herdr's toasts then show the title the host sets (OSC 0). No herdr.*
@@ -291,9 +338,13 @@ export class Connection {
       "--label", `herdr-chat.chat=${this.o.chat}`, "--label", "herdr-chat.role=host",
       "--", ...hostArgv(cfg, host, Object.entries(env).map(([k, v]) => `${k}=${v}`)), "serve", "--chat", this.o.chat, "--cwd", this.o.cwd, "--state-dir", stateDir(), "--app-home", appHome(), "--provider", provider,
       ...(session ? ["--session", session] : []),
+      // The model picked in the empty chat (choose): the host applies it to a chat with no session yet.
+      // A handoff's pick too: the host applies it only while the handoff is pending.
+      ...(this.o.model && (!session || this.o.handoff) ? ["--model", this.o.model] : []),
+      ...(this.o.thinking && (!session || this.o.handoff) ? ["--thinking", this.o.thinking] : []),
       // A Pi TUI this chat takes over: the host waits for its pid, then uses its model and
       // thinking (only while that pid lives: a later restart of the chat ignores them).
-      ...(session && this.o.handOver?.pid ? ["--after-pid", String(this.o.handOver.pid),
+      ...(session && this.o.handOver?.pid && !this.o.handoff ? ["--after-pid", String(this.o.handOver.pid),
         ...(this.o.handOver.model ? ["--model", this.o.handOver.model] : []),
         ...(this.o.handOver.thinking ? ["--thinking", this.o.handOver.thinking] : [])] : []),
       // The agent's command and arguments (readConfig).

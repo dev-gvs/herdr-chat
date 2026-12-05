@@ -12,7 +12,7 @@ import type { DocumentBlock } from "../documents.ts";
 export type { ToolDetail, UserSource, StopReason, Usage, PlanStep };
 
 /** Provider ids. The core treats this as an opaque string; these are the known ones. */
-export type ProviderId = "pi" | "claude" | "codex" | "agy" | (string & {});
+export type ProviderId = "pi" | "claude" | "codex" | "agy" | "opencode" | "local" | (string & {});
 
 /** Base64 image content, as it arrives from the agent. The core saves it to a file. */
 export type ImageBlock = { data: string; mimeType: string };
@@ -33,7 +33,7 @@ export type SkillRef = { name: string; command: string; path?: string; body?: st
  */
 export type SkillLead = { skills: SkillRef[]; rest: string };
 
-export type ModelInfo = { provider: string; id: string; name: string; reasoning: boolean; contextWindow: number | null; input: string[] };
+export type ModelInfo = { provider: string; id: string; name: string; reasoning: boolean; contextWindow: number | null; input: string[]; icon?: string };
 
 export type PermissionMode = { id: string; label: string; description?: string };
 
@@ -280,7 +280,7 @@ export type Prompt = { id: string; text: string; lead?: SkillLead; images: Image
 export type Disposition = "started" | "handled" | "queued" | (string & {});
 
 export type AgentCommand = { name: string; description: string; source: "extension" | "prompt" | "skill" };
-export type AgentModel = { provider: string; id: string; name: string; reasoning: boolean; enabled: boolean };
+export type AgentModel = { provider: string; id: string; name: string; reasoning: boolean; enabled: boolean; icon?: string; efforts?: string[]; defaultEffort?: string };
 /**
  * A saved session. `cwd`: the folder it ran in (null when the agent doesn't say);
  * `messageCount`: null when the agent's list doesn't count them (Codex).
@@ -399,6 +399,10 @@ export interface ProviderAdapter {
    * this folder's for `cwd`, by `SessionInfo.cwd` (a Pi --session-dir holds every folder's).
    */
   readonly sessions: SessionSource;
+  /**
+   * The models the person can pick. Works right after `start(null)`, before any turn: the catalog probe
+   * (index.ts `probeModels`) starts the agent only that far, for a new chat that has no agent yet.
+   */
   listModels(): Promise<AgentModel[]>;
   /** Optional: asks the agent for the account's usage limits now; they arrive as a `usage_limits` event. */
   refreshLimits?(): Promise<void>;
@@ -465,6 +469,13 @@ export interface ProviderAdapter {
    * text for the composer. Emits the `session` events, like `switchSession`.
    */
   fork?(point: string): Promise<{ text: string }>;
+  /**
+   * Optional, with `fork`: the session as it was before that message, for a rewind (protocol.md v3.15).
+   * An agent that can cut its own session back in place does so here; without it the chat rewinds with
+   * `fork`, and an agent with neither starts a new session that carries the kept conversation as a
+   * portable handoff.
+   */
+  rewind?(point: string): Promise<{ text: string }>;
 }
 
 /** A message the session can be forked before: the agent's id for it, and its text as typed. */

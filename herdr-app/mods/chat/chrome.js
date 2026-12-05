@@ -5,11 +5,11 @@
 // Extension-agnostic: statuses and widgets are shown by key, as sent.
 
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex, Popover } from "gpui-base";
-import { MOD, alpha, icon, providerIcon, spans, spansText, unwrapHc } from "./util.js";
-import { withKey } from "./shortcuts.js";
+import { v_flex, h_flex, Popover, Popup } from "gpui-base";
+import { MOD, alpha, icon, modelIcon, providerIcon, spans, spansText, unwrapHc } from "./util.js";
 import { planProgress, planSteps } from "./cards.js";
 import { limitsChip } from "./limits.js";
+import { levelLabel } from "./modelpicker.js";
 
 const STATUS_MAX = 28;
 const STATUS_W = (text) => Math.min(STATUS_MAX, [...text].length) * 6.3 + 18;
@@ -56,26 +56,28 @@ export function footerControls(v, t, { width }) {
   const drawn = []; // the chips drawn, by name (the dump: footerChips)
   const tiny = tier === "xs";
   const left = [];
-  const name = s.model?.name ?? s.model?.id ?? "Model";
+  // T3 Code's model trigger (ProviderModelPicker on a ComposerControl): the agent's mark, the model, the effort
+  // level after it in muted text. No agent yet (a new chat): "Choose model" alone. The picker opens above it.
+  const undecided = v.undecided();
+  const name = undecided ? "Choose model" : s.model?.name ?? s.model?.id ?? "Model";
   const provider = v.providerId();
   const small = tiny || tier === "sm";
-  const chevron = () => (small ? div() : icon("chevron-down", 11).text_color(t.dim));
-  const modelTip = withKey(`${v.providerName()}${s.model ? ` · ${name} (${s.model.provider}/${s.model.id})` : ""} · /model`, "model");
-  const thinkingChip = caps?.thinkingLevels?.length > 0;
-  const level = s.thinking ?? "default";
-  const modelChip = chipEl("chip-model", t, { tip: modelTip, onClick: (_e, cx) => v.control("chip:model", cx) }).when(tiny, (e) => e.px(6))
-    .when(thinkingChip, (e) => e.pr(3).rounded_r(0))
-    .child(providerIcon(provider, 13))
-    .when(!tiny, (e) => e.child(div().max_w(tier === "sm" ? 72 : tier === "md" ? 120 : 180).truncate().child(tier === "sm" ? shortModel(name) : name)));
+  const effort = !undecided && caps?.thinkingLevels?.length > 0;
+  const open = v.picker?.kind === "model";
+  let trigger = h_flex().id("chip-model").h(28).px(tiny ? 6 : 8).gap(6).items_center().flex_none().rounded(8).cursor_pointer()
+    .text_size(14).font_medium().text_color(open ? t.foreground : alpha(t.foreground, 0.8))
+    .hover((x) => x.bg(t.hover).text_color(t.foreground))
+    .on_click((_e, cx) => v.control("chip:model", cx))
+    .when(!undecided, (e) => e.child(s.model?.icon ? modelIcon(s.model.icon, provider, 16) : providerIcon(provider, 16)))
+    // The effort sits a word space after the name (T3's -ms-0.5 on the trigger's 6 px gap).
+    .when(!tiny || undecided, (e) => e.child(h_flex().flex_none().gap(4).items_center()
+      .child(div().flex_none().max_w(tier === "sm" ? 72 : tier === "md" ? 120 : 224).truncate().child(tier === "sm" ? shortModel(name) : name))
+      .when(effort, (x) => x.child(div().id("chip-thinking").flex_none().max_w(96).truncate().text_color(t.muted).child(levelLabel(s.thinking ?? "default"))))));
+  if (open) trigger = trigger.bg(t.hover);
   drawn.push("model");
-  if (thinkingChip) {
-    const effortChip = chipEl("chip-thinking", t, { tip: withKey(withKey(`Thinking level: ${level} · /thinking`, "effort"), "cycleEffort"), onClick: (_e, cx) => v.control("chip:thinking", cx) })
-      .pl(3).rounded_l(0).text_color(t.dim)
-      .when(tiny, (e) => e.child(icon("sparkles", 12.5))).when(!tiny, (e) => e.child(level === "default" ? "Default" : level[0].toUpperCase() + level.slice(1)))
-      .child(chevron());
-    left.push(h_flex().flex_none().items_center().child(modelChip).child(effortChip));
-    drawn.push("thinking");
-  } else left.push(modelChip.child(chevron()));
+  if (effort) drawn.push("thinking");
+  left.push(open ? Popup.new("model-picker-anchor", trigger).flex_none().anchor("bottom_left")
+    .content(div().pb(4).child(v.picker.view(t, (a, cx) => v.action(a, cx), { width: v.colW(), onOutside: (cx) => v.outside(cx) }))) : trigger);
   const u = s.usage;
   const usage = [];
   if (u && (u.percent != null || u.contextTokens != null)) {
@@ -93,7 +95,7 @@ export function footerControls(v, t, { width }) {
   }
   v.footerChips = drawn;
   // Statuses: as many chips as fit, then "+N".
-  const leftW = 20 + Math.min(name.length * 6.8, tier === "md" ? 120 : 180) + 46 + (thinkingChip ? 80 : 0) + (u ? (small ? 70 : 100) : 0);
+  const leftW = 28 + Math.min(name.length * 7.6, tier === "md" ? 120 : 224) + (effort ? 60 : 0) + (u ? (small ? 70 : 100) : 0);
   let room = tier === "xs" || tier === "sm" ? 0 : Math.max(0, width - leftW - 40);
   const list = caps?.extensionUi === false ? [] : v.visibleStatuses();
   const shown = [];

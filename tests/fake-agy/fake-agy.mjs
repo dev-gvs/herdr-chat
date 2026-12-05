@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Minimal fake `agy acp` stdio JSON-RPC 2.0 server for unit/integration tests.
 import readline from "node:readline";
+import { appendFileSync } from "node:fs";
 
 const rl = readline.createInterface({ input: process.stdin });
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");
@@ -13,6 +14,7 @@ let activeSessionId = null;
 let activeToolCallId = null;
 let activeTimer = null;
 let pendingPermission = null;
+let newSessions = 0;
 
 function configOptions() {
   const opts = [
@@ -145,14 +147,15 @@ rl.on("line", (line) => {
       break;
 
     case "session/new": {
-      const sid = "sess-new-1";
+      const sid = `sess-new-${++newSessions}`;
       send({ jsonrpc: "2.0", id: msg.id, result: sessionResult(sid) });
+      const commands = [{ name: "plan", description: "Plan carefully" }];
+      if (process.env.FAKE_AGY_NO_COMPACT !== "1") {
+        commands.push({ name: "compact", description: "Compact context" });
+      }
       update(sid, {
         sessionUpdate: "available_commands_update",
-        availableCommands: [
-          { name: "plan", description: "Plan carefully" },
-          { name: "compact", description: "Compact context" },
-        ],
+        availableCommands: commands,
       });
       update(sid, { sessionUpdate: "usage_update", used: 0, size: 1048576 });
       break;
@@ -249,6 +252,7 @@ rl.on("line", (line) => {
     case "session/prompt": {
       const sid = msg.params?.sessionId;
       const text = (msg.params?.prompt ?? []).find((b) => b.type === "text")?.text ?? "";
+      if (process.env.FAKE_AGY_LOG) appendFileSync(process.env.FAKE_AGY_LOG, JSON.stringify({ sessionId: sid, text }) + "\n");
       // One prompt per session at a time (ACP): a second one while a turn runs is refused.
       if (activePromptId !== null) {
         send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "a prompt is already running for this session" } });
@@ -257,6 +261,14 @@ rl.on("line", (line) => {
       activeSessionId = sid;
       activeToolCallId = null;
       activePromptId = msg.id;
+
+      if (text === "/compact") {
+        update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Compacted checkpoint." } });
+        update(sid, { sessionUpdate: "usage_update", used: 400, size: 1048576 });
+        activePromptId = null;
+        send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+        break;
+      }
 
       if (text.includes("SLOW") && !text.includes("ASK_PERM")) {
         if (text.includes("STREAM_SLOW")) {

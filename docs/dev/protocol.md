@@ -463,7 +463,7 @@ ToolDetail +=
 
 ### The launcher and the registry
 
-- Chat props become `{chat, cwd, provider}`, default `pi`. The host is started as `serve --provider <p>`.
+- Chat props become `{chat, cwd, provider}`. The host is started as `serve --provider <p>`. With no `provider` and no registry entry the chat has no agent until a model is picked (v3.13); a registry entry without `provider` (before v3) is `pi`.
 - The registry records `provider`.
 - OSC 7501 reports `app=<provider>`.
 - The TUI hand-off argv comes from the adapter: `pi --session <f>`, `claude --resume <id>`, `codex resume <threadId>`.
@@ -881,6 +881,101 @@ type WireImage = MediaFile & {
 - **Streaming.** An image is matched only once its syntax closes, so a half-written URL stays text. A source not in the cache is `loading`; when it settles the host re-sends the item (an upsert) with the image `ready` or `error`. A source in the cache is `ready` in the first record that has it.
 - **The mod** (`mdimages.js`, `mdtree.js`, visual-v2.md §3): sizes, frames and states as T3 Code's; a click opens the viewer with the answer's drawn images as a gallery (← →), in reading order. A linked image whose link is an image is in the gallery with `target`'s file (its own until that is ready) and a click opens it there; another linked image is left out and a click opens its link. A right press opens the image's menu (`mediamenu.js`, in the viewer too).
 - **Agents are told.** Each agent's system prompt gets one sentence (`host/providers/instructions.ts`): images render inline from Markdown image syntax with an absolute path or an http(s) URL, in these formats; video and audio don't. Claude Code: `--append-system-prompt`, after the user's own (`--append-system-prompt` or `-file` in `claude.args`, merged into one flag). Codex: `developerInstructions` on `thread/start` and `thread/resume`, after the user's own `developer_instructions` (read with `config/read`), since a thread's own replace the config's. Pi: nothing (providers.md "What the agent is told").
+
+## v3.13 (fork): a new chat picks its agent (additive)
+
+A new chat opens with no agent, and its composer's model picker lists every installed agent's models, by
+agent (T3 Code's ProviderModelPicker on a draft thread). Picking one starts that agent's host on that model.
+
+- **Props.** `provider` unset or `""`, and no registry entry for the chat: no agent yet. No host is started and
+  the registry isn't written until the pick. The mod's connection is `undecided` meanwhile; a send opens the
+  picker and keeps the draft. `props.prompt` waits for the pick too.
+- **Model catalogs.** `<stateDir>/models/<provider>.json`, written atomically:
+
+  ```ts
+  { v: 1, provider: string, name: string,   // the agent: "agy", "Antigravity"
+    models: { provider, id, name, reasoning, enabled }[],   // as the `models` op answers
+    at: number,                              // epoch ms of the last probe
+    error: string | null }                   // why it failed; `models` is then the last list that worked
+  ```
+
+  `herdr-chat-host models --provider <p> --cwd <dir> --state-dir <dir> [--app-home <dir>] [--<p> <cmd>] [-- <agent args>]`
+  writes one: it applies the agent's `envCommand`, starts the adapter on a new session, lists the models,
+  stops it, prints the catalog as JSON and exits 0 (2 when the agent couldn't list them; the log is
+  `<stateDir>/logs/models-<p>.log`). Nothing is saved: every agent writes a session at its first turn. A
+  running host also writes its own agent's catalog whenever the `models` op lists them.
+- **The mod** (`catalog.js`): an undecided chat reads the installed agents' catalogs (`config.json`'s agents
+  with a command) and probes, in the background, each agent whose catalog is over 5 minutes old (one probe per
+  agent at a time). The picker opens on the files and takes each new list as it comes. An agent with no list
+  yet (its first probe, or one that failed) is one row: picked, it starts on its own default model.
+- **The pick.** `serve --model <provider/id>` applies the model once the agent is up, on a chat with no
+  session (with `--after-pid`, the TUI's as before). A restart of a chat that has a session ignores it.
+- **Before the first message.** Until something is said (the chat's empty state), the chat's own agent's model
+  is set with `set_model`; another agent's host replaces the running one (`replaceHost`), and its registry
+  entry's session (the old agent's) isn't passed on. After the first message another agent is a portable
+  handoff (v3.14).
+
+## v3.14 (fork): portable handoffs (additive)
+
+A chat moves to another agent mid-conversation (T3 Code's portable handoffs,
+`docs/user/portable-handoffs.md` there): the picker lists every installed agent's models after the first
+message too, and another agent's model starts that agent's host in the same chat. The new agent's first
+prompt carries a budgeted, attributed selection of the conversation so far (`host/portable.ts`).
+
+### Ops
+
+| op | args | data | notes |
+|---|---|---|---|
+| `switch_agent` (fork) | `provider` | `{handoff: boolean}` | refused while a run is active, for the chat's own agent, and in a chat the host can't move. This agent's part of the timeline becomes a segment (below) and the registry names `provider` and each agent's session (`sessions`); the client then replaces the host (`shutdown`) and starts `provider`'s. `handoff: false`: nothing was said yet, a plain replacement |
+
+### Segments (`<stateDir>/segments/<chat>.json`, the host's own)
+
+`{v: 1, segments: [{provider, name, model: Selection | null, skip, items: Item[]}], current: {provider, skip}, pending: {full} | null}`.
+Each segment is one earlier agent's part of the timeline, frozen when the chat left it (item ids prefixed
+`s<n>-`, images copied to `<stateDir>/segments/<chat>/`). A host shows the segments, then its own agent's
+history from where that agent joined: `skip` is how many top-level user messages its session held before
+(set at the first history load after the switch), so a resumed session's earlier turns, which a segment
+already holds, aren't shown twice. Going back to the last segment's agent with nothing said since pops that
+segment: the agent resumes as it was, no handoff. `/new`, `/resume` of another session and `/fork` remove
+the file (the chat is that session alone). A host started on another agent than `current` (the chat's
+props) takes the handoff itself.
+
+### The handoff
+
+- **When.** The first prompt after the switch (`pending`), not a slash command (a skill message is fine),
+  not mid-run. Delivered once the agent takes it; refused or failed, the next prompt carries it.
+- **What.** For an agent new to the chat, every segment; for one coming back, the segments since its own
+  last one. User and assistant messages (an interrupted answer as `status=interrupted`), command outcomes
+  (`Command:`, `Exit code:`, the last 2,000 characters of output), file changes (paths), errors and proposed
+  plans. Not reasoning, raw tool state, attachments or sub-agents' items. Each item is attributed:
+  `[Historical <role>; <kind>; agent=<name>; item=<id>; status=<status>]`.
+- **Budget** (T3's `handoffBudget`). `HERDR_CHAT_HANDOFF_TOKEN_CAP` (default 16,000, 1,024–64,000); the
+  history gets at most `min(64,000, cap × 4)` bytes and at most the room left in the target session: its
+  window (the model's `contextWindow`, else 128,000) minus what it holds (`usage.contextTokens`; unknown for
+  a fresh session), minus the prompt (one token per UTF-8 byte, 8,192 per image, 4,096 per PDF), minus a
+  reserve for the work (16,000, or a quarter of the window when the use is unknown; at most half). Whole
+  items only, in T3's order: the newest user message, the newest answer, the original request, the newest
+  activity, then the conversation newest first, then the rest; shown oldest first. The prompt is never
+  shortened.
+- **Fresh session.** A resumed session with less than 4,096 bytes of room starts a new session of that agent
+  (`newSession`), and the handoff then carries every segment; a notice says so.
+- **On the wire to the agent.** `<herdr_handoff version="1">`, the coverage lines, the items, then
+  `</herdr_handoff>` and a blank line before the prompt as typed (after a skill's `/command`s). The host
+  strips it from user messages wherever it shows them (the live echo, history, `/fork`'s texts), so the
+  item, the transcript and `find` see only what the person wrote.
+
+### Items, the registry, the client
+
+- `modelSwitch.from`/`to` gain `agent` and `agentName` (from the host's `provider`/`providerName`). The
+  first message to an agent after a handoff has a `modelSwitch` whose agents differ: the mod's divider reads
+  "Claude Code → Antigravity" (`switchrow.js`). History's model dividers aren't computed across it.
+- The registry's `sessions: {<provider>: sessionFile | null}`: each agent's own session in this chat. While
+  it is there the registry's `provider` is the chat's agent over its props (`connection.js`), and a host on
+  `provider` resumes `sessions[provider]`. `serve --model` also applies while a handoff is pending.
+- The mod (`main.js` `handOff`): another agent's model picked in a chat with messages sends `switch_agent`,
+  then replaces the host with that agent's (`Connection.choose(agent, model, {handoff: true})`), keeping the
+  timeline on screen until the new host's snapshot (v3.9's `historyPending`). Refused while the agent works.
+  Only a sub-agent's chat keeps its agent (its parent drives the session): its picker shows the others dimmed.
 
 ## v3.9: a restart keeps the conversation (additive)
 

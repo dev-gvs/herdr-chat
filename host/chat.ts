@@ -27,13 +27,16 @@ import type { Attachments, PdfFile } from "./attachments.ts";
 import type { ImageFile } from "./imagesize.ts";
 import { Renderer, diffLines, warmRender } from "./render.ts";
 import { MediaCache } from "./media.ts";
+import { nextCatalog, writeCatalog } from "./catalog.ts";
 import { presentTool, prettyArgs } from "./tools.ts";
 import { findInItems } from "./find.ts";
 import type { FindResult } from "./find.ts";
 import { AgentError } from "./providers/types.ts";
 import { LimitKeeper, RESUME_TEXT, type UsageLimits, type LimitStop } from "./limits.ts";
 import { selectionOf, switchBetween, historySwitches, type Selection } from "./modelswitch.ts";
+import { MIN_ROOM, budget, coverage, envelope, hasHandoff, historical, room, selectHistory, stripHandoff, tokenCap, type Segment, type Segments } from "./portable.ts";
 import { savePlanToWorkspace, downloadPlan } from "./proposedplan.ts";
+import { Checkpoints, type CheckpointsState, type FileChange, type Snap } from "./checkpoints.ts";
 import type {
   ProviderAdapter, AdapterHost, NormalizedEvent, EventOf, Capabilities, Ask, AskAnswer, ModelInfo, PermissionChoice, Question, AgentModel, ForkPoint,
   BackgroundTask,
@@ -110,6 +113,8 @@ export type ChatState = {
    * that already shows the conversation (a restarted host) keeps it until this clears.
    */
   historyPending: boolean;
+  /** Whether a rewind can put the files back (checkpoints.ts); `reason` says why not. */
+  checkpoints: CheckpointsState;
 };
 
 /** A background task as the wire carries it: `item` is the tool card that started it. */
@@ -165,6 +170,10 @@ export type ChatOptions = {
    */
   afterPid?: number | null;
   log: (msg: string) => void;
+  /** The earlier agents' parts of this chat (portable.ts); null: the chat can't switch agents. */
+  segments?: Segments | null;
+  /** switch_agent moved the chat to `provider`: the registry names it and each agent's session. */
+  onSwitchAgent?: (provider: string) => void;
   onSessionFile?: (file: string | null) => void;
   onVersion?: (v: string | null) => void;
   onShutdown?: () => void;
@@ -181,8 +190,19 @@ type Held = { id: string; text: string; images: string[]; from?: string };
 const NO_QUEUE: EventOf<"queue_changed"> = { type: "queue_changed", steering: [], followUp: [] };
 /** Unconfirmed messages kept: one whose echo never comes (aborted before its turn started) is dropped after this many newer ones. */
 const MAX_UNCONFIRMED = 100;
+/** Files and outside edits a rewind's confirmation lists by name, at most. */
+const REWIND_LIST = 30;
 
 type Rec = Record<string, any>;
+
+function segmentSelection(s: Segment): Selection {
+  return { ...(s.model ?? { model: "", name: s.name, thinking: null }), agent: s.provider, agentName: s.name };
+}
+
+function oneLine(text: string): string {
+  const s = text.replace(/\s+/g, " ").trim();
+  return s.length > 60 ? `${s.slice(0, 59)}…` : s;
+}
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -242,6 +262,10 @@ export class Chat {
   private limitKeeper: LimitKeeper;
   /** What the last run started with: the next user message's divider measures from it (modelswitch.ts). */
   private lastSelection: Selection | null = null;
+  /** The items that came from earlier agents' segments: not this agent's part of the chat. */
+  private frozenIds = new Set<string>();
+  /** The folder's snapshot before each run (checkpoints.ts), for rewinds. */
+  checkpoints: Checkpoints;
 
   constructor(opts: ChatOptions) {
     this.opts = opts;
@@ -262,7 +286,9 @@ export class Chat {
       provider: this.adapter.id, providerName: this.adapter.name, capabilities: structuredClone(this.adapter.capabilities), permissionMode: null,
       // Until start() knows the session: a client may connect before it runs (main.ts listens first).
       handoff: null, conflict: null, git: null, background: [], limits: null, limitStop: null, historyPending: true,
+      checkpoints: { available: false, reason: null },
     };
+    this.checkpoints = new Checkpoints({ cwd: opts.cwd, chat: opts.chat, stateDir: opts.stateDir ?? null, log: opts.log });
     this.limitKeeper = new LimitKeeper({
       set: (patch) => this.set(patch),
       resume: () => void this.send({ text: RESUME_TEXT }).catch((e) => this.notice("error", `Could not resume: ${errText(e)}`)),
@@ -385,6 +411,7 @@ export class Chat {
     const old = this.timeline;
     historySwitches(t.items);
     this.lastSelection = selectionOf(this.state);
+    this.markCheckpoints(t);
     this.timeline = t;
     Object.assign(this.state, state);
     t.dirty.clear();
@@ -608,23 +635,60 @@ export class Chat {
         this.replaceTimeline(this.timeline, { historyPending: false });
         this.notice("warning", `Could not load the session history: ${errText(e)}`);
       }
-    } else if (this.state.historyPending) this.set({ historyPending: false });
+    } else if (this.opts.segments?.active) this.loadHistory([]);
+    else if (this.state.historyPending) this.set({ historyPending: false });
     if (info.streaming && !this.runActive) {
       this.runActive = true;
       this.adapter.watchRun?.();
     }
     if (this.state.phase === "starting") this.set({ phase: this.runActive || info.streaming ? "working" : "idle" });
     this.readyResolve?.();
+    void this.checkpoints.probe().then((c) => {
+      if (gen !== this.generation) return;
+      this.set({ checkpoints: c });
+      // What the files are when the chat opens: edits from here to the next run are the person's.
+      if (c.available && !this.runActive) void this.checkpoints.capture("end");
+    });
   }
 
-  /** History's user messages with their skills split off, as live ones are. */
+  /** History's user messages with their skills split off, as live ones are, and without a handoff's envelope. */
   private historyWithSkills(events: NormalizedEvent[]): NormalizedEvent[] {
-    return events.map((ev) => (ev.type === "user_message" ? { ...ev, ...this.withSkills(ev.text, ev.skills) } : ev));
+    return events.map((ev) => (ev.type === "user_message" ? { ...ev, ...this.withSkills(stripHandoff(ev.text), ev.skills) } : ev));
+  }
+
+  /**
+   * A chat that moved between agents: the earlier agents' segments, then this agent's own part of its
+   * history (what its session held before it joined, or before it left last time, is in the segments).
+   */
+  private withSegments(t: Timeline): void {
+    this.frozenIds.clear();
+    const seg = this.opts.segments;
+    const d = seg?.data;
+    if (!seg || !d?.segments.length) return;
+    const users = t.items.filter((i) => i.kind === "user" && !i.parent);
+    if (d.current.skip === null) {
+      d.current.skip = users.length;
+      seg.save();
+    }
+    const skip = d.current.skip;
+    const cut = skip === 0 ? 0 : users[skip] ? t.items.indexOf(users[skip]!) : t.items.length;
+    const own = t.items.slice(cut);
+    const head = d.segments.flatMap((s) => structuredClone(s.items));
+    const first = own.find((i): i is Item & { kind: "user" } => i.kind === "user" && !i.parent);
+    if (first) first.modelSwitch = { from: segmentSelection(d.segments.at(-1)!), to: this.agentSelection() };
+    t.items = [...head, ...own];
+    t.byId = new Map(t.items.map((i) => [i.id, i]));
+    for (const it of head) this.frozenIds.add(it.id);
+  }
+
+  private agentSelection(): Selection {
+    return selectionOf(this.state) ?? { model: "", name: this.agent, thinking: null, agent: this.adapter.id, agentName: this.agent };
   }
 
   private loadHistory(events: NormalizedEvent[]): void {
     const t = this.newTimeline();
     t.load(this.historyWithSkills(events));
+    this.withSegments(t);
     // Keep what arrived during startup (extension notices) after the history.
     const keep = this.timeline.items.filter((i) => i.kind === "notice");
     for (const it of keep) {
@@ -709,6 +773,7 @@ export class Chat {
   // ---------------------------------------------------------------- events
 
   private onEvent(ev: NormalizedEvent): void {
+    if (ev.type === "user_message" && hasHandoff(ev.text)) ev = { ...ev, text: stripHandoff(ev.text) };
     switch (ev.type) {
       case "heartbeat":
         this.activity++;
@@ -970,6 +1035,8 @@ export class Chat {
       this.timeline.autonomous = true;
       this.autonomousCause = null;
       this.autonomousNotice = this.timeline.addNotice("info", "host", `${this.agent} started a run on its own.`).id;
+      // Already under way: a boundary, so its edits aren't counted as the person's.
+      if (this.state.checkpoints.available) void this.checkpoints.capture("run");
     }
     this.set({ phase: "working" });
     this.terminalState("working");
@@ -1026,6 +1093,7 @@ export class Chat {
     this.clearCommandHint();
     this.refreshStats();
     this.git.refresh(); // a repo the run made, or a switch the watcher missed
+    if (wasRun && this.state.checkpoints.available) void this.checkpoints.capture("end");
     this.schedule();
     this.limitKeeper.runSettled(stopped);
     // Stopped (from elsewhere: our own abort took them already) or failed: the follow-ups wait in the composer.
@@ -1278,8 +1346,10 @@ export class Chat {
         }
       }, COMMAND_HINT_MS);
     }
+    let snap: Snap | null = null;
     const undo = () => {
       this.unconfirmed.delete(id);
+      if (snap) this.checkpoints.forget(snap.seq);
       if (sent.item && this.timeline.remove(sent.item)) this.schedule();
       if (counted && this.expectRun > 0 && !this.runActive) {
         this.expectRun--;
@@ -1289,7 +1359,29 @@ export class Chat {
         }
       }
     };
-    const reply = agent.prompt({ id, text: message, ...(lead ? { lead } : {}), images, ...(pdfs.blocks.length ? { documents: pdfs.blocks } : {}), mode, busy: working }).then((d) => {
+    // Before the agent can touch a file: the folder as this message found it, for a rewind to here.
+    const shown = sent.item ? this.timeline.get(sent.item) : undefined;
+    if (shown?.kind === "user") {
+      snap = await this.checkpoints.capture("turn", { n: this.timeline.items.filter((i) => i.kind === "user" && !i.parent).indexOf(shown), text: shown.text });
+      shown.checkpoint = snap.seq;
+      this.timeline.touch(shown.id);
+      this.schedule();
+    }
+    // A portable handoff rides on the first message after the switch; the item shows only what was typed.
+    let wire = message;
+    let wireLead = lead;
+    const carried = !working && (!isCommand || lead) ? await this.handoffContext(message, images.length, pdfs.blocks.length).catch((e) => {
+      this.opts.log(`handoff context: ${errText(e)}`);
+      return null;
+    }) : null;
+    if (carried) {
+      if (lead) {
+        wireLead = { ...lead, rest: carried + lead.rest };
+        wire = typedText(wireLead.rest, lead.skills);
+      } else wire = carried + message;
+    }
+    const reply = agent.prompt({ id, text: wire, ...(wireLead ? { lead: wireLead } : {}), images, ...(pdfs.blocks.length ? { documents: pdfs.blocks } : {}), mode, busy: working }).then((d) => {
+      if (carried && d.disposition !== "handled") this.handoffDelivered();
       if (isCommand) this.clearCommandHint();
       if (d.disposition === "handled") {
         undo();
@@ -1434,10 +1526,87 @@ export class Chat {
   /** A top-level message that starts a run: a divider when the model or effort changed since the last one (T3 Code's modelSwitch). */
   private markSwitch(item: Item & { kind: "user" }): void {
     const sel = selectionOf(this.state);
-    const earlier = this.timeline.items.some((i) => i.kind === "user" && !i.parent && i.id !== item.id);
-    const sw = earlier ? switchBetween(this.lastSelection, sel) : null;
+    const isEarlier = (i: Item) => i.kind === "user" && !i.parent && i.id !== item.id;
+    const earlier = this.timeline.items.some(isEarlier);
+    const own = this.timeline.items.some((i) => isEarlier(i) && !this.frozenIds.has(i.id));
+    const last = this.opts.segments?.data?.segments.at(-1);
+    // The first message to this agent after a handoff: the divider names both agents.
+    const sw = !own && last ? { from: segmentSelection(last), to: this.agentSelection() } : earlier ? switchBetween(this.lastSelection, sel) : null;
     if (sw) item.modelSwitch = sw;
     this.lastSelection = sel;
+  }
+
+  /**
+   * The envelope for the first message after a switch (portable.ts): what happened since this agent last
+   * took part (all of it for an agent new to the chat), within the budget. A resumed session too full for
+   * it starts fresh and takes the whole selection. Null: nothing to carry.
+   */
+  private async handoffContext(message: string, images: number, documents: number): Promise<string | null> {
+    const seg = this.opts.segments;
+    const d = seg?.data;
+    if (!seg || !d?.pending || !d.segments.length) return null;
+    const me = this.adapter.id;
+    const lastOwn = d.segments.findLastIndex((s) => s.provider === me);
+    let full = d.pending.full || lastOwn < 0;
+    const cap = tokenCap();
+    const window = this.state.model?.contextWindow ?? this.state.usage?.contextWindow ?? null;
+    let space = room({ userText: message, images, documents, window, native: full ? null : this.state.usage?.contextTokens ?? null });
+    if (!full && this.state.sessionFile && space < MIN_ROOM) {
+      await this.requireAgent().newSession();
+      d.pending = { full: true };
+      d.current.skip = 0;
+      seg.save();
+      full = true;
+      space = room({ userText: message, images, documents, window, native: null });
+      this.notice("info", `${this.agent}'s session had no room for what happened since its last turn: it starts a fresh session with the conversation so far.`);
+    }
+    const from = full ? d.segments : d.segments.slice(lastOwn + 1);
+    const messages = from.flatMap((s) => historical(s.items, s.name));
+    if (!messages.length) {
+      this.handoffDelivered();
+      return null;
+    }
+    const picked = selectHistory(messages, coverage({ target: this.agent, cwd: this.opts.cwd, agents: from.map((s) => s.name), full }), budget(cap, space));
+    this.opts.log(`handoff: ${picked.messages.length} of ${messages.length} items from ${from.map((s) => s.provider).join(", ")}${full ? " (full)" : ""}`);
+    return envelope(picked.context, picked.messages);
+  }
+
+  private handoffDelivered(): void {
+    const seg = this.opts.segments;
+    if (!seg?.data?.pending) return;
+    seg.data.pending = null;
+    seg.save();
+  }
+
+  /**
+   * switch_agent: the chat moves to another agent, whose host the client starts next (protocol.md v3.14).
+   * This agent's part of the timeline becomes a segment, unless nothing was said in it; going back to the
+   * agent of the last segment with nothing said since resumes it as it was. `handoff`: false when the chat
+   * had no conversation yet (a plain replacement, as before the first message).
+   */
+  switchAgent(provider: string): { handoff: boolean } {
+    if (!provider) throw new Error("switch_agent needs `provider`");
+    const seg = this.opts.segments;
+    if (!seg) throw new Error("This chat can't switch agents.");
+    if (provider === this.adapter.id && provider !== "local") throw new Error(`The chat already runs ${this.agent}.`);
+    if (this.busy) throw new Error(`Wait until ${this.agent} is done, or press Esc, before switching agents.`);
+    const d = seg.data;
+    const segments: Segment[] = [...(d?.segments ?? [])];
+    const own = this.timeline.items.filter((i) => !this.frozenIds.has(i.id));
+    let skip: number | null = null;
+    if (own.some((i) => i.kind === "user" && !i.parent)) {
+      segments.push({ provider: this.adapter.id, name: this.agent, model: this.agentSelection(), skip: d?.current.skip ?? 0, items: seg.freeze(own, segments.length) });
+    } else if (segments.at(-1)?.provider === provider) skip = segments.pop()!.skip;
+    if (!segments.length) {
+      seg.reset();
+      this.opts.onSwitchAgent?.(provider);
+      return { handoff: false };
+    }
+    seg.data = { v: 1, segments, current: { provider, skip }, pending: skip === null ? { full: false } : null };
+    seg.save();
+    this.opts.log(`switch_agent → ${provider}: ${segments.length} segment(s)${seg.data.pending ? ", handoff pending" : ""}`);
+    this.opts.onSwitchAgent?.(provider);
+    return { handoff: true };
   }
 
   dialogAnswer(args: { dialog?: string; value?: unknown; confirmed?: unknown; cancelled?: unknown; choice?: unknown; message?: unknown; answers?: unknown }): Record<string, never> {
@@ -1486,7 +1655,17 @@ export class Chat {
   }
 
   async models(): Promise<{ models: AgentModel[] }> {
-    return { models: await this.requireAgent().listModels() };
+    const agent = this.requireAgent();
+    const models = await agent.listModels();
+    // Fresher than the last probe: a new chat's picker reads it (catalog.ts).
+    if (this.opts.stateDir) {
+      try {
+        writeCatalog(this.opts.stateDir, nextCatalog(null, agent.id, agent.name, { models }));
+      } catch (e) {
+        this.opts.log(`model catalog write failed: ${e}`);
+      }
+    }
+    return { models };
   }
 
   async setModel(provider: string, id: string): Promise<void> {
@@ -1518,7 +1697,7 @@ export class Chat {
   }
 
   /** `shown`: the timeline already holds this session, so it isn't sent again (history() still primes the adapter). */
-  private async afterSessionChange(shown = false): Promise<void> {
+  private async afterSessionChange(shown = false, keepSegments = false): Promise<void> {
     let events: NormalizedEvent[] = [];
     try {
       events = await this.requireAgent().history();
@@ -1526,6 +1705,7 @@ export class Chat {
     if (!shown) {
       const t = this.newTimeline();
       t.load(this.historyWithSkills(events));
+      if (keepSegments) this.withSegments(t);
       // Extension statuses and widgets are UI state; they survive a session change like in the TUI.
       this.replaceTimeline(t);
     }
@@ -1544,6 +1724,7 @@ export class Chat {
     }
     const agent = this.requireAgent();
     if (this.runActive) await this.abort();
+    this.leaveSegments();
     // Claude Code takes up to a second to start; the empty session shows while it does.
     this.replaceTimeline(this.newTimeline());
     await agent.newSession();
@@ -1570,6 +1751,7 @@ export class Chat {
       return;
     }
     if (this.runActive) await this.abort();
+    if (path !== this.state.sessionFile) this.leaveSegments();
     let shown = false;
     if (agent.historyOf && path !== this.state.sessionFile) {
       try {
@@ -1602,8 +1784,16 @@ export class Chat {
   }
 
   /** A message as the person would type it again: a skill as its `/command`. */
+  /** Another session of this agent (/new, /resume, /fork): the chat is that session alone again. */
+  private leaveSegments(): void {
+    this.checkpoints.clear();
+    if (!this.opts.segments?.data) return;
+    this.opts.segments.reset();
+    this.frozenIds.clear();
+  }
+
   private asTyped(text: string): string {
-    const s = this.withSkills(text);
+    const s = this.withSkills(stripHandoff(text));
     return typedText(s.text, s.skills);
   }
 
@@ -1614,9 +1804,168 @@ export class Chat {
     if (!agent.fork) throw new Error(`${this.agent} can't fork from the chat`);
     if (this.runActive) await this.abort();
     const { text } = await agent.fork(point);
+    this.leaveSegments();
     await this.afterSessionChange();
     this.notice("info", "Forked: a new session up to that message. The original is unchanged (/resume).");
     return { text: this.asTyped(text) };
+  }
+
+  // ---------------------------------------------------------------- rewind (protocol.md v3.15)
+
+  /**
+   * Each snapshot a message started back on its user item (`checkpoint`), in a rebuilt timeline too: by
+   * its text, nearest the place it had among the top-level user messages, in order.
+   */
+  private markCheckpoints(t: Timeline): void {
+    const users = t.items.filter((i): i is Item & { kind: "user" } => i.kind === "user" && !i.parent);
+    for (const u of users) delete u.checkpoint;
+    const norm = (x: string | undefined) => (x ?? "").replace(/\s+/g, " ").trim();
+    let from = 0;
+    for (const snap of this.checkpoints.snaps) {
+      if (snap.kind !== "turn" || snap.n === undefined) continue;
+      const want = norm(snap.text);
+      let best = -1;
+      for (let j = from; j < users.length; j++) {
+        if (norm(users[j]!.text) !== want) continue;
+        if (best < 0 || Math.abs(j - snap.n) < Math.abs(best - snap.n)) best = j;
+        if (j >= snap.n) break;
+      }
+      if (best < 0) continue;
+      users[best]!.checkpoint = snap.seq;
+      from = best + 1;
+    }
+  }
+
+  /** A user item that can be rewound to, and its snapshot. */
+  private rewindTarget(itemId: string): { item: Item & { kind: "user" }; snap: Snap } {
+    const item = this.timeline.get(itemId);
+    if (item?.kind !== "user" || item.parent) throw new Error("rewind needs `item`: a message of yours in this chat");
+    const snap = item.checkpoint !== undefined ? this.checkpoints.get(item.checkpoint) : undefined;
+    if (!snap) throw new Error("That message has no checkpoint: only messages sent from this chat since checkpoints began can be rewound to");
+    if (this.busy || this.state.phase !== "idle") throw new Error(`Wait until ${this.agent} is done, or press Esc, before rewinding.`);
+    return { item, snap };
+  }
+
+  /**
+   * How the agent's session follows a rewind to `item`: its own (`rewind`, else `fork`) at the matching
+   * message, else a new session that carries what is kept as a portable handoff. A message from an
+   * earlier agent's part of the chat (a segment) is always a handoff: this agent's session never held it.
+   */
+  private async rewindPoint(item: Item & { kind: "user" }): Promise<string | null> {
+    const agent = this.requireAgent();
+    if (this.frozenIds.has(item.id) || !agent.fork || !agent.forkPoints) return null;
+    const norm = (x: string) => x.replace(/\s+/g, " ").trim();
+    const typed = (i: Item & { kind: "user" }) => norm(typedText(i.text, i.skills));
+    const want = typed(item);
+    const own = this.timeline.items.filter((i): i is Item & { kind: "user" } => i.kind === "user" && !i.parent && !this.frozenIds.has(i.id));
+    // Counted from the end: the session may hold older messages a segment shows instead.
+    const after = own.slice(own.indexOf(item) + 1).filter((i) => typed(i) === want).length;
+    const points = (await agent.forkPoints()).filter((p) => norm(this.asTyped(p.text)) === want);
+    return points[points.length - 1 - after]?.id ?? null;
+  }
+
+  /** What a rewind to `item` would do (the confirmation): the files it changes, and how the conversation goes back. */
+  async rewindPreview(itemId: string): Promise<Rec> {
+    const { item, snap } = this.rewindTarget(itemId);
+    const point = await this.rewindPoint(item);
+    if (point === null && !this.opts.segments) throw new Error(`${this.agent} can't rewind its session in this chat`);
+    let files: Rec;
+    if (!snap.commit) {
+      files = { restorable: false, reason: this.state.checkpoints.reason ?? "the files weren't captured before this message" };
+    } else {
+      try {
+        const p = await this.checkpoints.plan(snap.seq);
+        const sum = (k: "added" | "removed") => p.changes.reduce((a, c) => a + (c[k] ?? 0), 0);
+        files = {
+          restorable: true, token: p.token, count: p.changes.length, added: sum("added"), removed: sum("removed"),
+          changes: p.changes.slice(0, REWIND_LIST).map((c: FileChange) => ({ path: c.path, status: c.status, added: c.added, removed: c.removed })),
+          outside: p.outside.slice(0, REWIND_LIST), outsideCount: p.outside.length,
+        };
+      } catch (e) {
+        files = { restorable: false, reason: errText(e) };
+      }
+    }
+    return { text: this.asTyped(typedText(item.text, item.skills)), conversation: point === null ? "handoff" : "native", agent: this.agent, files };
+  }
+
+  /**
+   * Rewinds the chat to before `item`: the agent's session goes back (rewindPoint), the timeline with it,
+   * and with `files` the folder is put back as the snapshot before that message found it. `token`: the
+   * preview's, so files changed since the confirmation are never lost unseen. Resolves with the
+   * message as typed, for the composer.
+   */
+  async rewind(itemId: string, o: { files: boolean; token: string | null }): Promise<{ text: string; restored: number | null }> {
+    const { item, snap } = this.rewindTarget(itemId);
+    if (o.files && (!snap.commit || !o.token)) throw new Error("rewind with `files` needs the `token` of rewind_preview");
+    const agent = this.requireAgent();
+    const point = await this.rewindPoint(item);
+    if (point === null && !this.opts.segments) throw new Error(`${this.agent} can't rewind its session in this chat`);
+    // Refused before the conversation moves: the files changed since the confirmation showed them.
+    if (o.files) {
+      const fresh = await this.checkpoints.plan(snap.seq);
+      if (fresh.token !== o.token) throw new Error("The files changed since this rewind was shown: look at it again");
+    }
+    const text = this.asTyped(typedText(item.text, item.skills));
+    // The message's snapshot and later ones go before the timeline is rebuilt, so none lands on another message.
+    if (point !== null) {
+      await (agent.rewind ? agent.rewind(point) : agent.fork!(point));
+      this.checkpoints.truncate(snap.seq);
+      await this.afterSessionChange(false, true);
+    } else {
+      this.checkpoints.truncate(snap.seq);
+      await this.rewindByHandoff(item);
+    }
+    let restored: number | null = null;
+    if (o.files) {
+      try {
+        restored = (await this.checkpoints.restore(snap.commit!, o.token!)).changed;
+      } catch (e) {
+        this.notice("error", `The conversation was rewound, but the files weren't: ${errText(e)}`);
+      }
+    }
+    if (this.state.checkpoints.available) void this.checkpoints.capture("end");
+    const how = point === null ? ` ${this.agent} starts a new session with the conversation before it.` : "";
+    const filesText = restored === null ? "" : restored ? ` ${restored === 1 ? "1 file is" : `${restored} files are`} as they were then.` : " The files were already as they were then.";
+    this.notice("info", `Rewound to before “${oneLine(text)}”.${filesText}${how}`);
+    return { text, restored };
+  }
+
+  /**
+   * A rewind the agent can't make in its own session: what came before `item` becomes the chat's
+   * segments (an earlier agent's part cut at `item`, or this agent's own part as one more), the agent
+   * starts a new session, and its next prompt carries all of them (portable.ts).
+   */
+  private async rewindByHandoff(item: Item & { kind: "user" }): Promise<void> {
+    const seg = this.opts.segments!;
+    const me = this.adapter.id;
+    const old = seg.data?.segments ?? [];
+    const isUser = (i: Item) => i.kind === "user" && !i.parent;
+    const segments: Segment[] = [];
+    if (this.frozenIds.has(item.id)) {
+      for (const s of old) {
+        const k = s.items.findIndex((i) => i.id === item.id);
+        if (k < 0) {
+          segments.push(s);
+          continue;
+        }
+        const kept = s.items.slice(0, k);
+        if (kept.some(isUser)) segments.push({ ...s, items: kept });
+        break;
+      }
+    } else {
+      segments.push(...old);
+      const own = this.timeline.items.slice(0, this.timeline.items.indexOf(item)).filter((i) => !this.frozenIds.has(i.id) && i.kind !== "notice");
+      if (own.some(isUser)) segments.push({ provider: me, name: this.agent, model: this.agentSelection(), skip: seg.data?.current.skip ?? 0, items: seg.freeze(own, old.length) });
+    }
+    if (segments.length) {
+      seg.data = { v: 1, segments, current: { provider: me, skip: 0 }, pending: { full: true } };
+      seg.save();
+    } else seg.reset();
+    await this.requireAgent().newSession();
+    const t = this.newTimeline();
+    this.withSegments(t);
+    this.replaceTimeline(t);
+    await this.afterSessionChange(true);
   }
 
   /** /resume's list (host/sessions.ts): `here` sessions switch this chat; another folder's opens a chat there (the client's). */
@@ -1933,6 +2282,8 @@ export class Chat {
         return this.ackEditorText();
       case "models":
         return this.models();
+      case "switch_agent":
+        return this.switchAgent(String(a.provider ?? ""));
       case "set_model": {
         // `id` is the request's own id, so the model id is `modelId` (or `model: "provider/id"`).
         let provider = String(a.provider ?? "");
@@ -1965,6 +2316,10 @@ export class Chat {
         return this.forkPoints();
       case "fork":
         return this.fork(String(a.point ?? ""));
+      case "rewind_preview":
+        return this.rewindPreview(String(a.item ?? ""));
+      case "rewind":
+        return this.rewind(String(a.item ?? ""), { files: a.files === true, token: typeof a.token === "string" ? a.token : null });
       case "sessions":
         return this.sessions(a);
       case "switch_session":

@@ -43,6 +43,8 @@ export type UserItem = Nested & {
   modelSwitch?: ModelSwitch;
   /** The person stopped the run this message started (rows.js folds it as "You stopped after …"). */
   stopped?: true;
+  /** The snapshot taken before the run this message started (checkpoints.ts): it can be rewound to. */
+  checkpoint?: number;
 };
 export type DiffLine = { kind: "hunk" | "add" | "del" | "ctx" | "meta"; old?: number; new?: number; spans: Span[] };
 export type Block =

@@ -116,13 +116,13 @@ if want overlays; then
   press esc '[ "$(d "d[\"picker\"]")" = null ]'
   expect '[ "$(d "d[\"picker\"]")" = null ]' "Esc closes the model picker (row 3)" 5
   cmd click:chip:thinking
-  expect '[ "$(d "d[\"picker\"][\"kind\"]")" = thinking ]' "the thinking picker" 5
+  expect '[ "$(d "d[\"picker\"][\"kind\"]")" = model ] && [ "$(d "d[\"picker\"][\"area\"]")" = effort ]' "the effort in the trigger opens the model picker on its effort column" 5
   # A press outside that lands on the picker's own chip: the close and the click arrive together (well within 350 ms).
   cmd outside; cmd click:chip:thinking
   sleep 1 # (both handled)
   expect '[ "$(d "d[\"picker\"]")" = null ] && [ "$(d "d[\"closedBy\"]")" = outside ]' "a press outside closes it; landing on its chip doesn't reopen it (a toggle)" 5
   cmd click:chip:thinking
-  expect '[ "$(d "d[\"picker\"][\"kind\"]")" = thinking ]' "a later click on the chip opens it again" 5
+  expect '[ "$(d "d[\"picker\"][\"kind\"]")" = model ]' "a later click on the chip opens it again" 5
   cmd outside
 fi
 
@@ -139,8 +139,8 @@ if want keys; then
   expect '[ "$(d "d[\"picker\"]")" = null ]' "$(label model) again closes it" 5
   # The effort key: ⇧⌘T on macOS; Ctrl+Shift+I on Linux (Ctrl+Shift+T is the app's new tab there).
   if [ "$OS" = Darwin ]; then EK=17; else EK=34; fi
-  press_sc $EK:$PK,shift effort '[ "$(d "d[\"picker\"][\"kind\"]")" = thinking ]'
-  expect '[ "$(d "d[\"picker\"][\"kind\"]")" = thinking ]' "the effort key opens the thinking (effort) picker" 5
+  press_sc $EK:$PK,shift effort '[ "$(d "d[\"picker\"][\"kind\"]")" = model ]'
+  expect '[ "$(d "d[\"picker\"][\"kind\"]")" = model ] && [ "$(d "d[\"picker\"][\"area\"]")" = effort ]' "the effort key opens the model picker on its effort column (T3's composer.effort)" 5
   keys esc; until_ '[ "$(d "d[\"picker\"]")" = null ]' 3 || cmd key:escape # (setup)
   press_sc 0:$PK,shift mode '[ "$(d "d[\"flash\"] is not None")" = true ]'
   expect '[ "$(d "d[\"flash\"]")" = "Pi has no permission modes" ]' "$(label mode): Pi has no permission modes, said in the hint line" 5

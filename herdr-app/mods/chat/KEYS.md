@@ -35,8 +35,8 @@ Konsole's Ctrl+Alt+T).
 |---|---|---|
 | `steer` | ↩ (`enter`) | Sends the message. While the agent works, it **steers**: the message joins the blue "Steer: next turn" lane and reaches the agent at its next step. |
 | `followUp` | ⌥↩ (`alt-enter`) | Sends the message. While the agent works, it **queues a follow-up**: the message waits in the yellow "Follow-up: after this run" lane and is sent when the run ends, one per run. |
-| `model` | ⇧⌘M (`cmd-shift-m`) | Opens the model picker. Press it again to close the picker. |
-| `effort` | ⇧⌘T (`cmd-shift-t`) | Opens the thinking-level (effort) picker. |
+| `model` | ⇧⌘M (`cmd-shift-m`) | Opens the model picker. Press it again to close the picker. In the picker: ↑↓ move, Enter picks (the picker stays open on the model's effort levels), → at the end of the search goes to the effort levels and ← back, ← in an empty search or ⇧⇥ goes to the agents on the left, ⇧⌘↑ / ⇧⌘↓ switch agent, ⌘1–⌘9 pick one of the first nine models, Esc closes it. These are fixed. |
+| `effort` | ⇧⌘T (`cmd-shift-t`) | Opens the model picker with the keyboard in the model's effort levels. |
 | `cycleEffort` | none | Switches to the next thinking level the model allows, wrapping around, and says it in the hint line ("Thinking: high"). It works only in the composer, and not while a menu is open. |
 | `mode` | ⇧⌘A (`cmd-shift-a`) | Opens the permission-mode picker (Claude Code, Codex, Antigravity). |
 | `cycleMode` | ⇧⇥ (`shift-tab`) | Switches to the next permission mode. For an agent with no permission modes (Pi), it switches to the next thinking level. It works only in the composer, and not while a menu is open. |

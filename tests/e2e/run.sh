@@ -88,7 +88,7 @@ open_chat() {
   local chat="c-$(openssl rand -hex 4)" env="{}"
   do_ pane.focus --terminal "$SHELL_T"; keys 56:shift # see "primes it" above
   case "${2:-}" in "") ;; /*) env="{\"FAKE_PI_SCENARIO\": \"$2\"}" ;; *) env="{\"FAKE_PI_SCENARIO\": \"$SCEN/$2.json\"}" ;; esac
-  "$APP" do tab.new "{\"name\":\"$1\",\"space\":\"$SPACE\",\"mod\":\"chat\",\"props\":{\"chat\":\"$chat\",\"cwd\":\"$PROJ\",\"hostEnv\":$env}}" >>"$LOG" 2>&1 || fail "tab.new $1"
+  "$APP" do tab.new "{\"name\":\"$1\",\"space\":\"$SPACE\",\"mod\":\"chat\",\"props\":{\"chat\":\"$chat\",\"provider\":\"pi\",\"cwd\":\"$PROJ\",\"hostEnv\":$env}}" >>"$LOG" 2>&1 || fail "tab.new $1"
   echo "$chat"
 }
 # Open a chat as provider $2 (claude|codex) on its fake agent, scenario $3 (tests/e2e/<provider>/<name>.json).

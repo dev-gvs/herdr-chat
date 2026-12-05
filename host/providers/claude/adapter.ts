@@ -49,6 +49,8 @@ const POLL_MS = () => num(process.env.HERDR_CHAT_CLAUDE_POLL_MS, 1_000);
 const withoutContext = (model: string) => model.replace(/\[[^\]]+\]$/, "");
 /** A supportedModels entry's name as the chip and picker show it: "Sonnet 5.5 (recommended)" → "Sonnet 5.5". */
 const displayName = (m: Rec) => String(m.displayName ?? m.value).replace(/\s*\(recommended\)\s*$/i, "");
+/** The picker's models, in its order. */
+const PICKER_FAMILIES = ["haiku", "sonnet", "opus", "fable"];
 /** Claude Code's alias that runs Opus in plan mode and Sonnet otherwise (supportedModels may not list it). */
 const OPUSPLAN = "opusplan";
 
@@ -682,7 +684,9 @@ export class ClaudeAdapter implements ProviderAdapter {
       const r: Rec = await p.control({ subtype: "list_models" }, 15_000);
       if (Array.isArray(r.models) && r.models.length) this.models = r.models;
     } catch {}
-    return this.models.map((m) => ({
+    // Only the family aliases, which always point at the newest version: the full list also carries "default" and every older pin.
+    const family = PICKER_FAMILIES.flatMap((f) => this.models.filter((m) => m.value === f));
+    return (family.length ? family : this.models).map((m) => ({
       provider: "anthropic", id: String(m.value), name: displayName(m), reasoning: m.supportsEffort === true, enabled: true,
     }));
   }

@@ -24,7 +24,7 @@ composer becomes a single rounded card:
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-- **Left:** the model chip (picker), the thinking chip (picker), and the context meter: a small ring or bar with the %. The tooltip gives tokens/window and the session cost.
+- **Left:** the context meter (a small ring or bar with the %; the tooltip gives tokens/window and the session cost) and the extension statuses. **Right**, by the send button: the model trigger, which opens the model picker (§8).
 - **Right:** extension status (see 4), then the primary button: send, or ■ stop while working.
 - **The header goes away.** The chat title lives in the Herdr tab. The TUI and Transcript actions move into a small `⋯` menu in the composer footer (or a subtle top-right overlay icon). Herdr already draws a pane header.
 - **Image chips:** a pasted or dropped image shows as a 64×48 thumbnail with a ✕ in its corner. The box is fixed, so the composer keeps its height while the image loads, and a dropped image fills it with an image icon until the host has copied the file. Hovering shows the file name; a click enlarges it in the viewer. The thumbnail is the same as a sent message's (`util.js` `thumbnail`), from the chat's copy of the file (protocol.md "Attachments"). A file the app can't show (an older host) is a chip with an image icon and the file name (`util.js` `fileChip`, as on a sent message). A file the host refuses makes no chip: the hint line shows why.
@@ -142,6 +142,75 @@ keyed, ANSI-to-theme, compact, and never in the way.
 - **The proposed plan** (`plancard.js`): T3's ProposedPlanCard on the timeline, 16 px radius: a "Plan" badge and the plan's first heading (else "Proposed plan"), a ⋯ menu (Copy to clipboard / Copied!, Download as markdown, Save to workspace), then the markdown without its title. A plan over 900 characters or 20 lines folds to its first 10 lines and "...", faded at the bottom, with Expand plan / Collapse plan under it. Save to workspace opens T3's form inside the card: "Save plan to workspace", "Enter a path relative to <folder>.", the path (the plan's file name to start), Cancel / Save.
 - **Sending during an approval**: the composer stays usable. With a permission card open, Enter declines every open approval and sends the text as a steer.
 - **Model switch divider** (`switchrow.js`): T3's TimelineSystemDivider above a user message whose run changed the model or effort: rules either side of "Opus 5.5 → Sonnet 5.5", "High → Low", or both, 11 px, muted. It opens the turn (28 px above it, 8 px to the message).
+
+## 8. The model picker (T3 Code's)
+
+`modelpicker.js` draws T3 Code's ProviderModelPicker with its docked effort column (ModelPickerContent,
+ModelPickerSidebar, ModelListRow, ComposerEffortColumn, ComposerPickerFooter). The sizes are T3's Tailwind values
+at its desktop breakpoint, with its `--radius` of 8 px; colors map T3's tokens to the theme's: `popover`, `border`
+at 70 %, `muted-foreground` → `muted`, `foreground/[0.09]` for a highlighted row, `primary` and `ring` → `accent`,
+`warning` (a favorite's star) → `blocked`, `accent` (the trigger's hover) → `hover`. T3's `muted` (white at 3 % in
+dark) is the foreground at 1.2 % under the list and the column, 0.9 % under the rail.
+
+- **The trigger**, right of the footer by the send button: 28 px high, 8 px sides, 6 px gaps, 8 px corners, 14 px
+  medium text at 80 % (full while open or hovered, with the hover fill): the agent's mark (16 px), the model (at most
+  224 px), then the effort level in muted text, 4 px after it (T3's default "label" display, not the bars). No
+  chevron, no tooltip, as T3's composer-owned trigger. With no agent yet (a new chat): "Choose model" alone.
+- **The popup** opens above the trigger, its left edge on the trigger's (T3's `align="start"`, 4 px over it),
+  pushed in from the window's edge: 8 px corners, a border, a large shadow, opaque. 552 px wide: the list part
+  (360) and the effort column (192), 346 px high whatever the tab, then the footer. A chat column under 552 px
+  stacks them, as T3 below `sm`: the list 224 px high, the column 256 px under it.
+- **The rail** (44 px): Favorites (a filled star), a rule, then each installed agent's mark (20 px) in a 36 px
+  square button, 4 px apart, 6 px corners, hover at foreground 10 %. A 3 × 20 px bar in the accent color marks the
+  open tab, 4 px from the right. The tooltip names the agent. After the chat's first message the other agents are
+  dimmed to 50 % and can't be chosen ("… is unavailable in this chat. Start a new chat to switch agents.", T3's
+  locked provider). It opens on Favorites when a favorite can be picked and the agent isn't locked, else on the
+  chat's agent.
+- **Search**: 12 px sides, 10 px above; a 16 px search icon at 55 %, the field (26 px, 14 px text, "Search
+  models..."), a rule under it in the accent color while the keys are in the list. Typing hides the rail and
+  searches every agent's models (only the chat's agent's once locked): each word must match the name, the
+  `provider/id`, the agent's name or the backend; favorites rank higher. An agent with no list yet is found by its
+  name.
+- **Rows** (32 px, 2 px apart, 8 px sides, 4 px corners, highlight at foreground 9 %): the agent's mark (16 px),
+  the name (14 px), a check (14 px) on the chat's model, the backend in 12 px muted at 70 % when the agent has
+  several, then the star button (24 px, a 12 px star: filled `blocked` on a favorite, else shown only on the
+  highlighted row) and the jump key (`Ctrl+1`…`Ctrl+9`, a 20 px key cap at foreground 7 %) on the first nine. The
+  pointer highlights a row, as T3's combobox does. Favorites list favorites only, by agent, and their stars show
+  only on the highlighted row; an agent's own tab puts its favorites first.
+- **Backends** (T3's sub-providers): an agent with models from several providers (Pi's accounts) lists the models
+  it enables (Pi's `enabledModels`) first, then a heading per provider ("Claude Code 2", "2 models", a chevron;
+  47 px) that opens its other models; the chat's model's heading starts open. An agent with one provider puts the
+  models it doesn't enable under a trailing "Show more" / "Show less" (T3's legacy models).
+- **Agents without a list** (their first probe, or one that failed): one "Default model" row, which starts the agent
+  on its own default, and a note under the list ("Listing its models...", or why it couldn't), in T3's notice style
+  (12 px muted, 12 × 8 px, a rule above). Empty lists say "No favorites yet" or "No models found", centered.
+- **The effort column**: a header in the search row's box ("Effort", and the chat's model in 12 px at the right),
+  then the model's levels (32 px rows, 2 px apart, a check on the current one; "No effort levels" when it has none,
+  or before the chat has an agent). A click or Enter sets it; the popup stays open.
+- **The footer**, for an agent with permission modes: T3's permissions menu at the right (a shield, the mode, a
+  chevron up; 28 px, 12 px text); its menu opens above it over the column. T3's speed and Ultracode segments have
+  nothing to show here.
+- **Keys**: ↑↓ move the highlight (wrapping) or, in the rail and the column, their own selection. Enter picks a
+  model and moves the keys to its levels, as T3's docked picker: the popup stays until Esc or a press outside.
+  ← in an empty search, or ⇧⇥, goes to the rail (↑↓, Enter chooses, → back); → at the end of the search goes to the
+  levels (picking the highlighted model first when it isn't the chat's), ← back; Tab toggles list and levels.
+  Ctrl+Shift+↑/↓ (⌘ on macOS) switch tab, Ctrl+1…9 pick a jump row. The effort shortcut and `/thinking` open the
+  picker with the keys in the levels.
+- **Favorites** are kept in the mod's `localStorage` (`herdr-chat.favorites`, `agent:provider/id`), shared by
+  every chat of this mod copy, as T3 keeps them per environment.
+
+What T3 does that this doesn't, and why:
+
+- No smooth scrolling, scroll fades or virtualization: the list shows the whole rows that fit and the wheel and
+  keys move it by rows (GPUI can't clip half a row or mask a fade in a mod).
+- No animations: the popup's scale-in, the rail bar's slide.
+- Tooltips are GPUI's, under the pointer; T3 puts the rail's to the left. A cut-off model name gets no tooltip (a
+  mod can't tell whether text was cut).
+- No typed-letter jump in the effort column (the search field keeps the keyboard), no Shift+Enter multi-select
+  (T3's only with several models selected), no keyboard in the permissions menu.
+- No "New", "Unavailable" or instance badges, no provider setup or update notices, no speed or Ultracode controls,
+  no effort bars setting: the agents don't report any of it.
+- No glass: the popup is opaque. No touch handling, no background scroll lock (the popup already takes the wheel).
 
 ## Out of scope for v2
 

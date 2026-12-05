@@ -70,7 +70,7 @@ These are refined after the Claude and Codex research.
 | `thinkingLevels` | off…xhigh | the model's efforts | the model's efforts | the model's thought levels |
 | `permissions` + `permissionModes` | no (Pi has no approvals) | yes: Ask, Accept edits, Plan, Auto | yes: Ask first, Read only, Auto, Auto-review, Full access, Plan | yes: Ask, Accept edits, Auto, Plan |
 | `extensionUi` (statuses, widgets) | yes | no | no | no |
-| `compact` / `compactInstructions` | yes / yes | yes / yes | yes / no | no / no |
+| `compact` / `compactInstructions` | yes / yes | yes / yes | yes / no | when advertised / no |
 | `rename`, `fork` | yes | yes | yes | no |
 | `images` | per model | yes | per model | yes |
 | `cost` | yes | yes | no (tokens only) | no (tokens only) |
@@ -111,6 +111,17 @@ Find in chat, quotes and replies (protocol v3.8) need nothing from an agent: the
 - **Launcher:** ⌘I opens `new-chat`, which offers each agent install found.
 - The provider is a chat prop: `{chat, cwd, provider}`. The host gets it as `serve --provider pi|claude|codex|agy`.
 - The registry records it, so reopening uses the same provider.
+- A chat with no `provider` prop (or `""`) and no registry entry has no agent yet: its composer's picker lists
+  every installed agent's models, and picking one starts that agent's host on it (`serve --model`). Until the
+  first message another agent can still be picked (its host replaces the running one); after it, the picker
+  lists only the chat's agent's models. The lists come from catalogs on disk (protocol.md v3.13): each
+  adapter's `listModels` must answer right after `start(null)`, before any turn, since the probe
+  (`probeModels` in `host/providers/index.ts`) starts the agent only that far, and must not write a session.
+- After the first message another agent's model is a portable handoff (protocol.md v3.14): the host keeps
+  the earlier agents' parts of the timeline as segments and the next agent's first prompt carries a budgeted
+  selection of them as text. It needs nothing from an adapter: the selection is read from timeline items,
+  the agent gets it as part of an ordinary prompt (`prompt`), and a fresh session is `newSession`. Each
+  agent keeps its own session in the chat (registry `sessions`).
 - The Herdr agent status (OSC 7501) reports `app=pi|claude|codex|antigravity` (the registry's `herdrApp`, else the id), so Herdr shows the right icon.
 
 ## What the agent is told

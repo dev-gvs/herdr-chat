@@ -16,12 +16,17 @@ case "${1:-}" in
   open) # open <scenario> [name]: a chat tab on tests/fake-pi/scenarios/<scenario>.json
     c="c-$(openssl rand -hex 4)"
     "$APP" do pane.focus --terminal "$SHELL_T" >/dev/null; keys 56:shift
-    "$APP" do tab.new "{\"name\":\"${3:-pi}\",\"space\":\"$SPACE\",\"mod\":\"chat\",\"props\":{\"chat\":\"$c\",\"cwd\":\"$PROJ\",\"hostEnv\":{\"FAKE_PI_SCENARIO\":\"$REPO/tests/fake-pi/scenarios/$2.json\"}}}" >/dev/null
+    "$APP" do tab.new "{\"name\":\"${3:-pi}\",\"space\":\"$SPACE\",\"mod\":\"chat\",\"props\":{\"chat\":\"$c\",\"provider\":\"pi\",\"cwd\":\"$PROJ\",\"hostEnv\":{\"FAKE_PI_SCENARIO\":\"$REPO/tests/fake-pi/scenarios/$2.json\"}}}" >/dev/null
     echo "$c" >"$DEV/chat"; echo "$c" ;;
   openc) # openc [scenario] [provider]: a Claude Code (or Codex) chat on the real host + its fake (tests/e2e/<provider>/<scenario>.json)
     c="c-$(openssl rand -hex 4)"
     "$APP" do pane.focus --terminal "$SHELL_T" >/dev/null; keys 56:shift
     "$APP" do tab.new "{\"name\":\"${3:-claude}\",\"space\":\"$SPACE\",\"mod\":\"chat\",\"props\":{\"chat\":\"$c\",\"provider\":\"${3:-claude}\",\"cwd\":\"$PROJ\",\"hostEnv\":{\"FAKE_$(echo ${3:-claude} | tr a-z A-Z)_SCENARIO\":\"$REPO/tests/e2e/${3:-claude}/${2:-e2e}.json\"}}}" >/dev/null
+    echo "$c" >"$DEV/chat"; echo "$c" ;;
+  openu) # openu [name]: a new chat with no agent named (its model picker chooses one)
+    c="c-$(openssl rand -hex 4)"
+    "$APP" do pane.focus --terminal "$SHELL_T" >/dev/null; keys 56:shift
+    "$APP" do tab.new "{\"name\":\"${2:-chat}\",\"space\":\"$SPACE\",\"mod\":\"chat\",\"props\":{\"chat\":\"$c\",\"cwd\":\"$PROJ\"}}" >/dev/null
     echo "$c" >"$DEV/chat"; echo "$c" ;;
   use) echo "$2" >"$DEV/chat" ;;
   shot) # shot <name> [wait]: the app's current frame (it draws it; the window stays hidden)

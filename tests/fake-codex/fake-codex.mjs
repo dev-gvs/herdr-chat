@@ -688,6 +688,18 @@ async function handle(msg) {
       r.thread.forkedFromId = src.id;
       return r;
     }
+    case "thread/revert": {
+      // 0.174's experimental method; `noRevert` plays a Codex without it.
+      if (scenario.noRevert) return err(-32601, "Invalid request: unknown variant `thread/revert`");
+      const t = threads.get(p.threadId) ?? loadThread(p.threadId);
+      if (!t) return err(-32600, `thread not found: ${p.threadId}`);
+      const at = t.turns.findIndex((x) => x.id === p.beforeTurnId);
+      if (at < 0) return err(-32600, `turn not found: ${p.beforeTurnId}`);
+      t.turns = t.turns.slice(0, at);
+      saveThread(t);
+      setImmediate(() => notify("thread/reverted", { threadId: t.id }));
+      return { thread: { ...threadView(t), turns: [] }, itemsBackwardsCursor: null, turnsBackwardsCursor: null };
+    }
     case "thread/turns/list": {
       const t = threads.get(p.threadId) ?? loadThread(p.threadId);
       if (!t) return err(-32600, `thread not found: ${p.threadId}`);

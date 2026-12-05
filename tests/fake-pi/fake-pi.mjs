@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // fake-pi: a scriptable stand-in for `pi --mode rpc`. No dependencies.
 // LF-framed JSONL on stdin/stdout, like Pi. See README.md for the scenario format.
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, renameSync } from "node:fs";
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { randomUUID, randomBytes } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -426,6 +426,13 @@ function runScenario() {
       out({ type: step.big.type ?? "tool_execution_update", toolCallId: id, toolName: step.big.toolName ?? "bash", args: step.big.args ?? {}, ...(step.big.type === "tool_execution_end" ? { result: { content: [{ type: "text", text }] }, isError: false, durationMs: 5 } : { partialResult: { content: [{ type: "text", text }] } }) });
     } else if (step.wait !== undefined) {
       await sleep(step.wait, ctx);
+    } else if (step.write) {
+      // The agent's edit, made in the run: { "a.txt": "text", "gone.txt": null } (null deletes).
+      for (const [rel, text] of Object.entries(step.write)) {
+        const abs = join(process.cwd(), rel);
+        if (text === null) rmSync(abs, { force: true });
+        else { mkdirSync(dirname(abs), { recursive: true }); writeFileSync(abs, text); }
+      }
     } else if (step.assistant) {
       await streamAssistant(step.assistant, ctx);
     } else if (step.tool) {
