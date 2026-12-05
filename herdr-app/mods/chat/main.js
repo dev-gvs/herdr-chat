@@ -1343,8 +1343,13 @@ export default class HerdrChat extends View {
     if (op === "remove") return this.fire("queue_remove", { message: id }, cx);
     if (op === "move") {
       const to = lane === "steer" ? "followUp" : "steer";
-      this.flash(to === "steer" ? "Steering with it now" : "Moved to the follow-ups: it goes after this run", cx);
-      return this.fire("queue_move", { message: id, to }, cx);
+      if (to === "followUp") {
+        this.flash("Moved to the follow-ups: it goes after this run", cx);
+        return this.fire("queue_move", { message: id, to }, cx);
+      }
+      return this.fire("queue_move", { message: id, to }, cx, (d, cx) => {
+        this.flash(d?.held ? "Commands and skills can't join a running turn: it runs next" : "Steering with it now", cx);
+      });
     }
     if (op === "edit") {
       return this.fire("queue_edit", { message: id }, cx, (d, cx) => {

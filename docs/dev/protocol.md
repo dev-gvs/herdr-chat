@@ -613,7 +613,7 @@ Held follow-ups can always be taken back.
 |---|---|---|---|
 | `queue_remove` | `message` (an id from `state.queue`) | `{}` | the row's ×. Errors: "That message is no longer queued", "<Agent> can't take back a message it already has…", "Too late: <Agent> already took that message." |
 | `queue_edit` | `message` | `{text, images: string[]}` | the row leaves the queue; the client puts `text` and the image paths in the composer. Sending again queues it anew |
-| `queue_move` | `message`, `to: "steer" \| "followUp"` | `{}` | the row's ⇄. A follow-up is sent as a steer now; a steer the agent gives back joins the follow-ups' tail. Already in that lane: nothing happens |
+| `queue_move` | `message`, `to: "steer" \| "followUp"` | `{held?: true}` | the row's ⇄. A follow-up is sent as a steer now; a steer the agent gives back joins the follow-ups' tail. Already in that lane: nothing happens. `held` (fork, from T3 Code): a command or skill (a message that is only `/name …`) went first among the follow-ups instead of steering, and the client says it runs next |
 
 ## v3.3: sub-agent chats (no wire change)
 
