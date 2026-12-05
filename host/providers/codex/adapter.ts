@@ -21,11 +21,10 @@ import { AgentError } from "../types.ts";
 import { CODEX_TOOLS } from "./tools.ts";
 import { snapshotWindows, isUsageLimit, resetAt } from "./limits.ts";
 import type { LimitWindow } from "../types.ts";
-import { mcpFailureNotice } from "../mcp.ts";
+import { CodexMcp } from "./mcp.ts";
 import { CodexBackground } from "./background.ts";
 import { agentEnv } from "../env.ts";
 import { CHAT_INSTRUCTIONS } from "../instructions.ts";
-import type { McpFailure } from "../mcp.ts";
 import type {
   ProviderAdapter, AdapterHost, AdapterOptions, Capabilities, StartInfo, NormalizedEvent, AskAnswer, ImageBlock, Ask,
   ModelInfo, AgentCommand, AgentModel, SessionInfo, SessionScope, SessionSource, UsageInfo, Prompt, Disposition, SkillLead, PermissionMode, PermissionChoice, Question, ForkPoint,
@@ -174,7 +173,7 @@ export class CodexAdapter implements ProviderAdapter {
   readonly capabilities: Capabilities = {
     steer: true, followUp: true, thinkingLevels: [], permissions: true, permissionModes: CODEX_PERMISSION_MODES,
     extensionUi: false, compact: true, compactInstructions: false, rename: true, fork: true, images: true, cost: false, tui: true,
-    shell: true, background: true,
+    shell: true, background: true, mcpSignIn: true,
   };
   /** thread/shellCommand runs as a turn of its own. */
   readonly shellRun = true;
@@ -221,8 +220,12 @@ export class CodexAdapter implements ProviderAdapter {
   private lastProbe = 0;
   private idleSeenAt = 0;
   private noticedOnce = new Set<string>();
-  /** MCP startup of this app-server: each server's state, the failures not yet shown. */
-  private mcp = { states: new Map<string, string>(), failed: [] as McpFailure[], timer: null as NodeJS.Timeout | null };
+  readonly mcpSignIn = new CodexMcp({
+    request: () => (this.proc && !this.proc.exited ? (method, params, ms) => this.proc!.request(method, params, ms) : null),
+    thread: () => this.thread,
+    emit: (ev) => this.emit(ev),
+    log: (msg) => this.host?.log(msg),
+  });
   private stderrNoticeTurn: string | null = null;
 
   constructor(opts: AdapterOptions) {
@@ -281,8 +284,7 @@ export class CodexAdapter implements ProviderAdapter {
     host.log(`spawn ${this.opts.command} ${args.join(" ")}`);
     const proc = new CodexProcess({ command: this.opts.command, args, cwd: this.opts.cwd, env: agentEnv() });
     this.proc = proc;
-    this.flushMcp();
-    this.mcp.states.clear();
+    this.mcpSignIn.reset();
     proc.onNotification = (m, p) => this.proc === proc && this.onNotification(m, p);
     proc.onServerRequest = (id, m, p) => this.proc === proc && this.onServerRequest(id, m, p);
     proc.onStderrLine = (line) => this.proc === proc && this.onStderr(line);
@@ -446,7 +448,7 @@ export class CodexAdapter implements ProviderAdapter {
   async dispose(): Promise<void> {
     const p = this.proc;
     this.stopWatchdog();
-    if (this.mcp.timer) clearTimeout(this.mcp.timer);
+    this.mcpSignIn.stop();
     if (!p) return;
     this.proc = null;
     this.resetRun();
@@ -481,7 +483,7 @@ export class CodexAdapter implements ProviderAdapter {
   private onNotification(method: string, p: Rec): void {
     const mine = this.ownThread(p);
     const known = mine || this.mapper.isChild(str(p.threadId));
-    if (known && !method.startsWith("account/") && method !== "mcpServer/startupStatus/updated") {
+    if (known && !method.startsWith("account/") && !method.startsWith("mcpServer/")) {
       this.lastActivity = Date.now();
       this.emit({ type: "heartbeat" });
     }
@@ -551,7 +553,10 @@ export class CodexAdapter implements ProviderAdapter {
         this.emit({ type: "notice", level: "warning", source: "notify", text: "Codex is refreshing its sign-in…" });
         return;
       case "mcpServer/startupStatus/updated":
-        this.onMcpStatus(p);
+        this.mcpSignIn.onStatus(p);
+        return;
+      case "mcpServer/oauthLogin/completed":
+        this.mcpSignIn.onLoginCompleted(p);
         return;
       case "hook/completed": {
         const run = p.run ?? {};
@@ -579,29 +584,6 @@ export class CodexAdapter implements ProviderAdapter {
       return;
     }
     this.emitAll(this.mapper.notification(method, p));
-  }
-
-  /** Failures of one start become one notice: shown once no server is still starting (or 5 s after the last failure). */
-  private onMcpStatus(p: Rec): void {
-    const name = str(p.name);
-    if (!name) return;
-    this.mcp.states.set(name, String(p.status));
-    if (p.status === "failed" && !this.noticedOnce.has(`mcp:${name}`)) {
-      this.noticedOnce.add(`mcp:${name}`);
-      const detail = str(p.error);
-      this.mcp.failed.push({ name, detail, auth: p.failureReason === "reauthenticationRequired" || /\b(OAuth|reauthenticat)/i.test(detail ?? "") });
-    }
-    if (!this.mcp.failed.length) return;
-    if (![...this.mcp.states.values()].includes("starting")) return this.flushMcp();
-    if (this.mcp.timer) clearTimeout(this.mcp.timer);
-    this.mcp.timer = setTimeout(() => this.flushMcp(), 5000);
-  }
-
-  private flushMcp(): void {
-    if (this.mcp.timer) clearTimeout(this.mcp.timer);
-    this.mcp.timer = null;
-    const failed = this.mcp.failed.splice(0);
-    if (failed.length) this.emit({ type: "notice", level: "warning", source: "notify", text: mcpFailureNotice(failed, "codex mcp login <name>") });
   }
 
   private noticeOnce(key: string, level: "info" | "warning" | "error", text: string): void {

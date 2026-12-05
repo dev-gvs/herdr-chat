@@ -248,6 +248,8 @@ export class Terminal {
         return null;
       case "proposed_plan":
         return it.streaming ? null : `· Proposed plan\n${it.text.trimEnd()}`;
+      case "mcp_sign_in":
+        return it.state === "done" ? `· Signed in to ${it.server} ✓` : `! MCP server ${it.server} needs a sign-in${it.error ? `: ${it.error}` : ""}`;
     }
   }
 }

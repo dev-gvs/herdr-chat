@@ -259,3 +259,51 @@ test("agy: no native rewind, so a new session carries the kept conversation as a
     await h.stop();
   }
 });
+
+test("a message from an earlier agent's part (Pi → Antigravity): the segment is cut there and a new Antigravity session carries what's left", async () => {
+  // As portable.test.ts starts each agent's host of one chat: HOME and the state in one dir.
+  const host = async (dir: string | undefined, provider: "pi" | "agy", name: string): Promise<Host> => {
+    const h = new Host({ name, speed: 4, ...(dir ? { dir } : {}), ...(provider === "agy" ? { provider: "agy", agent: FAKE_AGY } : { scenario: { default: [{ assistant: { text: "ok" } }] } }) });
+    const home = join(h.dir, "home");
+    const agyDir = join(home, ".gemini", "antigravity-cli");
+    mkdirSync(agyDir, { recursive: true });
+    if (provider === "pi") {
+      h.opts.piArgs = ["--session-dir", join(h.dir, "sessions")];
+      h.opts.hostArgs = ["--provider", "pi"];
+    }
+    h.opts.env = { HOME: home, AGY_SETTINGS_PATH: join(agyDir, "settings.json"), FAKE_AGY_LOG: join(h.dir, "agy-prompts.jsonl") };
+    await h.start();
+    await h.client.waitFor(idle, 10_000, `${name} idle`);
+    return h;
+  };
+  let h = await host(undefined, "pi", "rewind-seg-pi");
+  const dir = h.dir;
+  try {
+    await say(h.client, "one: pi plans");
+    await say(h.client, "two: pi builds");
+    await h.client.req("switch_agent", { provider: "agy" });
+    await h.stop();
+    h = await host(dir, "agy", "rewind-seg-agy");
+    const c = h.client;
+    await say(c, "three: agy reviews");
+    assert.deepEqual(texts(c), ["one: pi plans", "two: pi builds", "three: agy reviews"]);
+    const two = users(c)[1];
+    assert.match(two.id, /^s0-/, "Pi's message is in a segment");
+    assert.equal(typeof two.checkpoint, "number", "the checkpoint Pi's host took is found on the segment's message");
+    const p = await c.req("rewind_preview", { item: two.id });
+    assert.equal(p.conversation, "handoff");
+    assert.equal((await c.req("rewind", { item: two.id, files: false })).text, "two: pi builds");
+    await c.waitFor((x) => idle(x) && texts(x).length === 1, 5000, "cut inside Pi's part");
+    assert.deepEqual(texts(c), ["one: pi plans"]);
+
+    await say(c, "two: agy builds instead");
+    const sent = readFileSync(join(dir, "agy-prompts.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const last = sent.at(-1);
+    assert.notEqual(last.sessionId, sent.at(-2).sessionId, "a new Antigravity session");
+    assert.match(last.text, /agent=Pi;[^\n]*\]\none: pi plans/);
+    assert.doesNotMatch(last.text, /two: pi builds|three: agy reviews/, "nothing after the rewind point is carried");
+    assert.deepEqual(texts(c), ["one: pi plans", "two: agy builds instead"]);
+  } finally {
+    await h.stop();
+  }
+});

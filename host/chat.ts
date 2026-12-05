@@ -1648,6 +1648,27 @@ export class Chat {
     return {};
   }
 
+  private mcpCard(itemId: string) {
+    const item = this.timeline.mcpSignIn(itemId);
+    if (!item) throw new Error("That sign-in is no longer on the timeline");
+    const signIn = this.adapter.mcpSignIn;
+    if (!signIn || !this.state.capabilities.mcpSignIn) throw new Error(`${this.adapter.name} can't sign MCP servers in from the chat`);
+    return { server: item.server, signIn };
+  }
+
+  /** The address goes only to the client that asked: never into the timeline, the transcript or the log. */
+  private async mcpSignInStart(itemId: string): Promise<{ url: string | null }> {
+    const { server, signIn } = this.mcpCard(itemId);
+    const { url } = await signIn.start(server);
+    if (url !== null && !/^https?:\/\//i.test(url)) throw new Error(`The sign-in page for ${server} isn't a web address the chat can open`);
+    return { url };
+  }
+
+  private async mcpSignInComplete(itemId: string, callbackUrl: string | null): Promise<{ done: boolean }> {
+    const { server, signIn } = this.mcpCard(itemId);
+    return { done: await signIn.complete(server, callbackUrl) };
+  }
+
   /** A proposed plan's card: Save to workspace (`path`, relative to the chat's folder) or Download as markdown (null). */
   private savePlan(itemId: string, path: string | null): { path: string } {
     const it = this.timeline.get(itemId);
@@ -2272,6 +2293,10 @@ export class Chat {
       case "refresh_limits":
         await this.adapter.refreshLimits?.();
         return { limits: this.state.limits };
+      case "mcp_sign_in_start":
+        return this.mcpSignInStart(String(a.item ?? ""));
+      case "mcp_sign_in_complete":
+        return this.mcpSignInComplete(String(a.item ?? ""), typeof a.callbackUrl === "string" && a.callbackUrl.trim() ? a.callbackUrl : null);
       case "save_plan":
         return this.savePlan(String(a.item ?? ""), a.to === "downloads" ? null : String(a.path ?? ""));
       case "abort":

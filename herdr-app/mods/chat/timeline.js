@@ -22,7 +22,7 @@ import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 
 const OVERSCAN = 400;
-const EST = { user: 80, assistant: 120, thinking: 34, tool: 44, notice: 32, custom: 56, group: 40, footer: 32, activity: 38, switch: 34, proposed_plan: 200 };
+const EST = { user: 80, assistant: 120, thinking: 34, tool: 44, notice: 32, custom: 56, group: 40, footer: 32, activity: 38, switch: 34, proposed_plan: 200, mcp_sign_in: 120 };
 
 export class Timeline {
   // scale(): window pt per layout px, read when a size or a wheel event comes in.
@@ -47,6 +47,13 @@ export class Timeline {
 
   h(r) {
     return this.heights.get(r.id) ?? EST[r.kind === "item" ? r.item.kind : r.kind] ?? 60;
+  }
+
+  // The wheel over the timeline, or over the composer floating on it (main.js `blocking`).
+  wheel(e, cx) {
+    const before = [this.top, this.sticky];
+    this.scrollBy(e.delta.y / this.scale()); // window pt: the content follows the finger
+    if (before[0] !== this.top || before[1] !== this.sticky) cx.notify();
   }
 
   scrollBy(dy) {
@@ -187,11 +194,7 @@ export class Timeline {
         this.viewPt = s.height;
         cx.notify();
       })
-      .on_scroll_wheel((e, cx) => {
-        const before = [this.top, this.sticky];
-        this.scrollBy(e.delta.y / this.scale()); // window pt: the content follows the finger
-        if (before[0] !== this.top || before[1] !== this.sticky) cx.notify();
-      })
+      .on_scroll_wheel((e, cx) => this.wheel(e, cx))
       .child(place(v_flex().absolute().left(0).right(0)).children(rows.map((i) => measured(items[i]))))
       .when(!this.sticky && total > this.viewH && Boolean(thumb), (e) => {
         const h = Math.max(28, (this.viewH * this.viewH) / total);

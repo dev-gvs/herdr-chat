@@ -33,6 +33,7 @@ which also reads back what the host sent (`requests(method)`, `answers()`).
 - `thread/settings/update` → `thread/settings/updated`. `thread/compact/start` → a turn with a `contextCompaction` item. `thread/name/set` → `thread/name/updated`. `thread/list` (by cwd, newest first), `thread/read`, `thread/unsubscribe`, `model/list`, `collaborationMode/list`, `skills/list`, `account/read`, `account/rateLimits/read`, `thread/backgroundTerminals/clean`.
 - `thread/shellCommand {command}`: a turn of its own (no `userMessage`) with a `commandExecution` item, `source: "userShell"`, that really runs the command with `/bin/sh -c` in the thread's cwd. While a turn runs it runs inside that turn (an assumption: not checked against Codex).
 - `thread/backgroundTerminals/list` lists the terminals `background` steps left running; `…/terminate {processId}` ends one (`{terminated}`), `…/clean` all of the thread's.
+- `mcpServers`: each thread start reports each server `starting`, then `ready`, or for a `login` one `failed` with Codex's "is not logged in. Run `codex mcp login <name>`." and no `failureReason`. `mcpServerStatus/list` (`runtimeStatus` `connected` or `authenticationRequired`), `mcpServer/oauth/login {name, threadId}` (a loopback callback page; `authorizationUrl` carries its `redirect_uri` and `state`), and a browser reaching that page sends `mcpServer/oauthLogin/completed` and, with a thread, `startupStatus` `ready` there. `config/mcpServer/reload` answers `{}`. Shapes from codex-cli 0.174's `generate-json-schema`.
 - `thread/tokenUsage/updated` after each agent message (`total` cumulative, `last` per request, window 258400).
 
 ## Scenario format
@@ -52,7 +53,8 @@ which also reads back what the host sent (`requests(method)`, `answers()`).
   "rejectPrompts": "regex",            // turn/start with matching text → -32602
   "compactMs": 150, "compactFails": "message",
   "rateLimits": {"limitId": "codex", "primary": {usedPercent, windowDurationMins, resetsAt}, "secondary": …},  // account/rateLimits/read; without it the read fails
-  "startupNotifications": [msg | {"wait": ms}…]  // sent after thread/started ("{thread}" is replaced)
+  "startupNotifications": [msg | {"wait": ms}…]  // sent after thread/started ("{thread}" is replaced),
+  "mcpServers": [{"name", "login": true, "authUrl"?}]  // started by each thread (below)
 }
 ```
 

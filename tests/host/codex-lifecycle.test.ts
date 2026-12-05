@@ -282,19 +282,21 @@ test("codex fixture resume-approvals (06): a real resume and paged turns rebuild
   }
 });
 
-test("codex: MCP servers that fail at startup make one notice, once, after the slow ones finish", async () => {
+test("codex: MCP servers that fail at startup make one notice, once, after the slow ones finish; the ones that need a sign-in get cards", async () => {
   const st = (name: string, status: string, error: string | null = null, failureReason: string | null = null) =>
     ({ method: "mcpServer/startupStatus/updated", params: { threadId: "{thread}", name, status, error, failureReason } });
   const auth = (n: string) => st(n, "failed", `The ${n} MCP server requires OAuth reauthentication. Run \`codex mcp login ${n}\`.`, "reauthenticationRequired");
   const startup = [
-    ...["zeta_repl", "alpha_mcp", "beta", "delta_mcp", "slow"].map((n) => st(n, "starting")),
-    st("zeta_repl", "ready"), auth("alpha_mcp"), auth("delta_mcp"), auth("beta"),
+    ...["zeta_repl", "alpha_mcp", "beta", "delta_mcp", "broken", "gone", "slow"].map((n) => st(n, "starting")),
+    st("zeta_repl", "ready"), auth("alpha_mcp"), st("broken", "failed", "connection refused"), auth("delta_mcp"), auth("beta"),
+    st("gone", "failed", "No such file or directory (os error 2)"),
     { wait: 300 }, st("slow", "ready"),
   ];
   const h = await codexHost({ name: "cx-mcp", speed: 1, scenario: { startupNotifications: startup, default: [{ text: "ok" }] } });
   try {
     const c = h.client;
     const mcpNotices = () => c.items.filter((i) => i.kind === "notice" && /MCP server/.test(i.text));
+    const cards = () => c.items.filter((i) => i.kind === "mcp_sign_in").map((i) => i.server);
     await c.waitFor(() => mcpNotices().length > 0, 10_000, "the MCP notice");
     await c.req("send", { text: "hi" });
     await c.waitFor(answered(/ok/), 5000);
@@ -302,18 +304,19 @@ test("codex: MCP servers that fail at startup make one notice, once, after the s
     const n = mcpNotices()[0];
     assert.equal(n.level, "warning");
     assert.equal(n.text, [
-      "3 MCP servers didn't start: alpha_mcp, delta_mcp, beta (OAuth sign-in needed: codex mcp login <name>)",
-      "alpha_mcp: The alpha_mcp MCP server requires OAuth reauthentication. Run `codex mcp login alpha_mcp`.",
-      "delta_mcp: The delta_mcp MCP server requires OAuth reauthentication. Run `codex mcp login delta_mcp`.",
-      "beta: The beta MCP server requires OAuth reauthentication. Run `codex mcp login beta`.",
+      "2 MCP servers didn't start: broken, gone",
+      "broken: connection refused",
+      "gone: No such file or directory (os error 2)",
     ].join("\n"));
+    assert.deepEqual(cards(), ["alpha_mcp", "delta_mcp", "beta"]);
     h.artifact("codex-mcp-startup");
-    // A new thread starts its servers again: the same failures aren't repeated.
+    // A new thread starts its servers again: the same failures aren't repeated, the sign-ins still needed are.
     await c.req("new_session");
     await c.req("send", { text: "again" });
     await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "assistant" && i.text === "ok"), 5000);
     await new Promise((r) => setTimeout(r, 500));
     assert.equal(mcpNotices().length, 0, "not again for the next thread");
+    assert.deepEqual(cards(), ["alpha_mcp", "delta_mcp", "beta"]);
   } finally {
     await h.stop();
   }

@@ -1,0 +1,7 @@
+{
+ "mcpServers": [
+  { "name": "tracker", "status": "needs-auth", "authUrl": "https://auth.example.com/tracker/authorize" },
+  { "name": "claude.ai Gmail", "status": "needs-auth", "source": "claudeai" }
+ ],
+ "turns": []
+}

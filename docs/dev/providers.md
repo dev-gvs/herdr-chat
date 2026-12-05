@@ -47,6 +47,7 @@ These are refined after the Claude and Codex research.
 - **limits:** `usage_limits {windows}`, `limit_reached {resetAt}` (host/limits.ts keeps them); **plan card:** `proposed_plan {key, text, streaming?}`
 - **decoration:** `status {key, text}`, `widget {key, placement, lines}`, `title {text}`, `notice {level, text}` (from the agent: extensions, hooks, system messages)
 - **session:** `session {id, file?, name?}`, `model {provider, id, name, reasoning, contextWindow}`, `thinking {level}`, `usage {contextTokens, contextWindow, cost}`, `compaction {phase, …}`, `retry {…}`
+- **MCP sign-in:** `mcp_sign_in {server, state: needed|done|failed, error?}` (protocol.md v3.16)
 - **lifecycle:** `exited {code, stderrTail}`
 
 ### Commands (core → adapter)
@@ -59,7 +60,9 @@ These are refined after the Claude and Codex research.
 - `history()`: the normalized events to rebuild a resumed session
 - `tuiCommand(session)`: the argv of the agent's own TUI on this session, for hand-offs. Examples: `pi --session <f>`, `claude --resume <id>`, `codex resume <id>`.
 - optional `forkPoints()` and `fork(point)`: the person's messages, and a new session holding what came before one of them (resolves with the message's text). Pi: `get_fork_messages` / `fork`. Claude Code: its transcript's prompts, then a restart with `--resume <id> --fork-session --resume-session-at <the answer before>` (the fork's transcript is written at its first prompt; until then the history is the original's up to that answer). Codex: the turns' first `userMessage`, then `thread/fork {lastTurnId: the turn before}` on the same model and effort.
+- optional `rewind(point)`: the session as it was before that message, for a rewind (protocol.md v3.15). Codex: `thread/revert` in place (0.174, experimental), forking where Codex refuses it. Without it the chat rewinds with `fork`; with neither it starts a new session carrying the kept conversation as a portable handoff
 - optional `shell({id, command})` (and `shellRun`: a shell command while idle is a run of its own), `stopTask(id)`, `taskOutput(id)`: the person's `!command`s and the agent's background work; the adapter reports that work with `background {tasks}` events (the whole list each time)
+- optional `mcpSignIn: {start(server), complete(server, callbackUrl)}`, with `capabilities.mcpSignIn`: the agent's own OAuth sign-in for an MCP server (protocol.md v3.16). `start` resolves with the page to approve on (null: signed in already); `complete` passes the address the browser landed on, or without one asks whether the agent finished by itself. Errors are the adapter's own lines, never the agent's text. Claude Code: `mcp_authenticate`, `mcp_oauth_callback_url`, `mcp_reconnect`, `mcp_status` (`host/providers/claude/mcp.ts`). Codex: `mcpServer/oauth/login`, `mcpServer/oauthLogin/completed`, `mcpServerStatus/list`; a pasted address is delivered to Codex's loopback by the host (`host/providers/codex/mcp.ts`)
 - optional `tuiInput(name)`: what the chat types into the agent's terminal for a built-in that opens one, so it lands on that screen (Pi `/login`, Claude Code `/config`).
 
 ### Capabilities (in `ChatState.capabilities`, the mod adapts)
@@ -78,6 +81,7 @@ These are refined after the Claude and Codex research.
 | `documents` (PDFs as `document` blocks, protocol v3.8) | no: the path line only | yes | no: the path line only | no |
 | `shell` (`!command`) | no | yes: `bash_command`, beside the conversation; the next prompt carries it | yes: `thread/shellCommand`, a turn of its own | no |
 | `background` (list, output, stop) | no | yes: `background_tasks_changed`, `get_task_output`, `stop_task` | yes: background terminals (polled), their streamed output, `terminate` | no |
+| `mcpSignIn` (MCP sign-in cards, protocol v3.16) | no: Pi has no MCP of its own | yes: `needs-auth` (init, `mcp_status`), claude.ai's connectors skipped; `mcp_authenticate`, a pasted address by `mcp_oauth_callback_url` + `mcp_reconnect` | yes: `startupStatus` `reauthenticationRequired` or "codex mcp login" in its error; `mcpServer/oauth/login`, a pasted address GET from the host to Codex's loopback | no: ACP carries no MCP status (agy's sign-in is on its internal RPC only); OpenCode's ACP neither |
 
 What else differs, from each agent's own mechanism, not from the chat:
 
@@ -92,6 +96,20 @@ What else differs, from each agent's own mechanism, not from the chat:
 | Usage limits (`state.limits`, `limitStop`; protocol.md v3.8) | none | `get_usage` and `rate_limit_event` (5-hour, weekly); stopped on a rejected request, `error: "rate_limit"` or a 429 | `account/rateLimits/read` and `/updated` (primary, secondary); stopped on `usageLimitExceeded`, `rateLimitExceeded` or a 429 | no |
 | The proposed plan (`proposed_plan` card) | none | `ExitPlanMode`'s `plan` | plan mode's `plan` item | no |
 | Send during an approval (`send` `decline`) | no approvals | denies, then steers | declines, then steers | no |
+
+### Rewind (protocol.md v3.15)
+
+The files are the core's (`host/checkpoints.ts`, git only, the same for every agent). The conversation
+follows each agent's own mechanism:
+
+| | Pi | Claude Code | Codex | Antigravity | OpenCode |
+|---|---|---|---|---|---|
+| How the session goes back | native: Pi's `fork` at the message's entry (a new session file; the old one stays) | native: a restart with `--resume <id> --fork-session --resume-session-at <the answer before>` (a new session id) | native: `thread/revert {beforeTurnId}`, the same thread cut; a Codex that refuses it (older, or a thread that isn't paginated): `thread/fork` through the turn before | handoff: a new `agy acp` session whose next prompt carries the kept conversation (portable.ts) | handoff, as Antigravity |
+| The message is the session's first | a new session | a new session | a new thread | a new session | a new session |
+
+A Local chat follows the agent it wraps. A message from an earlier agent's part of the chat (a segment) is
+a handoff for every agent: its session never held it. Antigravity is driven as always: the unmodified
+`agy acp`, one human-sent prompt per turn, its login untouched.
 
 Find in chat, quotes and replies (protocol v3.8) need nothing from an agent: the core searches its own timeline, and a quote or a reply is text in the message, so they work the same for Pi, Claude Code and Codex.
 
@@ -126,7 +144,7 @@ Find in chat, quotes and replies (protocol v3.8) need nothing from an agent: the
 
 ## What the agent is told
 
-One sentence about the chat goes into each agent's system prompt (`host/providers/instructions.ts`, as T3 Code's `runtimeInstructions.ts` does): images in a reply render inline from Markdown image syntax with an absolute path or an http(s) URL. Nothing about video, audio or file links: the chat shows no video or audio and doesn't open a path an answer links.
+A short note about the chat goes into each agent's system prompt (`host/providers/instructions.ts`, as T3 Code's `runtimeInstructions.ts` does): images in a reply render inline from Markdown image syntax with an absolute path or an http(s) URL; and (fork) how to start sub-agents that open as chats (`hc run … claude-chat "<task>"`). Nothing about video, audio or file links: the chat shows no video or audio and doesn't open a path an answer links.
 
 - **Claude Code:** `--append-system-prompt`. Claude Code takes one, so a user's own `--append-system-prompt` or `--append-system-prompt-file` (relative to the chat's folder) in `claude.args` is merged into it, first. A `-file` the host can't read is left as is, and the chat's sentence is dropped.
 - **Codex:** `developerInstructions` on `thread/start` and `thread/resume`. A thread's own replace the config's, so the user's `developer_instructions` (from `config/read`) go first. T3 Code sends its text as a turn's `additionalContext`, which Codex 0.173 doesn't have.

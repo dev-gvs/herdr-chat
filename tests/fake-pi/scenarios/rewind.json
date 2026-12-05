@@ -1,0 +1,7 @@
+{
+  "prompts": [
+    { "match": "^add", "steps": [{ "write": { "src/b.ts": "export const b = 2;\n", "src/a.ts": "export const a = 10;\n" } }, { "assistant": { "text": "Added `src/b.ts` and changed `a` to 10." } }] },
+    { "match": "^rename", "steps": [{ "write": { "src/a.ts": "export const alpha = 10;\n" } }, { "assistant": { "text": "Renamed `a` to `alpha`." } }] }
+  ],
+  "default": [{ "assistant": { "text": "ok" } }]
+}

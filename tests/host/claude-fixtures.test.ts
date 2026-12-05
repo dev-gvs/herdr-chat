@@ -26,11 +26,13 @@ test("claude fixture main.jsonl (no session-state events): text, a bash ask, Wri
   try {
     await h.client.waitFor(idle, 10_000);
     let items = await turn(h, "Reply with exactly the word: hello");
-    // The recording's init lists 8 plugin servers that failed or need sign-in: one notice for all.
+    // The recording's init lists 8 plugin servers: the 2 that failed share one notice, the 6 that need a
+    // sign-in get a card each, and claude.ai's connectors (connected or pending) none.
     const mcp = items.filter((i) => i.kind === "notice");
     assert.equal(mcp.length, 1);
-    assert.match(mcp[0].text, /^8 MCP servers didn't start: plugin:plugin-b:server-a, .* \(6 need OAuth sign-in: run \/mcp in \/tui\)\nplugin:plugin-b:server-a: needs OAuth sign-in\n/);
-    items = items.filter((i) => i.kind !== "notice");
+    assert.match(mcp[0].text, /^2 MCP servers didn't start: plugin:[^\n]+\nplugin:[^:]+:[^:]+: failed to connect\n/);
+    assert.equal(items.filter((i) => i.kind === "mcp_sign_in" && i.state === "needed").length, 6);
+    items = items.filter((i) => i.kind !== "notice" && i.kind !== "mcp_sign_in");
     assert.deepEqual(items.map((i) => [i.kind, i.text]), [["user", "Reply with exactly the word: hello"], ["assistant", "hello"]]);
     assert.equal(items[1].model, "claude-haiku-5-5");
 
@@ -70,7 +72,7 @@ test("claude fixture extra.jsonl: image prompt + summarized thinking, deferred t
     await h.client.waitFor(idle, 10_000);
     const img = join(h.dir, "red.png");
     writeFileSync(img, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEklEQVR4nGP4z8CAFWEXHbQSACj/P8Fu7N9hAAAAAElFTkSuQmCC", "base64"));
-    let items = (await turn(h, "What colour is this image? One word.", undefined, { images: [img] })).filter((i) => i.kind !== "notice");
+    let items = (await turn(h, "What colour is this image? One word.", undefined, { images: [img] })).filter((i) => i.kind !== "notice" && i.kind !== "mcp_sign_in");
     assert.deepEqual(items.map((i) => i.kind), ["user", "thinking", "assistant"]);
     assert.equal(items[0].images, 1);
     assert.match(items[1].text, /small red square/);

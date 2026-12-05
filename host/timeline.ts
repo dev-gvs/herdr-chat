@@ -87,7 +87,9 @@ export type Plan = { explanation?: string; steps: PlanStep[] };
 export type PlanItem = Nested & { id: string; kind: "plan"; ts: number } & Plan;
 /** A plan the agent proposed (Claude Code's ExitPlanMode, Codex's plan item): markdown, a card of its own. */
 export type ProposedPlanItem = Nested & { id: string; kind: "proposed_plan"; ts: number; text: string; streaming: boolean };
-export type Item = UserItem | AssistantItem | ThinkingItem | ToolItem | NoticeItem | CustomItem | PlanItem | ProposedPlanItem;
+/** An MCP server that needs a sign-in (protocol.md v3.16): a card with a Sign in button, a quiet row once signed in. */
+export type McpSignInItem = Nested & { id: string; kind: "mcp_sign_in"; ts: number; server: string; state: "needed" | "done" | "failed"; error?: string };
+export type Item = UserItem | AssistantItem | ThinkingItem | ToolItem | NoticeItem | CustomItem | PlanItem | ProposedPlanItem | McpSignInItem;
 
 /**
  * An item as the wire carries it. Saved images go as parallel arrays, paths
@@ -330,6 +332,33 @@ export class Timeline {
     this.cardsByKey.set(key, added.id);
   }
 
+  /**
+   * One card per server: a sign-in still open is updated in place, and a server that needs one again after it
+   * was signed in gets a new card, at the end. A server signed in with no card up has nothing to show.
+   */
+  private setMcpSignIn(ev: EventOf<"mcp_sign_in">, now: number): void {
+    const key = `mcp:${ev.server}`;
+    const known = this.cardsByKey.get(key);
+    const item = known !== undefined ? this.byId.get(known) : undefined;
+    if (item?.kind === "mcp_sign_in" && (item.state !== "done" || ev.state === "done")) {
+      if (item.state === ev.state && item.error === ev.error) return;
+      item.state = ev.state;
+      if (ev.error) item.error = ev.error;
+      else delete item.error;
+      this.dirty.add(item.id);
+      return;
+    }
+    if (ev.state === "done") return;
+    const added = this.add<McpSignInItem>({ id: newId("mcp"), kind: "mcp_sign_in", ts: now, server: ev.server, state: ev.state, ...(ev.error ? { error: ev.error } : {}) });
+    this.cardsByKey.set(key, added.id);
+  }
+
+  /** The sign-in card for an item id, for the ops. */
+  mcpSignIn(id: string): McpSignInItem | null {
+    const it = this.byId.get(id);
+    return it?.kind === "mcp_sign_in" ? it : null;
+  }
+
   private replacePlan(plan: Plan | null): void {
     this.plan = plan;
     this.planChanged = true;
@@ -477,6 +506,9 @@ export class Timeline {
         return true;
       case "proposed_plan":
         this.setProposedPlan(ev, now);
+        return true;
+      case "mcp_sign_in":
+        this.setMcpSignIn(ev, now);
         return true;
       case "subagent_plan":
         // A subagent whose card isn't on the timeline (cut from the history) has nowhere to show its plan.

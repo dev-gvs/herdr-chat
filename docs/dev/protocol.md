@@ -538,7 +538,7 @@ queue: { steering: string[]; followUp: string[];
 
 ## Host env (tests, tuning)
 
-`HERDR_CHAT_HC` (hc binary, default `hc`), `HERDR_CHAT_HANDOFF_POLL_MS` (2000), `HERDR_CHAT_HANDOFF_GRACE_MS` (60000), `HERDR_CHAT_PLATFORM` (the OS whose clipboard and image tools the host uses, default Node's `process.platform`: the tests run Linux's on any machine), `HERDR_CHAT_DOWNLOADS` (where `save_plan` with `to: "downloads"` writes; default `~/Downloads`, v3.11 (fork)).
+`HERDR_CHAT_HC` (hc binary, default `hc`), `HERDR_CHAT_HANDOFF_POLL_MS` (2000), `HERDR_CHAT_HANDOFF_GRACE_MS` (60000), `HERDR_CHAT_PLATFORM` (the OS whose clipboard and image tools the host uses, default Node's `process.platform`: the tests run Linux's on any machine), `HERDR_CHAT_DOWNLOADS` (where `save_plan` with `to: "downloads"` writes; default `~/Downloads`, v3.11 (fork)), `HERDR_CHAT_MCP_POLL_MS` (how often Claude Code's `mcp_status` is asked while a server connects or a sign-in is open, default 2000, v3.16 (fork)).
 
 ## Notes for the mod
 
@@ -976,6 +976,114 @@ props) takes the handoff itself.
   then replaces the host with that agent's (`Connection.choose(agent, model, {handoff: true})`), keeping the
   timeline on screen until the new host's snapshot (v3.9's `historyPending`). Refused while the agent works.
   Only a sub-agent's chat keeps its agent (its parent drives the session): its picker shows the others dimmed.
+
+## v3.15 (fork): checkpoint rewind (additive)
+
+T3 Code's checkpoints and "Edit from here" (`CheckpointStore`, `checkpointCaptureIndex.ts`,
+`RevertConfirmHost`): before each run the host snapshots the chat's folder, and a message's "Rewind to
+here" cuts the conversation to before it, the agent's session too, and can put the files back as that
+message found them (`host/checkpoints.ts`).
+
+### Snapshots
+
+- **When.** Before a message that starts a run reaches the agent (`send`, a held follow-up too), awaited,
+  so the agent can't touch a file first: a `turn` snapshot. After each run settles: `end`. When the agent
+  starts a run on its own: `run`, a boundary. When the host is up and idle: `end`, the baseline. A steer
+  joins a run and takes none.
+- **How.** Git plumbing on an index of the chat's own, `<git common dir>/herdr-chat/index-<chat>`, seeded
+  from HEAD: `git add -A -- .` from the chat's folder (untracked files in, ignored ones out, a file ignored
+  since an earlier snapshot dropped unless HEAD tracks it), `write-tree`, `commit-tree` with HEAD as parent,
+  and `update-ref refs/herdr-chat/<chat>/<seq>`. The person's branch, index, stash and HEAD are never
+  touched, and nothing is on a branch or tag (`git log --all` does list the commits). The index outlives
+  each snapshot, so `git add` re-hashes only files whose stat changed: on a big repository a snapshot
+  costs about a `git status`. Outside the folder a snapshot holds HEAD's files; a rewind never touches
+  them. A nested repository (a gitlink) is never restored.
+- **The record.** `<stateDir>/checkpoints/<chat>.json`: `{v: 1, next, snaps: [{seq, kind, commit, n?, text?, ts}]}`.
+  A `turn` names its message by `text` and `n`, its place among the timeline's top-level user messages
+  (segments included); a rebuilt timeline finds each one by its text, nearest that place, in order. `commit`
+  is null where nothing could be captured: the message can still be rewound, its files can't.
+- **Not a repository.** No snapshot is taken; `state.checkpoints` says why.
+- **Cleanup.** `/new`, `/resume` of another session and `/fork` drop the chat's snapshots. A rewind drops
+  the message's and every later one. A chat whose pane closes drops its refs, its index and its record.
+
+### ChatState and items
+
+```ts
+checkpoints: { available: boolean; reason: string | null };   // reason: "not a git repository", "git isn't installed"
+// user items:
+checkpoint?: number;   // the snapshot before the run this message started: "Rewind to here" is offered
+```
+
+### Ops
+
+| op | args | data | notes |
+|---|---|---|---|
+| `rewind_preview` | `item` | `{text, conversation: "native" \| "handoff", agent, files}` | refused while a run is active and for a message without `checkpoint`. `text`: the message as typed. `files`: `{restorable: false, reason}`, or `{restorable: true, token, count, added, removed, changes: {path, status: "modified" \| "added" \| "deleted", added, removed}[], outside: string[], outsideCount}`: what putting the files back changes now, relative to the chat's folder (`added`: restored, `deleted`: removed; at most 30 listed). `outside`: of those, the paths changed after a run's end and before the next run's start, or since the last run (the person's own edits) |
+| `rewind` | `item`, `files: boolean`, `token?` | `{text, restored: number \| null}` | refused while a run is active. With `files`, `token` (the preview's) is required, and a folder that changed since the preview refuses before anything moves. The session goes back first (below), then the timeline is rebuilt, then the files are put back. `text` is the client's to put in its composer. A notice says what happened. The files before the rewind stay under `refs/herdr-chat/<chat>/rewound-<ms>` (the last 5) |
+
+### The agent's session
+
+- **Native.** The adapter's `rewind(point)` where it has one (Codex: `thread/revert {beforeTurnId}`, the
+  thread cut in place; a Codex that refuses it forks), else its `fork(point)` (Pi's `fork`, Claude Code's
+  `--fork-session --resume-session-at`). The point is the agent's fork point with the message's text,
+  counted from the end. The chat's segments before this agent's part stay.
+- **Handoff.** An agent without `fork` (Antigravity, OpenCode), a message in an earlier agent's segment, or
+  a message the agent's fork points don't hold: what comes before the message becomes the chat's segments
+  (the earlier agent's part cut there, or this agent's part as one more segment), the agent starts a new
+  session, and its next prompt carries all of it (v3.14, `pending: {full: true}`). Rewinding to the
+  chat's first message leaves no segments: a plain new session.
+
+### The mod
+
+A user message with `checkpoint` shows "Rewind to here" (undo icon) in its hover actions, before copy;
+not in a sub-agent's chat. A click asks `rewind_preview` (refused with a hint while the agent works) and
+shows the card over the composer (`rewind.js`, visual-v2.md §5): Cancel, "Revert files too" (`files:
+true`, off without checkpoints or with nothing to put back) and "Revert and keep changes" (`files: false`).
+Esc closes it. The result's `text` goes in the composer. Controls `rewind:cancel|files|chat`, and the
+command `click:rewind-item:<id>` opens it (the e2e flows and box scenes).
+
+## v3.16 (fork): MCP sign-in cards (additive)
+
+T3 Code's McpSignInCard, McpSignInDialog and the server side behind them (`McpSignIn.ts`, the adapters'
+`mcpSignIn`): an MCP server that needs an OAuth sign-in gets a card, and the sign-in runs from it. The agent runs
+the OAuth flow and keeps the token; the host only relays the sign-in page's address to the client that asked and
+the address the browser landed on to the agent. Neither goes into the timeline, the transcript or the log.
+
+### ChatState and items
+
+```ts
+capabilities.mcpSignIn?: boolean;   // the agent signs its MCP servers in from the chat (Claude Code, Codex)
+| { id; kind: "mcp_sign_in"; ts; server: string; state: "needed" | "done" | "failed"; error?: string }
+```
+
+- One card per server. A card not yet signed in is updated in place; a server that needs a sign-in again after
+  it got one gets a new card. `failed`: the agent refused the sign-in just made (`error`, a line for the person).
+- A server that only needs a sign-in is no longer in the "MCP servers didn't start" notice; the notice keeps the
+  ones that failed otherwise.
+- Claude Code: `needs-auth` in `system/init`'s `mcp_servers` (each turn) or in `mcp_status`, which the host asks
+  right after `initialize` (init comes only with the first turn) and again every 2 s while a server is `pending`.
+  claude.ai's connectors (`source`/`scope: "claudeai"`) never get a card: every one the person never connected
+  reports `needs-auth`. Codex: `mcpServer/startupStatus/updated` `failed` with `failureReason:
+  "reauthenticationRequired"`, or an error that says to run `codex mcp login` (a missing login has no reason).
+- Live only: a resumed session's history has no cards; the next status report brings back the ones still needed.
+
+### Ops
+
+| op | args | data | notes |
+|---|---|---|---|
+| `mcp_sign_in_start` | `item` | `{url: string \| null}` | the agent's sign-in page (http/https), for the client to open; null: the server is signed in already (the card turns `done`). Claude Code: `mcp_authenticate` (`authUrl` with `requiresUserAction`), then the host watches `mcp_status` for 10 min, since a browser on the agent's machine finishes on the CLI's own page. Codex: `mcpServerStatus/list` first (a card can outlive its problem), then `mcpServer/oauth/login {name, threadId}` |
+| `mcp_sign_in_complete` | `item`, `callbackUrl?` | `{done: boolean}` | `callbackUrl`: the address the browser landed on (often a loopback page on another machine; a missing `http://` is added). Claude Code: `mcp_status` first (already connected: done), then `mcp_oauth_callback_url` and `mcp_reconnect` (the CLI reconnects after its own page, not after a pasted address). Codex: the address must answer the login (its `redirect_uri`, `state`, one `code` or `error`) on a loopback host; the host GETs it from Codex's machine and waits up to 30 s for `mcpServer/oauthLogin/completed`. Without `callbackUrl`: whether the agent finished it by itself. Errors are the host's own lines, never the agent's text (it can echo the address) |
+
+The card turns `done` from the agent too: Claude Code's `mcp_status` `connected`, Codex's `oauthLogin/completed
+{success: true}` or `startupStatus` `ready`.
+
+### The mod
+
+`mcpcard.js` (visual-v2.md §7). Sign in asks `mcp_sign_in_start` and opens the page with `cx.open_url` (http/https
+only; `xdg-open`/`open` on a Herdr without it); the card then offers Open sign-in page, Copy link and the paste
+field, and Finish sign-in sends `mcp_sign_in_complete`. The page's address lives only in the card's own state until
+it closes. Without `capabilities.mcpSignIn` the card is a row saying the server needs a sign-in. Controls
+`click:mcp:<start|open|copy|paste|finish|cancel>:<item id>[:<address>]` (the e2e flows and box scenes).
 
 ## v3.9: a restart keeps the conversation (additive)
 

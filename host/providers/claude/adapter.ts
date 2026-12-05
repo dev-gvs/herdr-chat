@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { ClaudeProcess } from "./process.ts";
 import type { ClaudeRecord } from "./process.ts";
 import { ClaudeMapper } from "./mapper.ts";
-import { mcpFailureNotice } from "../mcp.ts";
+import { ClaudeMcp } from "./mcp.ts";
 import { agentEnv } from "../env.ts";
 import { CHAT_INSTRUCTIONS, withAppendedPrompt } from "../instructions.ts";
 import type { Priority } from "./mapper.ts";
@@ -63,7 +63,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   readonly capabilities: Capabilities = {
     steer: true, followUp: true, thinkingLevels: EFFORT_LEVELS, permissions: true, permissionModes: CLAUDE_PERMISSION_MODES,
     extensionUi: false, compact: true, compactInstructions: true, rename: true, fork: true, images: true, cost: true, tui: true, documents: true,
-    shell: true, background: true,
+    shell: true, background: true, mcpSignIn: true,
   };
   private opts: AdapterOptions;
   private proc: ClaudeProcess | null = null;
@@ -74,7 +74,11 @@ export class ClaudeAdapter implements ProviderAdapter {
   private bg = new ClaudeBackground();
   /** Background work the last process died with, told to the agent with the next prompt. */
   private lostWork: string[] = [];
-  private mcpReported = new Set<string>();
+  readonly mcpSignIn = new ClaudeMcp({
+    control: () => (this.proc ? (req, ms) => this.proc!.control(req, ms) : null),
+    emit: (ev) => this.emit(ev),
+    log: (msg) => this.host?.log(msg),
+  });
   private sessionId: string | null = null;
   private file: string | null = null;
   /**
@@ -224,6 +228,8 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.emitModel();
     if (this.effort) this.emit({ type: "thinking", level: this.effort });
     this.refreshLimits().catch((e) => host.log(`get_usage failed: ${e instanceof Error ? e.message : e}`));
+    // init's MCP status comes only with the first turn: a server that needs a sign-in is shown before it.
+    this.mcpSignIn.started();
     const other = liveHolder(id, p.pid);
     if (other) this.emit({ type: "notice", level: "warning", source: "host", text: `This session is also open in another Claude Code process (pid ${other.pid}${other.kind ? `, ${other.kind}` : ""}). Two writers on one session can lose turns.` });
     return { streaming: false, hasHistory: Boolean(fork) || (resume && hasMessages(this.file)) };
@@ -312,6 +318,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.liveOutput.clear();
     for (const t of [this.watchdog, this.settleTimer, this.interruptTimer]) if (t) clearTimeout(t);
     this.watchdog = this.settleTimer = this.interruptTimer = null;
+    this.mcpSignIn.stop();
     this.asks.clear();
     if (this.compactWaiter) {
       this.compactWaiter.reject(new Error("Claude Code stopped"));
@@ -425,11 +432,7 @@ export class ClaudeAdapter implements ProviderAdapter {
           this.mapper.initModel = rec.model;
           this.emitModel();
         }
-        // init comes with every turn: each failed MCP server is told once, all of one init in one notice.
-        const failed = (Array.isArray(rec.mcp_servers) ? rec.mcp_servers : [])
-          .filter((m: Rec) => (m?.status === "failed" || m?.status === "needs-auth") && typeof m.name === "string" && !this.mcpReported.has(m.name));
-        for (const m of failed) this.mcpReported.add(m.name);
-        if (failed.length) this.emit({ type: "notice", level: "warning", source: "notify", text: mcpFailureNotice(failed.map((m: Rec) => ({ name: m.name, auth: m.status === "needs-auth", detail: m.status === "needs-auth" ? "needs OAuth sign-in" : "failed to connect" })), "run /mcp in /tui") });
+        if (Array.isArray(rec.mcp_servers)) this.mcpSignIn.onServers(rec.mcp_servers);
         return;
       }
       case "task_started":

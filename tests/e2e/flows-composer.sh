@@ -69,13 +69,14 @@ five"
       click "$X" "$(at_window "$Y")"
       expect '[ "$(d "\"$FOLD\" in d[\"expanded\"]")" = false ]' "a second click shuts it" 3
       if [ -z "${KWIN:-}" ]; then
-        step "composer: the wheel over the composer leaves the timeline; beside it, the timeline scrolls"
+        step "composer: the wheel scrolls the timeline over the composer and beside it"
         cmd click:latest; sleep 0.4
         T0=$(d 'd["top"]')
         wheel "774:774" "$((PANE_B - 60))" 120 >>"$LOG"
         sleep 0.6; cmd hover:; sleep 0.3
-        [ "$(d 'd["sticky"]')" = true ] && [ "$(d 'd["top"]')" = "$T0" ] && ok "a wheel over the card didn't scroll the timeline" \
-          || fail "a wheel over the card scrolled the timeline (sticky $(d 'd["sticky"]'), top $T0 → $(d 'd["top"]'))"
+        [ "$(d 'd["sticky"]')" = false ] && [ "$(d 'd["top"]')" != "$T0" ] && ok "a wheel over the composer scrolls the timeline" \
+          || fail "a wheel over the composer didn't scroll the timeline (sticky $(d 'd["sticky"]'), top $T0 → $(d 'd["top"]'))"
+        cmd click:latest; sleep 0.4
         wheel "300:300" "$((PANE_B - 10))" 120 >>"$LOG"
         sleep 0.6; cmd hover:
         expect '[ "$(d "d[\"sticky\"]")" = false ]' "a wheel beside the composer, under its bottom edge, scrolls the timeline behind it" 3

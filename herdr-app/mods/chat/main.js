@@ -66,6 +66,7 @@ import { shellChip, shellCommandOf } from "./shell.js";
 import { recoveryBanner } from "./limits.js";
 import { blocking, solid, topFade } from "./overlay.js";
 import { PlanCards } from "./plancard.js";
+import { McpCards } from "./mcpcard.js";
 import { MOD, PROVIDERS, PROVIDER_NAMES, alpha, baseName, count, hexId, homeRel, icon, message, monoFont, plural, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
 
 const COL_MAX = 800;
@@ -122,6 +123,7 @@ export default class HerdrChat extends View {
     this.full = new Map();
     this.dialog = new DialogCard((cx) => { this.debug?.mark(); cx?.notify(); }, () => this.composer.focus());
     this.planCards = new PlanCards(this);
+    this.mcpCards = new McpCards(this);
     this.picker = null;
     this.catalogs = new Map(); // agent → its model catalog (catalog.js), for the picker while the agent is still open
     this.agents = null; // the installed agents, once read
@@ -2089,6 +2091,7 @@ export default class HerdrChat extends View {
       case "handoff:show": return this.showHandoff(cx);
       case "handoff:close": return this.closeTui(cx);
       case "handoff:cancel": this.confirmClose = null; break;
+      case "rewind:cancel": case "rewind:files": case "rewind:chat": return this.rewindAct(what.slice(7), cx);
       case "conflict:go": return this.goToConflict(cx);
       case "conflict:take": return this.fire("take_over", {}, cx);
       case "conflict:new": return this.fire("new_session", {}, cx);
@@ -2144,6 +2147,18 @@ export default class HerdrChat extends View {
           }
           if (act === "save-cancel") return this.planCards.cancelSave(cx);
           return this.planCards.pick(act, it, cx);
+        }
+        if (what.startsWith("mcp:")) { // mcp:<start|open|copy|paste|finish|cancel>:<item id>[:<pasted address>]
+          const [, act, id, ...rest] = what.split(":");
+          const it = this.store.get(id);
+          if (!it || it.kind !== "mcp_sign_in") break;
+          if (act === "start") return this.mcpCards.begin(it, cx);
+          if (act === "open") return this.mcpCards.open(it, cx);
+          if (act === "copy") return this.mcpCards.copyLink(it, cx);
+          if (act === "paste") return this.mcpCards.paste(it, rest.join(":"), cx);
+          if (act === "finish") return this.mcpCards.finish(it, cx);
+          if (act === "cancel") return this.mcpCards.cancel(it, cx);
+          break;
         }
         if (what.startsWith("picker:scope:")) return this.picker?.scope(Number(what.slice(13)), cx);
         if (what.startsWith("picker:fav:")) return this.picker?.toggleFavorite?.(Number(what.slice(11)), cx);
@@ -2275,6 +2290,7 @@ export default class HerdrChat extends View {
       return;
     }
     if (c === "focus") this.focusInput(); else if (c.startsWith("toggle:")) this.toggle(c.slice(7), cx);
+    else if (c.startsWith("click:rewind-item:")) { const it = this.store.get(c.slice(18)); if (it) this.askRewind(it, cx); }
     else if (c.startsWith("click:")) this.control(c.slice(6), cx);
     else if (c.startsWith("scroll:by:")) {
       const dy = Number(c.slice(10));
@@ -2573,9 +2589,10 @@ export default class HerdrChat extends View {
       widgets: s.widgets.map((w) => w.key), commands: s.commands.length, commandNames: s.commands.map((c) => c.name),
       items: this.store.items.map((it) => ({ id: it.id, kind: it.kind, ...(it.parent ? { parent: it.parent } : {}), ...(it.status ? { status: it.status } : {}), ...(it.streaming ? { streaming: true } : {}), ...(it.shell ? { shell: true } : {}),
         ...(it.detail?.type === "agent" ? { live: cardLive(it, rows.children).map((x) => x.id) } : {}),
-        ...(it.kind === "user" ? { text: it.text.slice(0, 200), source: it.source, from: it.from ?? null, skills: skillsOf(it).map((s) => s.name), ...(it.stopped ? { stopped: true } : {}) } : {}),
+        ...(it.kind === "user" ? { text: it.text.slice(0, 200), source: it.source, from: it.from ?? null, skills: skillsOf(it).map((s) => s.name), ...(it.stopped ? { stopped: true } : {}), ...(it.checkpoint != null ? { checkpoint: it.checkpoint } : {}) } : {}),
         ...(it.interrupted ? { interrupted: true } : {}),
         ...(it.kind === "tool" ? { name: it.name, title: it.title, images: it.images ?? [] } : {}),
+        ...(it.kind === "mcp_sign_in" ? { server: it.server, state: it.state, error: it.error ?? null } : {}),
         ...(it.kind === "assistant" ? { len: it.text.length, stopReason: it.stopReason ?? null } : {}),
         ...(it.kind === "notice" ? { level: it.level, text: (it.text ?? "").slice(0, 200), source: it.source ?? null } : {}) })),
       hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
@@ -2588,7 +2605,7 @@ export default class HerdrChat extends View {
       closedBy: this.closedBy ?? null, footerTier: this.footerTier ?? null, footerStatuses: this.footerStatuses ?? null, bottomH: this.bottomH ?? null, queueLabels: queueLabels(s).map((x) => x[0]), byeAt: this.byeAt ?? null,
       handoff: this.handoff, transcript: this.transcript, hostHandoff: s.handoff ?? null, conflict: s.conflict ?? null,
       media: this.media.dump(), find: this.find.dump(), reply: this.quotes.reply, quotes: this.quotes.chips(this.composer).map((x) => this.quotes.cited.get(x.token.id)),
-      confirmClose: Boolean(this.confirmClose),
+      confirmClose: Boolean(this.confirmClose), hover: this.hover ?? null,
       rewindAsk: this.rewindAsk ? { item: this.rewindAsk.item, busy: this.rewindAsk.busy, conversation: this.rewindAsk.preview?.conversation, files: this.rewindAsk.preview?.files?.count ?? null } : null,
       checkpoints: s.checkpoints ?? null,
       placeFrom: this.placeFrom, placeError: this.placeError ?? null, healed: this.healed ?? 0,
@@ -2621,7 +2638,7 @@ export default class HerdrChat extends View {
       blocks: this.store.items.filter((it) => it.kind === "assistant" && it.blocks?.length).map((it) => ({ id: it.id, types: it.blocks.map((b) => b.type + (b.open ? "*" : "")) })),
       renderError: this.renderError ?? null,
       limits: s.limits ?? null, limitStop: s.limitStop ?? null, limitsOpen: Boolean(this.limitsOpen),
-      planCards: this.planCards.dump(), switches: this.store.items.filter((it) => it.modelSwitch).map((it) => ({ id: it.id, ...it.modelSwitch })),
+      planCards: this.planCards.dump(), mcpCards: this.mcpCards.dump(), switches: this.store.items.filter((it) => it.modelSwitch).map((it) => ({ id: it.id, ...it.modelSwitch })),
       perf: this.perf ? { renders: this.perf.n, avgMs: +(this.perf.total / this.perf.n).toFixed(2), maxMs: this.perf.max } : null,
       settings: { font_family: settings()?.font_family ?? null, font: settings()?.font ?? null, dark: settings()?.dark ?? null },
     };
@@ -2739,6 +2756,7 @@ export default class HerdrChat extends View {
       setSvgHover: (key, on, cx) => this.setSvgHover(key, on, cx), groupOpen: (id) => this.groups.get(id),
       groupAnim: (id) => this.groupAnims.get(id) ?? null, groupMeasured: (id, h, cx) => this.groupMeasured(id, h, cx),
       modelName: (m) => this.modelName(m), showCost: this.caps()?.cost !== false, planCards: this.planCards,
+      mcpCards: this.mcpCards, mcpSignIn: this.caps()?.mcpSignIn === true, agentName: this.providerName(),
       children: this.children, color: (fg) => (fg?.startsWith("#") ? fg : theme()[fg] ?? null),
       find: (id) => this.find.marker(id), goTo: (id, cx) => this.find.bring(id, cx),
       rewind: this.sub ? null : (it, cx) => this.askRewind(it, cx),
@@ -2873,7 +2891,11 @@ export default class HerdrChat extends View {
             .child(icon("chevron-down", 14).text_color(t.muted)).child("Scroll to end")
             .when(queued > 0, (x) => x.child(div().text_color(t.muted).child(`· ${queued} queued`))))))
         // The composer and what stacks on it float over the timeline's bottom, which scrolls on under them.
-        .child(div().absolute().left(0).right(0).bottom(0).pt(OVERLAY_TOP).child(this.column(div().child(blocking(bottom)))))));
+        .child(div().absolute().left(0).right(0).bottom(0).pt(OVERLAY_TOP).child(this.column(div().child(blocking(bottom, (e, cx) => this.wheelTimeline(e, cx))))))));
+  }
+
+  wheelTimeline(e, cx) {
+    this.timeline.wheel(e, cx);
   }
 
   // The floating overlay's height, layout px, as last drawn.

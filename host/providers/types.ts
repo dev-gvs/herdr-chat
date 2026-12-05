@@ -69,6 +69,8 @@ export type Capabilities = {
   shell?: boolean;
   /** Background tasks are reported (`background` events) and can be stopped (`stopTask`). */
   background?: boolean;
+  /** An MCP server that needs a sign-in can be signed in from the chat (`mcpSignIn`, protocol.md v3.16). */
+  mcpSignIn?: boolean;
 };
 
 /**
@@ -216,6 +218,12 @@ export type NormalizedEvent = Common &
     | { type: "subagent_plan"; key: string; parent: string; explanation?: string; steps: PlanStep[] }
     /** A plan the agent proposes (Claude Code's ExitPlanMode, Codex's plan item): a card that stays, replaced in place per `key`. */
     | { type: "proposed_plan"; key: string; text: string; streaming?: boolean }
+
+    /**
+     * An MCP server needs a sign-in (`needed`), got one (`done`), or the agent refused the one just made
+     * (`failed`, `error` a line for the person). Only from an adapter with `mcpSignIn`.
+     */
+    | { type: "mcp_sign_in"; server: string; state: "needed" | "done" | "failed"; error?: string }
 
     /** Every task the agent has running in the background now; it replaces the last list. */
     | { type: "background"; tasks: BackgroundTask[] }
@@ -476,6 +484,24 @@ export interface ProviderAdapter {
    * portable handoff.
    */
   rewind?(point: string): Promise<{ text: string }>;
+
+  /** Optional, with `capabilities.mcpSignIn`: the agent's own OAuth sign-in for its MCP servers. */
+  readonly mcpSignIn?: McpSignIn;
+}
+
+/**
+ * The agent runs the OAuth flow and keeps the token; the chat opens the page and, when the browser's redirect
+ * can't reach the agent (another machine), passes on the address the browser landed on. Errors are lines for
+ * the person, never the agent's own text: it can echo the address, which carries the code.
+ */
+export interface McpSignIn {
+  /** The page to approve on, or null when the server is signed in already. */
+  start(server: string): Promise<{ url: string | null }>;
+  /**
+   * With `callbackUrl`: gives the agent the address the browser was sent back to, and the server reconnects.
+   * Without: whether the agent finished it by itself. Resolves true once the server is signed in.
+   */
+  complete(server: string, callbackUrl: string | null): Promise<boolean>;
 }
 
 /** A message the session can be forked before: the agent's id for it, and its text as typed. */

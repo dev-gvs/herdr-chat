@@ -16,10 +16,10 @@ export function solid(el, r, t) {
 // pointer gets the event, the topmost first. So the stack takes the presses,
 // the wheel and the pointer's moves (hovers, tooltips) once its own children
 // have had them, and the rows under it never see them.
-export function blocking(el) {
+export function blocking(el, onWheel = undefined) {
   const stop = (_e, cx) => cx.stop_propagation();
   for (const b of ["left", "right", "middle"]) el = el.on_mouse_down(b, stop).on_mouse_up(b, stop);
-  return el.on_scroll_wheel(stop).on_mouse_move(stop).cursor_default();
+  return el.on_scroll_wheel((e, cx) => { onWheel?.(e, cx); cx.stop_propagation(); }).on_mouse_move(stop).cursor_default();
 }
 
 // T3's topbar-scroll-fade: the timeline fades out over its top 24 px. GPUI

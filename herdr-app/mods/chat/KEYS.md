@@ -61,6 +61,9 @@ With nothing typed in the composer, a card the agent waits on takes the keys:
   With text typed, `steer` (Enter) declines every waiting approval and sends
   the text as the redirect (T3 Code).
 - The plan card's Save to workspace form: Enter saves, Esc cancels.
+- The MCP sign-in card's address field: Enter finishes the sign-in, Esc cancels.
+- The rewind card ("Rewind to here" on a message): Esc cancels. Its buttons
+  take no key: a rewind that reverts files is a click.
 - A question card: one option is highlighted, at first the one the agent
   recommends (else the first). ↑↓ move the highlight through every question's
   options and its Other field. Enter answers the question with the highlighted

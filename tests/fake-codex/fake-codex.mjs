@@ -9,6 +9,7 @@ import { join, basename } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
+import { createServer } from "node:http";
 
 const argv = process.argv.slice(2);
 const sub = argv.find((a, i) => !a.startsWith("-") && !(argv[i - 1] === "-c" || argv[i - 1] === "--config" || argv[i - 1] === "--enable" || argv[i - 1] === "--disable" || argv[i - 1] === "-p" || argv[i - 1] === "--profile"));
@@ -612,6 +613,42 @@ async function startTurn(t, params, steps) {
 
 const err = (code, message) => ({ __error: { code, message } });
 
+// MCP servers (the scenario's `mcpServers`: {name, login: true} needs a sign-in). Each thread starts them; one
+// without a login fails with Codex's text, which names `codex mcp login` but no failureReason. The sign-in is
+// Codex's own: a loopback callback, then oauthLogin/completed and the server ready in the login's thread.
+const mcpServers = (scenario.mcpServers ?? []).map((m) => ({ ...m, loggedIn: !m.login }));
+function mcpStartup(threadId) {
+  for (const m of mcpServers) notify("mcpServer/startupStatus/updated", { threadId, name: m.name, status: "starting", error: null, failureReason: null });
+  setTimeout(() => {
+    for (const m of mcpServers) {
+      notify("mcpServer/startupStatus/updated", m.loggedIn
+        ? { threadId, name: m.name, status: "ready", error: null, failureReason: null }
+        : { threadId, name: m.name, status: "failed", error: `The ${m.name} MCP server is not logged in. Run \`codex mcp login ${m.name}\`.`, failureReason: null });
+    }
+  }, 100 / SPEED);
+}
+async function mcpLogin(m, threadId) {
+  m.login?.close?.();
+  const state = randomUUID();
+  const loginId = randomUUID();
+  const server = createServer((req, res) => {
+    const u = new URL(`http://localhost${req.url}`);
+    const ok = u.searchParams.get("state") === state && Boolean(u.searchParams.get("code"));
+    res.writeHead(ok ? 200 : 400, { "content-type": "text/plain" }).end(ok ? "Signed in. You can close this page." : "Not this sign-in");
+    if (u.searchParams.get("state") !== state) return;
+    server.close();
+    m.login = null;
+    m.loggedIn = ok;
+    notify("mcpServer/oauthLogin/completed", { name: m.name, success: ok, error: ok ? null : "denied", loginId, threadId: threadId ?? null });
+    if (ok && threadId) notify("mcpServer/startupStatus/updated", { threadId, name: m.name, status: "ready", error: null, failureReason: null });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  m.login = server;
+  const url = new URL(m.authUrl ?? `https://auth.example.com/${m.name}/authorize`);
+  for (const [k, v] of Object.entries({ response_type: "code", client_id: "fake", redirect_uri: `http://127.0.0.1:${server.address().port}/callback`, state })) url.searchParams.set(k, v);
+  return { authorizationUrl: url.toString(), loginId };
+}
+
 async function handle(msg) {
   const p = msg.params ?? {};
   switch (msg.method) {
@@ -630,6 +667,14 @@ async function handle(msg) {
       return { data: [{ cwd: CWD, skills: SKILLS, errors: [] }] };
     case "config/read": // the user's developer_instructions: the scenario's `developerInstructions`
       return { config: { developer_instructions: scenario.developerInstructions ?? null }, origins: {}, layers: null };
+    case "mcpServerStatus/list":
+      return { data: mcpServers.filter((m) => !p.serverName || m.name === p.serverName).map((m) => ({ name: m.name, authStatus: m.loggedIn ? "oAuth" : "notLoggedIn", runtimeStatus: m.loggedIn ? "connected" : "authenticationRequired", tools: {}, resources: [], resourceTemplates: [] })), nextCursor: null };
+    case "mcpServer/oauth/login": {
+      const m = mcpServers.find((x) => x.name === p.name);
+      return m ? mcpLogin(m, p.threadId) : err(-32600, `MCP server ${p.name} not found`);
+    }
+    case "config/mcpServer/reload":
+      return {};
     case "thread/start": {
       const t = newThread({ cwd: p.cwd, model: p.model, approvalPolicy: p.approvalPolicy, sandbox: p.sandbox, ephemeral: p.ephemeral });
       t.config = p.config ?? null;
@@ -637,6 +682,7 @@ async function handle(msg) {
       main = t;
       setImmediate(async () => {
         notify("thread/started", { thread: threadView(t) });
+        if (mcpServers.length) mcpStartup(t.id);
         for (const s of scenario.startupNotifications ?? []) {
           if (typeof s.wait === "number") await sleep(s.wait);
           else send(JSON.parse(JSON.stringify(s).replaceAll("{thread}", t.id)));

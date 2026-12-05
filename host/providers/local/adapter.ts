@@ -11,6 +11,7 @@ import {
   type Capabilities,
   type Disposition,
   type ForkPoint,
+  type McpSignIn,
   type NormalizedEvent,
   type Prompt,
   type ProviderAdapter,
@@ -44,6 +45,8 @@ export class LocalAdapter implements ProviderAdapter {
   cantResume?: (path: string) => string | null;
   forkPoints?: () => Promise<ForkPoint[]>;
   fork?: (point: string) => Promise<{ text: string }>;
+  rewind?: (point: string) => Promise<{ text: string }>;
+  mcpSignIn?: McpSignIn;
 
   constructor(opts: {
     inner: ProviderAdapter;
@@ -72,6 +75,8 @@ export class LocalAdapter implements ProviderAdapter {
     if (i.cantResume) this.cantResume = (p) => i.cantResume!(p);
     if (i.forkPoints) this.forkPoints = () => i.forkPoints!();
     if (i.fork) this.fork = (p) => i.fork!(p);
+    if (i.rewind) this.rewind = (p) => i.rewind!(p);
+    if (i.mcpSignIn) this.mcpSignIn = i.mcpSignIn;
   }
 
   get capabilities(): Capabilities {

@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
 import { execFile } from "node:child_process";
+import { createServer } from "node:http";
 
 const VERSION = "2.1.303";
 const argv = process.argv.slice(2);
@@ -555,11 +556,42 @@ async function localCommand(prompt, ctx) {
   }
   return false;
 }
+// ---------- MCP servers and their sign-in (the scenario's `mcpServers`) ----------
+// A server's sign-in is the CLI's own: mcp_authenticate opens a loopback callback page; a browser reaching it,
+// or the address pasted back with mcp_oauth_callback_url, signs the server in.
+const mcpServers = (scenario.mcpServers ?? []).map((m) => ({ ...m }));
+for (const m of mcpServers) if (m.status === "pending" && m.settlesTo) setTimeout(() => (m.status = m.settlesTo), (m.settleMs ?? 500) / SPEED);
+const mcpScope = (m) => m.scope ?? (m.source === "claudeai" ? "claudeai" : "user");
+function mcpAccept(m, url) {
+  const u = new URL(url);
+  if (!m.signIn || u.searchParams.get("state") !== m.signIn.state) return "Callback URL not accepted: it belongs to a different sign-in attempt (OAuth state mismatch) or carries no authorization code.";
+  if (u.searchParams.get("error")) return "OAuth authentication failed";
+  m.signIn.server?.close();
+  m.signIn = null;
+  m.status = "connected";
+  log({ type: "_mcp_signed_in", name: m.name });
+  return null;
+}
+async function mcpAuthenticate(m) {
+  if (m.status === "connected") return { requiresUserAction: false };
+  m.signIn?.server?.close();
+  const state = uuid();
+  const server = createServer((req, res) => {
+    const err = mcpAccept(m, `http://localhost${req.url}`);
+    res.writeHead(err ? 400 : 200, { "content-type": "text/plain" }).end(err ?? "Signed in. You can close this page.");
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  m.signIn = { state, server };
+  const url = new URL(m.authUrl ?? `https://auth.example.com/${m.name}/authorize`);
+  for (const [k, v] of Object.entries({ response_type: "code", client_id: "fake", redirect_uri: `http://localhost:${server.address().port}/callback`, state })) url.searchParams.set(k, v);
+  return { authUrl: url.toString(), requiresUserAction: true, callbackExpected: true };
+}
+
 let compactParent = null;
 const lastUuidBefore = () => compactParent;
 
 function initFields() {
-  return { cwd: realCwd, tools: ["Bash", "Read", "Edit", "Write", "Agent", "AskUserQuestion", "ExitPlanMode", "TodoWrite", "WebSearch", "WebFetch"], mcp_servers: [], model: resolved(), permissionMode, slash_commands: COMMANDS.map((c) => c.name), terminal_slash_commands: ["doctor", "color", "focus", "reload-plugins"], apiKeySource: "none", claude_code_version: VERSION, capabilities: ["interrupt_receipt_v1", "interrupt_cancel_queued_v1", "msg_lifecycle_v1"] };
+  return { cwd: realCwd, tools: ["Bash", "Read", "Edit", "Write", "Agent", "AskUserQuestion", "ExitPlanMode", "TodoWrite", "WebSearch", "WebFetch"], mcp_servers: mcpServers.map((m) => ({ name: m.name, status: m.status, source: m.source ?? "local" })), model: resolved(), permissionMode, slash_commands: COMMANDS.map((c) => c.name), terminal_slash_commands: ["doctor", "color", "focus", "reload-plugins"], apiKeySource: "none", claude_code_version: VERSION, capabilities: ["interrupt_receipt_v1", "interrupt_cancel_queued_v1", "msg_lifecycle_v1"] };
 }
 
 async function runTurn(first) {
@@ -809,6 +841,24 @@ async function control(rec) {
       return ok();
     case "get_usage":
       return scenario.usage ? ok(scenario.usage) : fail("Unsupported control request subtype: get_usage");
+    case "mcp_status":
+      return ok({ mcpServers: mcpServers.map((m) => ({ name: m.name, status: m.status, scope: mcpScope(m), config: { type: "http" } })) });
+    case "mcp_authenticate":
+    case "mcp_oauth_callback_url":
+    case "mcp_reconnect": {
+      const m = mcpServers.find((x) => x.name === request.serverName);
+      if (!m) return fail(`Server not found: ${request.serverName}`);
+      if (request.subtype === "mcp_authenticate") return ok(await mcpAuthenticate(m));
+      if (request.subtype === "mcp_reconnect") return m.status === "connected" ? ok() : fail(`Server ${m.name} failed to reconnect`);
+      let u;
+      try {
+        u = new URL(request.callbackUrl);
+      } catch {}
+      if (!u || !(u.searchParams.has("code") || u.searchParams.has("error"))) return fail("Invalid callback URL: missing authorization code. Please paste the full redirect URL including the code parameter.");
+      if (!m.signIn) return fail(`No active OAuth flow for server: ${m.name}`);
+      const err = mcpAccept(m, request.callbackUrl);
+      return err ? fail(err) : ok();
+    }
     case "cancel_async_message": {
       // "Drops a pending async user message from the command queue by uuid. No-op if already dequeued" (sdk.d.ts): either priority.
       let found = false;
