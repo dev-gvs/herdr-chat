@@ -2,6 +2,7 @@
 // and Linux; Win32_Process through PowerShell, taskkill and resolved commands on Windows (winproc.ts).
 // One backend, chosen once by platform.ts IS_WIN: callers never ask which OS it is.
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import type { ChildProcess, ExecFileOptions, ExecFileSyncOptions, SpawnOptions } from "node:child_process";
 import { IS_WIN } from "./platform.ts";
 import { splitCommandLine, winKillTree, winProcesses, winProcessesAsync, winResolveCommand, type WinProc } from "./winproc.ts";
@@ -12,6 +13,8 @@ import { splitCommandLine, winKillTree, winProcesses, winProcessesAsync, winReso
  * script path with a space is cut there. Windows has no process groups: pgid and tpgid are 0.
  */
 export type Proc = { pid: number; ppid: number; pgid: number; tpgid: number; program: string; script: string };
+/** Who a process is: its parent, group and start (epoch seconds), which a reused pid doesn't share. */
+export type ProcIdentity = { pid: number; ppid: number; pgid: number; start: number };
 /** A process's command line, as arguments (`ps` splits at spaces; Windows as its C runtime does). */
 export type CmdLine = { pid: number; args: string[] };
 
@@ -30,6 +33,11 @@ type Backend = {
   stamp(pid: number): string | "gone" | null;
   commandLine(pid: number): string[] | null;
   commandLines(): Promise<CmdLine[]>;
+  /** null: couldn't read the table, or this OS has no process groups. */
+  identities(): Promise<ProcIdentity[] | null>;
+  identitiesSync(): ProcIdentity[] | null;
+  /** Which of the pids have `entry` (`NAME=value`) in the environment they started with. */
+  withEnvEntry(pids: number[], entry: string): number[];
   /** null: this OS can't tell (no lsof). */
   openFiles(pids: number[]): string[] | null;
   /** An argv that runs `command args` with `env` set (the hand-off's TUI): `env K=V …` where there's an env program. */
@@ -121,6 +129,42 @@ const posix: Backend = {
       });
     });
   },
+  identities() {
+    return new Promise((resolve) => {
+      execFile("ps", IDENTITY_ARGS, { timeout: 5000, maxBuffer: 16 * 1024 * 1024, env: IDENTITY_ENV }, (err, stdout) => resolve(err ? null : parseIdentities(String(stdout))));
+    });
+  },
+  identitiesSync() {
+    try {
+      return parseIdentities(execFileSync("ps", IDENTITY_ARGS, { encoding: "utf8", timeout: 5000, maxBuffer: 16 * 1024 * 1024, env: IDENTITY_ENV }));
+    } catch {
+      return null;
+    }
+  },
+  withEnvEntry(pids, entry) {
+    if (!pids.length) return [];
+    if (process.platform === "linux") {
+      return pids.filter((pid) => {
+        try {
+          return readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").includes(entry);
+        } catch {
+          return false;
+        }
+      });
+    }
+    // macOS `ps -E` appends each process's launch environment to its argv, split at spaces.
+    const marked = (out: string) => out.split("\n").flatMap((line) => {
+      const [pid, ...words] = line.trim().split(/\s+/);
+      return words.includes(entry) ? [Number(pid)] : [];
+    });
+    try {
+      return marked(execFileSync("ps", ["-E", "-ww", "-o", "pid=,command=", "-p", pids.join(",")], { encoding: "utf8", timeout: 5000, maxBuffer: 16 * 1024 * 1024 }));
+    } catch (e) {
+      // ps exits 1 when one of the pids is gone; what it printed still counts.
+      const out = (e as { stdout?: string }).stdout;
+      return typeof out === "string" ? marked(out) : [];
+    }
+  },
   openFiles(pids) {
     const names = (out: string) => out.split("\n").filter((l) => l.startsWith("n")).map((l) => l.slice(1));
     try {
@@ -136,6 +180,21 @@ const posix: Backend = {
     return [...(kv.length ? ["env", ...kv] : []), command, ...args];
   },
 };
+
+// C locale and UTC, so `lstart` parses the same everywhere (it is localized otherwise).
+const IDENTITY_ARGS = ["-A", "-o", "pid=,ppid=,pgid=,lstart="];
+const IDENTITY_ENV = { ...process.env, LC_ALL: "C", TZ: "UTC0" };
+
+function parseIdentities(out: string): ProcIdentity[] {
+  const rows: ProcIdentity[] = [];
+  for (const line of out.split("\n")) {
+    const [pid, ppid, pgid, ...started] = line.trim().split(/\s+/);
+    const ms = Date.parse(`${started.join(" ")} GMT`);
+    const row = { pid: Number(pid), ppid: Number(ppid), pgid: Number(pgid), start: Math.floor(ms / 1000) };
+    if (Number.isInteger(row.pid) && row.pid > 0 && Number.isInteger(row.ppid) && Number.isInteger(row.pgid) && Number.isFinite(ms)) rows.push(row);
+  }
+  return rows;
+}
 
 // Windows has no env program: node sets the variables and runs the command in the same console (unwrapEnv reads it back).
 const ENV_SCRIPT = "const a = process.argv.slice(1); const env = { ...process.env }; let i = 0;"
@@ -200,6 +259,9 @@ const win: Backend = {
     }
   },
   commandLines: () => winProcessesAsync().then((procs) => procs.map((p) => ({ pid: p.pid, args: splitCommandLine(p.cmdline) }))),
+  identities: async () => null,
+  identitiesSync: () => null,
+  withEnvEntry: () => [],
   openFiles: () => null, // no lsof: the callers fall back (Codex: the folder's newest session) or say why not
   withEnv(env, command, args) {
     const kv = Object.entries(env).map(([k, v]) => `${k}=${v}`);
@@ -243,6 +305,11 @@ export const startStamp = (pid: number) => os.stamp(pid);
 export const commandLine = (pid: number) => os.commandLine(pid);
 /** Every process's command line. Rejects when they can't be read. */
 export const commandLines = () => os.commandLines();
+/** Every process's identity (pid, parent, group, start); null when the table can't be read or the OS has no groups (Windows). */
+export const processIdentities = () => os.identities();
+export const processIdentitiesSync = () => os.identitiesSync();
+/** Which of the pids started with `entry` (`NAME=value`) in their environment. */
+export const withEnvEntry = (pids: number[], entry: string) => os.withEnvEntry(pids, entry);
 /** The files the processes have open; null where the OS can't tell (Windows). */
 export const openFiles = (pids: number[]) => os.openFiles(pids);
 /** An argv that runs `command args` with `env` set (unwrapEnv reads it back). */

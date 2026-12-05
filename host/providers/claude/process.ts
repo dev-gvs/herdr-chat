@@ -2,10 +2,12 @@
 // the 8 MiB cap, outbound control requests correlated by request_id, a 4 KiB
 // stderr tail (always drained), and a checked teardown of the whole tree.
 import type { ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { LineFramer } from "../../framing.ts";
 import { groupAlive, killGroup, spawnResolved } from "../../process.ts";
 import type { Oversized } from "../../framing.ts";
 import { AgentError } from "../types.ts";
+import { ClaudeLeftovers, MARKER_ENV } from "./leftovers.ts";
 
 export type ClaudeRecord = Record<string, any> & { type?: string };
 export type ExitInfo = { code: number | null; signal: NodeJS.Signals | null; stderr: string; spawnError?: string };
@@ -21,14 +23,18 @@ export class ClaudeProcess {
   private pending = new Map<string, Pending>();
   private stderrTail = "";
   private exitWaiters: ((e: ExitInfo) => void)[] = [];
+  private leftovers: ClaudeLeftovers | null = null;
+  private swept: Promise<void> = Promise.resolve();
   onRecord: (rec: ClaudeRecord) => void = () => {};
   onOversized: (o: Oversized) => void = () => {};
   onExit: (e: ExitInfo) => void = () => {};
   onBadLine: (line: string) => void = () => {};
 
   constructor(opts: { command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv }) {
-    this.child = spawnResolved(opts.command, opts.args, { cwd: opts.cwd, env: opts.env, stdio: ["pipe", "pipe", "pipe"], ownGroup: true });
+    const marker = randomUUID();
+    this.child = spawnResolved(opts.command, opts.args, { cwd: opts.cwd, env: { ...opts.env, [MARKER_ENV]: marker }, stdio: ["pipe", "pipe", "pipe"], ownGroup: true });
     this.pid = this.child.pid;
+    if (this.pid !== undefined) this.leftovers = new ClaudeLeftovers(this.pid, marker);
     const framer = new LineFramer();
     framer.onLine = (line) => this.route(line);
     framer.onOversized = (o) => this.onOversized(o);
@@ -61,6 +67,7 @@ export class ClaudeProcess {
     this.exited = true;
     const info: ExitInfo = { code, signal, stderr: this.stderrTail, ...(spawnError ? { spawnError } : {}) };
     this.exitInfo = info;
+    if (this.leftovers) this.swept = this.leftovers.stop().catch(() => {});
     for (const [id, p] of this.pending) {
       this.pending.delete(id);
       if (p.timer) clearTimeout(p.timer);
@@ -83,6 +90,8 @@ export class ClaudeProcess {
       return;
     }
     const r = rec as ClaudeRecord;
+    if (r.type === "assistant") this.leftovers?.work();
+    else if (r.type === "result" || (r.type === "user" && r.isReplay && /^\s*<bash-(stdout|stderr)>/.test(String(r.message?.content ?? "")))) void this.leftovers?.settle();
     if (r.type === "control_response") {
       const resp = r.response ?? {};
       const p = typeof resp.request_id === "string" ? this.pending.get(resp.request_id) : undefined;
@@ -100,6 +109,7 @@ export class ClaudeProcess {
   write(rec: Record<string, unknown>): boolean {
     if (this.exited || !this.child.stdin || this.child.stdin.destroyed) return false;
     this.child.stdin.write(JSON.stringify(rec) + "\n");
+    if (rec.type === "user" || rec.type === "bash_command") this.leftovers?.work();
     return true;
   }
 
@@ -142,6 +152,8 @@ export class ClaudeProcess {
 
   /** Close stdin, then SIGTERM the group, then SIGKILL; liveness is checked before each signal. */
   async stop(graceMs = 1500): Promise<void> {
+    // A job started since the last poll is recorded before the CLI is told to exit.
+    await this.leftovers?.refresh();
     try {
       this.child.stdin?.end();
     } catch {}
@@ -154,14 +166,19 @@ export class ClaudeProcess {
       }
       return this.exited && !this.groupAlive();
     };
-    if (await deadline(graceMs)) return;
-    if (this.groupAlive()) this.signal("SIGTERM");
-    if (await deadline(1000)) return;
-    if (this.groupAlive()) this.signal("SIGKILL");
-    await deadline(500);
+    if (!(await deadline(graceMs))) {
+      if (this.groupAlive()) this.signal("SIGTERM");
+      if (!(await deadline(1000))) {
+        if (this.groupAlive()) this.signal("SIGKILL");
+        await deadline(500);
+      }
+    }
+    await this.swept;
   }
 
+  /** SIGKILLs the group and what the CLI left, synchronously (the host's exit handler). */
   killNow(): void {
     if (this.groupAlive()) this.signal("SIGKILL");
+    this.leftovers?.stopSync();
   }
 }
