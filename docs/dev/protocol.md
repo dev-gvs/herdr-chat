@@ -600,7 +600,7 @@ Which steers can be taken back, per provider (`ProviderAdapter.canRemoveQueued` 
 |---|---|---|
 | Pi | `clear_queue`, then the others re-sent as steers, in order | every entry of Pi's queue is the host's (it has their text and images) |
 | Claude Code | `control cancel_async_message {message_uuid}` | until the CLI dequeues it (`cancelled: false` → "Too late") |
-| Codex | no: `turn/steer` has no way back | never; only a follow-up the adapter holds (sent while compacting or between turns) |
+| Codex | no: `turn/steer` has no way back | never; only a follow-up the adapter holds (sent while compacting or between turns). A steer stays in `steering` until Codex echoes it (its `clientId`); one its turn ended without reading moves to the front of the follow-ups (fork, from T3 Code) |
 | Antigravity | takes no steers (`capabilities.steer: false`): every message sent mid-run is a held follow-up, `queue_move` to steer is refused | always, as a held follow-up |
 
 Held follow-ups can always be taken back.

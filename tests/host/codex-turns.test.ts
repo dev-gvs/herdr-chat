@@ -334,3 +334,35 @@ test("codex fixtures interrupt (07) and steer (08): the real records", async () 
     await s.stop();
   }
 });
+
+test("codex: a steer Codex acknowledged but dropped when its turn ended goes next, not lost", async () => {
+  const h = await codexHost({
+    name: "cx-steer-dropped",
+    scenario: {
+      prompts: [
+        { match: "^slow", steps: [{ wait: 800, dropSteers: true }, { text: "Slow done." }] },
+        { match: "after all", steps: [{ text: "Got it after all." }] },
+      ],
+    },
+    speed: 1,
+  });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("send", { text: "slow job" });
+    await c.waitFor((x) => x.state.phase === "working", 5000, "working");
+    assert.equal((await c.req("send", { text: "say it after all" })).disposition, "queued");
+    await c.waitFor((x) => x.state.queue.steering[0] === "say it after all", 3000, "steer queued");
+    await c.waitFor(answered(/Got it after all\./), 10_000);
+    const users = c.items.filter((i) => i.kind === "user").map((i) => `${i.source}:${i.text}`);
+    assert.deepEqual(users, ["composer:slow job", "queued:say it after all"], "shown once, when Codex read it");
+    assert.equal(h.requests("turn/steer").length, 1);
+    const starts = h.requests("turn/start");
+    assert.equal(starts.length, 2, "the dropped steer went as the next turn");
+    assert.equal(starts[1].params.input.at(-1).text, "say it after all");
+    assert.equal(starts[1].params.clientUserMessageId, h.requests("turn/steer")[0].params.clientUserMessageId);
+    assert.deepEqual(c.state.queue, { steering: [], followUp: [] });
+  } finally {
+    await h.stop();
+  }
+});

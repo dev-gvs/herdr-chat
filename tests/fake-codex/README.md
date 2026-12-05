@@ -79,6 +79,7 @@ which also reads back what the host sent (`requests(method)`, `answers()`).
 | `{"fail": "message", "failInfo"?}` | ends the turn `failed` with that error (`failInfo`: its `codexErrorInfo`, e.g. `"usageLimitExceeded"`) |
 | `{"rateLimits": snapshot}` | `account/rateLimits/updated` |
 | `{"wait": ms}`, `{"hang": true \| ms}` | silence (a stall) until interrupted |
+| `{"wait": ms, "dropSteers": true}` | the wait, then the steers that came in are dropped unread (acknowledged, never echoed) |
 | `{"waitFor": "steer", "timeout"?}` | waits for a steer |
 | `{"emit": msg \| [msg…]}` | raw JSON-RPC messages (`{thread}`, `{turn}` replaced) |
 | `{"stderr": "line"}`, `{"crash": code, "stderrBefore"?}` | stderr; exit at once |
