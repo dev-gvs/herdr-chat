@@ -70,19 +70,24 @@ export function upcoming(at, now = Date.now()) {
 
 const tone = (left, t) => (left <= 0 ? t.ansi1 : left <= 20 ? t.blocked : t.muted);
 
-// The footer chip: the window with the least left. Null without windows.
+// The footer chip: the window with the least left, or a muted check trigger for
+// an agent that fetches limits only on click (`capabilities.limits`).
 export function limitsChip(v, t, { tiny = false } = {}) {
-  const windows = v.store.state.limits?.windows ?? [];
-  if (!windows.length) return null;
-  const tight = windows.reduce((a, b) => (remaining(b) < remaining(a) ? b : a));
-  const left = remaining(tight);
-  const color = tone(left, t);
+  const s = v.store.state;
+  const windows = s.limits?.windows ?? [];
+  const onDemand = Boolean(s.capabilities?.limits);
+  if (!windows.length && !onDemand) return null;
+  const tight = windows.length ? windows.reduce((a, b) => (remaining(b) < remaining(a) ? b : a)) : null;
+  const left = tight ? remaining(tight) : null;
+  const color = left !== null ? tone(left, t) : t.muted;
+  const tip = tight ? `Usage limits · ${tight.label}: ${left}% left` : "Usage limits · click to check";
+  const label = left !== null ? `${left}%` : v.limitsLoading ? "…" : "Limits";
   const chip = h_flex().id("chip-limits").h(28).px(tiny ? 6 : 8).gap(5).items_center().rounded(8).flex_none().cursor_pointer()
-    .text_size(11.5).text_color(color).hover((s) => s.bg(t.hover))
+    .text_size(11.5).text_color(color).hover((st) => st.bg(t.hover))
     .when(Boolean(v.limitsOpen), (e) => e.bg(t.hover))
-    .tooltip(`Usage limits · ${tight.label}: ${left}% left`)
+    .tooltip(tip)
     .child(icon("gauge", 12.5))
-    .when(!tiny, (e) => e.child(`${left}%`));
+    .when(!tiny, (e) => e.child(label));
   return Popover.new("limits").anchor("bottom_left").open(Boolean(v.limitsOpen))
     .on_open_change((open, cx) => v.setLimitsOpen(open, cx))
     .trigger(chip)
@@ -93,6 +98,8 @@ export function limitsChip(v, t, { tiny = false } = {}) {
 function limitsPanel(v, t) {
   const now = Date.now();
   const windows = v.store.state.limits?.windows ?? [];
+  const loading = Boolean(v.limitsLoading);
+  const error = v.limitsError ?? null;
   const accent = t.accent;
   const rows = windows.map((w) => {
     const left = remaining(w);
@@ -108,7 +115,7 @@ function limitsPanel(v, t) {
       .when(timeLeft !== null, (e) => e.child(div().absolute().top(5).h(14).w(2).rounded(1).bg(t.foreground)
         .left(Math.max(2, Math.min(106, (110 * timeLeft) / 100) - 1))));
     return h_flex().id(`limit-${w.id}`).h(26).gap(12).items_center()
-      .child(h_flex().w(180).flex_none().gap(8).items_center().text_size(12)
+      .child(h_flex().w(200).flex_none().gap(8).items_center().text_size(12)
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(w.label))
         .child(div().flex_none().font_medium().text_color(t.foreground).child(`${left}% left`)))
       .child(bar)
@@ -116,12 +123,16 @@ function limitsPanel(v, t) {
         .when(Boolean(pace), (e) => e.child(div().id(`limit-pace-${w.id}`).tooltip(PACE[pace].label).child(icon(PACE[pace].icon, 13))))
         .child(div().flex_1()).child(div().flex_none().child(reset ?? "")));
   });
-  return v_flex().w(460).p(12).gap(6).rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_md()
+  const emptyText = loading ? "Checking usage limits…" : error ? error : "No usage limits reported.";
+  const meta = loading && windows.length ? "Refreshing…" : v.providerName();
+  return v_flex().w(480).p(12).gap(6).rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_md()
     .child(h_flex().gap(8).items_center().pb(2)
       .child(icon("gauge", 13).text_color(t.muted))
       .child(div().flex_1().text_size(12.5).font_medium().text_color(t.foreground).child("Usage limits"))
-      .child(div().text_size(11.5).text_color(t.dim).child(v.providerName())))
-    .children(rows);
+      .child(div().text_size(11.5).text_color(t.dim).child(meta)))
+    .when(rows.length > 0, (e) => e.children(rows))
+    .when(!rows.length, (e) => e.child(div().id("limits-empty").py(4).text_size(12).text_color(error ? t.blocked : t.muted).child(emptyText)))
+    .when(Boolean(rows.length && error), (e) => e.child(div().id("limits-error").pt(2).text_size(11.5).text_color(t.blocked).child(error)));
 }
 
 // The banner when the last run stopped on a usage limit. Null otherwise.

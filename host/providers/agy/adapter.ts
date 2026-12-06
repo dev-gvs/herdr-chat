@@ -5,10 +5,13 @@
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { homedir } from "node:os";
+import type { ChildProcess } from "node:child_process";
 import { AgyProcess, AgyRpcError, type RequestId } from "./rpc.ts";
 import { AgyMapper, mapStopReason, mapUsage } from "./mapper.ts";
 import { AGY_TOOLS } from "./tools.ts";
+import { AGY_USAGE_MIN_VERSION, parseUsageJson, supportsUsage } from "./limits.ts";
 import { agentEnv } from "../env.ts";
+import { killGroup, spawnResolved } from "../../process.ts";
 import { num, str } from "../../tools.ts";
 import { AgentError } from "../types.ts";
 import type {
@@ -126,6 +129,9 @@ export class AgyAdapter implements ProviderAdapter {
   private availableModes: PermissionMode[] = AGY_PERMISSION_MODES;
   private availableCommands: AgentCommand[] = [];
   private compactAdvertised = false;
+  private limitsSupported = false;
+  private limitsInFlight: Promise<void> | null = null;
+  private limitsProc: ChildProcess | null = null;
 
   private contextUsed: number | null = null;
   private contextWindow: number | null = null;
@@ -250,6 +256,7 @@ export class AgyAdapter implements ProviderAdapter {
         thinkingLevels: levels,
         permissionModes: this.availableModes,
         compact: this.compactAdvertised,
+        limits: this.limitsSupported,
       },
     });
     if (typeof thought?.currentValue === "string") {
@@ -286,6 +293,8 @@ export class AgyAdapter implements ProviderAdapter {
     this.resetRunState();
     this.availableCommands = [];
     this.compactAdvertised = false;
+    this.limitsSupported = false;
+    this.stopLimitsProc();
     this.loadedHistory = [];
     this.replayBuffer = null;
 
@@ -345,6 +354,7 @@ export class AgyAdapter implements ProviderAdapter {
 
     const version = str(init?.agentInfo?.version) ?? null;
     this.emit({ type: "version", version });
+    this.limitsSupported = supportsUsage(version);
 
     if (session) {
       const hasHistory = await this.openExistingSession(p, session);
@@ -428,6 +438,7 @@ export class AgyAdapter implements ProviderAdapter {
   async dispose(): Promise<void> {
     const p = this.proc;
     this.proc = null;
+    this.stopLimitsProc();
     this.resetRunState();
     if (!p) return;
     await p.stop();
@@ -436,8 +447,16 @@ export class AgyAdapter implements ProviderAdapter {
   kill(): void {
     const p = this.proc;
     this.proc = null;
+    this.stopLimitsProc();
     this.resetRunState();
     p?.killNow();
+  }
+
+  private stopLimitsProc(): void {
+    const child = this.limitsProc;
+    this.limitsProc = null;
+    this.limitsInFlight = null;
+    if (child?.pid) killGroup(child.pid, "SIGTERM");
   }
 
   // ---------------------------------------------------------------- notifications & asks
@@ -681,6 +700,94 @@ export class AgyAdapter implements ProviderAdapter {
     const win = this.contextWindow;
     const percent = used !== null && win !== null && win > 0 ? Math.min(100, (used / win) * 100) : null;
     return { contextTokens: used, contextWindow: win, percent, cost: null };
+  }
+
+  /** On-demand account quota via `agy usage --json` (never run at startup or on a timer). */
+  refreshLimits(): Promise<void> {
+    if (!this.limitsSupported) {
+      return Promise.reject(new AgentError(`Antigravity ${AGY_USAGE_MIN_VERSION} or newer is required to check usage limits.`));
+    }
+    if (this.limitsInFlight) return this.limitsInFlight;
+    const run = this.runUsageCommand().finally(() => {
+      if (this.limitsInFlight === run) this.limitsInFlight = null;
+    });
+    this.limitsInFlight = run;
+    return run;
+  }
+
+  private runUsageCommand(): Promise<void> {
+    const procAtStart = this.proc;
+    const env = agentEnv(process.env.AGY_CLI_DISABLE_AUTO_UPDATE ? {} : { AGY_CLI_DISABLE_AUTO_UPDATE: "true" });
+    this.host?.log(`spawn ${this.opts.command} usage --json`);
+    return new Promise((resolve, reject) => {
+      let child: ChildProcess;
+      try {
+        child = spawnResolved(this.opts.command, ["usage", "--json"], {
+          cwd: this.opts.cwd,
+          env,
+          stdio: ["ignore", "pipe", "pipe"],
+          ownGroup: true,
+        });
+      } catch (e) {
+        return reject(new AgentError(`Failed to run ${this.opts.command} usage: ${errText(e)}`));
+      }
+      this.limitsProc = child;
+      let stdout = "";
+      let stderr = "";
+      let timedOut = false;
+      let done = false;
+      const MAX_STDOUT = 2 * 1024 * 1024;
+      const MAX_STDERR = 8 * 1024;
+      const finish = (err?: Error) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (this.limitsProc === child) this.limitsProc = null;
+        if (err) reject(err);
+        else resolve();
+      };
+      const timer = setTimeout(() => {
+        timedOut = true;
+        if (child.pid) killGroup(child.pid, "SIGTERM");
+        finish(new AgentError("Timed out checking Antigravity usage limits."));
+      }, 30_000);
+      timer.unref?.();
+
+      child.stdout?.setEncoding("utf8");
+      child.stdout?.on("data", (chunk: string) => {
+        if (stdout.length < MAX_STDOUT) stdout += chunk.slice(0, MAX_STDOUT - stdout.length);
+      });
+      child.stderr?.setEncoding("utf8");
+      child.stderr?.on("data", (chunk: string) => {
+        stderr = (stderr + chunk).slice(-MAX_STDERR);
+      });
+      child.once("error", (err) => finish(new AgentError(`Failed to run ${this.opts.command} usage: ${errText(err)}`)));
+      child.once("close", (code, signal) => {
+        if (done) return;
+        if (timedOut) return finish(new AgentError("Timed out checking Antigravity usage limits."));
+        if (code !== 0) {
+          // A non-zero exit may still carry a JSON error payload on stdout.
+          if (stdout.trim()) {
+            try {
+              parseUsageJson(stdout);
+            } catch (e) {
+              return finish(new AgentError(errText(e)));
+            }
+          }
+          const detail = stderr.trim().split("\n").filter(Boolean).pop();
+          return finish(new AgentError(detail || `Antigravity usage exited (${signal ?? code ?? "error"}).`));
+        }
+        try {
+          const windows = parseUsageJson(stdout);
+          if (this.proc === procAtStart && windows.length) {
+            this.emit({ type: "usage_limits", windows });
+          }
+          finish();
+        } catch (e) {
+          finish(new AgentError(errText(e)));
+        }
+      });
+    });
   }
 
   tuiCommand(session: string): string[] {

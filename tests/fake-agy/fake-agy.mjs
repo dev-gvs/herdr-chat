@@ -1,7 +1,57 @@
 #!/usr/bin/env node
-// Minimal fake `agy acp` stdio JSON-RPC 2.0 server for unit/integration tests.
+// Minimal fake `agy` CLI (`agy acp` stdio JSON-RPC 2.0 server and `agy usage --json`) for unit/integration tests.
 import readline from "node:readline";
 import { appendFileSync } from "node:fs";
+
+if (process.argv[2] === "usage") {
+  if (process.env.FAKE_AGY_USAGE_LOG) {
+    appendFileSync(
+      process.env.FAKE_AGY_USAGE_LOG,
+      JSON.stringify({ argv: process.argv.slice(2), disableAutoUpdate: process.env.AGY_CLI_DISABLE_AUTO_UPDATE ?? null }) + "\n",
+    );
+  }
+  const delay = Number(process.env.FAKE_AGY_USAGE_DELAY_MS ?? "0") || 0;
+  setTimeout(() => {
+    if (process.env.FAKE_AGY_USAGE_ERROR) {
+      process.stderr.write(process.env.FAKE_AGY_USAGE_ERROR + "\n");
+      process.exit(1);
+    }
+    if (process.env.FAKE_AGY_USAGE_JSON) {
+      process.stdout.write(process.env.FAKE_AGY_USAGE_JSON + "\n");
+      process.exit(0);
+    }
+    const payload = {
+      conversation_id: "",
+      status: "SUCCESS",
+      duration_seconds: 0,
+      num_turns: 0,
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                { id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.69, reset_time: "2026-12-12T21:51:40Z" },
+                { id: "gemini-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 0.97, reset_time: "2026-12-06T21:24:15Z" },
+              ],
+            },
+            {
+              name: "Claude and GPT models",
+              buckets: [
+                { id: "3p-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
+                { id: "3p-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    process.stdout.write(JSON.stringify(payload) + "\n");
+    process.exit(0);
+  }, delay);
+  await new Promise(() => {});
+}
 
 const rl = readline.createInterface({ input: process.stdin });
 const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");
@@ -140,7 +190,7 @@ rl.on("line", (line) => {
         id: msg.id,
         result: {
           protocolVersion: 1,
-          agentInfo: { name: "Fake Antigravity ACP", version: "1.5.14-test" },
+          agentInfo: { name: "Fake Antigravity ACP", version: process.env.FAKE_AGY_VERSION ?? "1.5.25-test" },
           agentCapabilities: { loadSession: true, promptCapabilities: { image: true } },
         },
       });

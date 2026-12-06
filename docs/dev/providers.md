@@ -82,6 +82,7 @@ These are refined after the Claude and Codex research.
 | `shell` (`!command`) | no | yes: `bash_command`, beside the conversation; the next prompt carries it | yes: `thread/shellCommand`, a turn of its own | no |
 | `background` (list, output, stop) | no | yes: `background_tasks_changed`, `get_task_output`, `stop_task` | yes: background terminals (polled), their streamed output, `terminate` | no |
 | `mcpSignIn` (MCP sign-in cards, protocol v3.16) | no: Pi has no MCP of its own | yes: `needs-auth` (init, `mcp_status`), claude.ai's connectors skipped; `mcp_authenticate`, a pasted address by `mcp_oauth_callback_url` + `mcp_reconnect` | yes: `startupStatus` `reauthenticationRequired` or "codex mcp login" in its error; `mcpServer/oauth/login`, a pasted address GET from the host to Codex's loopback | no: ACP carries no MCP status (agy's sign-in is on its internal RPC only); OpenCode's ACP neither |
+| `limits` (on-demand usage limits chip) | no | no (pushed at start) | no (pushed at start) | yes (`agy >= 1.5.24`): `agy usage --json` on click only |
 
 What else differs, from each agent's own mechanism, not from the chat:
 
@@ -93,7 +94,7 @@ What else differs, from each agent's own mechanism, not from the chat:
 | The chat follows a session switch made in `/tui` | yes (the lock extension's hand-off file) | no | no | no |
 | Continue as chat: the TUI's session (`tui.ts`) | the lock extension's label | its `~/.claude/sessions/<pid>.json` | the rollout it has open, else the newest in its folder | the conversation database it has open (none on Windows: no open-file list) |
 | The plan (`state.plan`; a subagent's is a `plan` card) | none | TodoWrite: the chat's plan from the call, a subagent's as its card. TaskCreate/TaskUpdate/TaskList: the chat's plan, subagents' changes included, from the results (`plans.ts`), in task id order; a resume carries the transcript's list on, a fork starts a new one | `turn/plan/updated`, each turn's update replaces the plan; a subagent thread's is its card. Resume reads the rollout's `update_plan` calls (`rollout.ts`; code mode's `exec` JS too), and a fork's source's up to the fork | ACP `plan` updates, each one replaces the plan |
-| Usage limits (`state.limits`, `limitStop`; protocol.md v3.8) | none | `get_usage` and `rate_limit_event` (5-hour, weekly); stopped on a rejected request, `error: "rate_limit"` or a 429 | `account/rateLimits/read` and `/updated` (primary, secondary); stopped on `usageLimitExceeded`, `rateLimitExceeded` or a 429 | no |
+| Usage limits (`state.limits`, `limitStop`; protocol.md v3.8) | none | `get_usage` and `rate_limit_event` (5-hour, weekly); stopped on a rejected request, `error: "rate_limit"` or a 429 | `account/rateLimits/read` and `/updated` (primary, secondary); stopped on `usageLimitExceeded`, `rateLimitExceeded` or a 429 | on-demand `agy usage --json` (`refresh_limits` only, never at start or polled; `agy >= 1.5.24`) |
 | The proposed plan (`proposed_plan` card) | none | `ExitPlanMode`'s `plan` | plan mode's `plan` item | no |
 | Send during an approval (`send` `decline`) | no approvals | denies, then steers | declines, then steers | no |
 

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { Host, idle, sleep, ROOT } from "./harness.ts";
 import type { HostOptions } from "./harness.ts";
 import { lockPath } from "../../host/registry.ts";
+import { parseUsageJson, supportsUsage } from "../../host/providers/agy/limits.ts";
 
 const FAKE_AGY = join(ROOT, "tests", "fake-agy", "fake-agy.mjs");
 chmodSync(FAKE_AGY, 0o755);
@@ -217,6 +218,110 @@ test("agy: /compact is hidden and rejected when the runtime does not advertise i
       "rejected",
     );
     h.artifact("agy-no-compact");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("agy: usage limits parser maps buckets, drops epoch-zero resets, and checks minimum version", () => {
+  assert.equal(supportsUsage("1.5.25"), true);
+  assert.equal(supportsUsage("1.5.24"), true);
+  assert.equal(supportsUsage("1.5.25-test"), true);
+  assert.equal(supportsUsage("1.5.23"), false);
+  assert.equal(supportsUsage("1.5.14-test"), false);
+  assert.equal(supportsUsage(null), false);
+
+  const single = parseUsageJson(JSON.stringify({
+    status: "SUCCESS",
+    command: {
+      name: "usage",
+      data: {
+        groups: [{
+          name: "Gemini Models",
+          buckets: [
+            { id: "gemini-5h", window: "5h", remaining_fraction: 0.75, reset_time: "2026-12-06T21:24:15Z" },
+            { id: "gemini-weekly", window: "weekly", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
+          ],
+        }],
+      },
+    },
+  }));
+  assert.deepEqual(single, [
+    { id: "gemini-5h", kind: "session", label: "Session", usedPercent: 25, windowDurationMins: 300, resetsAt: Date.parse("2026-12-06T21:24:15Z") },
+    { id: "gemini-weekly", kind: "weekly", label: "Weekly", usedPercent: 0, windowDurationMins: 10080 },
+  ]);
+
+  assert.throws(
+    () => parseUsageJson(JSON.stringify({ status: "ERROR", error: "Usage is unavailable with an API key." })),
+    /Usage is unavailable with an API key/,
+  );
+});
+
+test("agy: usage limits are never fetched at startup, only on refresh_limits, and concurrent refreshes share one run", async () => {
+  const h = await start("agy-limits", undefined, { env: { FAKE_AGY_USAGE_DELAY_MS: "120" } });
+  const usageLog = join(h.dir, "usage.jsonl");
+  // Restart with usage log pointing inside the test dir (h.dir is created in Host constructor).
+  await h.stop();
+  const h2 = await start("agy-limits-logged", undefined, {
+    env: { FAKE_AGY_USAGE_LOG: usageLog, FAKE_AGY_USAGE_DELAY_MS: "120" },
+  });
+  try {
+    const c = h2.client;
+    assert.equal(c.state.capabilities.limits, true, "agy >= 1.5.24 advertises on-demand limits");
+    assert.equal(c.state.limits, null, "no limits fetched before the user clicks");
+    await sleep(200);
+    assert.equal(existsSync(usageLog), false, "agy usage --json must not run at startup");
+
+    // Two concurrent clicks share a single `agy usage --json` subprocess.
+    const [r1, r2] = await Promise.all([c.req("refresh_limits", {}), c.req("refresh_limits", {})]);
+    const calls = readFileSync(usageLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(calls.length, 1, "concurrent refreshes deduplicate to one subprocess");
+    assert.deepEqual(calls[0].argv, ["usage", "--json"]);
+    assert.equal(calls[0].disableAutoUpdate, "true");
+
+    await c.waitFor((x) => x.state.limits?.windows?.length === 4, 3000, "four quota windows");
+    assert.equal(r1.limits.windows.length, 4);
+    assert.equal(r2.limits.windows.length, 4);
+    assert.deepEqual(
+      c.state.limits.windows.map((w: any) => [w.id, w.kind, w.label, Math.round(w.usedPercent), w.windowDurationMins, w.resetsAt ?? null]),
+      [
+        ["gemini-5h", "session", "Session · Gemini", 3, 300, Date.parse("2026-12-06T21:24:15Z")],
+        ["3p-5h", "session", "Session · Claude/GPT", 0, 300, null],
+        ["gemini-weekly", "weekly", "Weekly · Gemini", 31, 10080, Date.parse("2026-12-12T21:51:40Z")],
+        ["3p-weekly", "weekly", "Weekly · Claude/GPT", 0, 10080, null],
+      ],
+    );
+    assert.deepEqual(errors(c), []);
+    h2.artifact("agy-limits");
+  } finally {
+    await h2.stop();
+  }
+});
+
+test("agy: older CLI (< 1.5.24) hides on-demand limits and rejects refresh_limits", async () => {
+  const h = await start("agy-limits-old", undefined, { env: { FAKE_AGY_VERSION: "1.5.23-test" } });
+  try {
+    const c = h.client;
+    assert.equal(c.state.capabilities.limits, false);
+    assert.equal(c.state.limits, null);
+    await assert.rejects(c.req("refresh_limits", {}), /1\.5\.24 or newer/);
+    h.artifact("agy-limits-old");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("agy: refresh_limits surfaces errors from agy usage without disturbing the ACP session", async () => {
+  const h = await start("agy-limits-err", undefined, { env: { FAKE_AGY_USAGE_ERROR: "No subscription quota for API key" } });
+  try {
+    const c = h.client;
+    assert.equal(c.state.capabilities.limits, true);
+    await assert.rejects(c.req("refresh_limits", {}), /No subscription quota for API key/);
+    assert.equal(c.state.limits, null);
+    // The ACP session itself stays healthy.
+    await c.req("send", { text: "ECHO: still alive" });
+    await c.waitFor(answered(/^ok: still alive/), 5000, "acp still works");
+    h.artifact("agy-limits-err");
   } finally {
     await h.stop();
   }

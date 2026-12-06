@@ -1059,7 +1059,7 @@ export default class HerdrChat extends View {
     }
     if (name === "resume") return this.openSessionsPicker(cx);
     if (name === "usage-limits") {
-      if (!this.store.state.limits?.windows?.length) return this.flash("Usage limits are unavailable for this provider", cx);
+      if (!this.hasLimits()) return this.flash("Usage limits are unavailable for this provider", cx);
       return this.setLimitsOpen(true, cx);
     }
     if (name === "fork") return this.openForkPicker(cx);
@@ -1196,11 +1196,15 @@ export default class HerdrChat extends View {
     });
   }
 
+  hasLimits() {
+    return Boolean(this.store.state.limits?.windows?.length || this.store.state.capabilities?.limits);
+  }
+
   // The slash commands: the host's (built-ins, then the agent's).
   commandList() {
     const list = this.store.state.commands ?? [];
-    // As T3 Code: offered only while the agent reports limits.
-    if (!this.store.state.limits?.windows?.length || list.some((c) => c.name === "usage-limits")) return list;
+    // As T3 Code: offered only while the agent reports or can fetch limits.
+    if (!this.hasLimits() || list.some((c) => c.name === "usage-limits")) return list;
     return [...list, { name: "usage-limits", description: "Show this provider's usage limits", source: "builtin", handler: "client" }];
   }
 
@@ -1561,7 +1565,11 @@ export default class HerdrChat extends View {
     this.log(`switching ${this.providerId()} → ${agent} ${model ?? "(its default)"} before the first message`);
     this.conn.choose(agent, model, { thinking });
     // Until the new host's snapshot: its agent, not the old one's model and controls.
-    this.store.state = { ...this.store.state, provider: agent, providerName: PROVIDER_NAMES[agent] ?? agent, model: null, capabilities: null, thinking: null };
+    this.store.state = { ...this.store.state, provider: agent, providerName: PROVIDER_NAMES[agent] ?? agent, model: null, capabilities: null, thinking: null, limits: null };
+    this.limitsOpen = false;
+    this.limitsLoading = false;
+    this.limitsError = null;
+    this.limitsGen = (this.limitsGen ?? 0) + 1;
     this.replaceHost(term, "agent", cx);
     this.debug.mark();
     cx.notify();
@@ -1580,7 +1588,11 @@ export default class HerdrChat extends View {
         return this.flash(`Couldn't switch to ${PROVIDER_NAMES[agent] ?? agent}: ${message(e)}`, cx);
       }
       this.conn.choose(agent, model, { handoff: true, thinking });
-      this.store.state = { ...this.store.state, provider: agent, providerName: PROVIDER_NAMES[agent] ?? agent, model: null, capabilities: null, thinking: null };
+      this.store.state = { ...this.store.state, provider: agent, providerName: PROVIDER_NAMES[agent] ?? agent, model: null, capabilities: null, thinking: null, limits: null };
+      this.limitsOpen = false;
+      this.limitsLoading = false;
+      this.limitsError = null;
+      this.limitsGen = (this.limitsGen ?? 0) + 1;
       this.replaceHost(term, "handoff", cx);
       this.debug.mark();
       cx.notify();
@@ -1846,9 +1858,26 @@ export default class HerdrChat extends View {
   // The footer's limits popover; opening it asks the agent for fresh numbers.
   setLimitsOpen(open, cx) {
     this.limitsOpen = open;
-    if (open) this.fire("refresh_limits", {}, cx);
+    if (open) this.refreshLimits(cx);
     this.debug.mark();
     cx.notify();
+  }
+
+  refreshLimits(cx) {
+    if (this.limitsLoading) return;
+    const gen = (this.limitsGen = (this.limitsGen ?? 0) + 1);
+    this.limitsLoading = true;
+    this.limitsError = null;
+    cx.spawn(async (cx) => {
+      try {
+        await this.req("refresh_limits", {}, cx, { timeout: 35_000 });
+      } catch (e) {
+        if (this.limitsGen === gen) this.limitsError = message(e);
+      }
+      if (this.limitsGen === gen) this.limitsLoading = false;
+      this.debug.mark();
+      cx.notify();
+    });
   }
 
   // The recovery banner's Resume at reset / Snooze until reset (and their undo).
@@ -2637,7 +2666,7 @@ export default class HerdrChat extends View {
       heightsSeen: this.timeline.heightsSeen?.dump() ?? null, thumbsSeen: this.thumbsSeen?.dump() ?? null,
       blocks: this.store.items.filter((it) => it.kind === "assistant" && it.blocks?.length).map((it) => ({ id: it.id, types: it.blocks.map((b) => b.type + (b.open ? "*" : "")) })),
       renderError: this.renderError ?? null,
-      limits: s.limits ?? null, limitStop: s.limitStop ?? null, limitsOpen: Boolean(this.limitsOpen),
+      limits: s.limits ?? null, limitStop: s.limitStop ?? null, limitsOpen: Boolean(this.limitsOpen), limitsLoading: Boolean(this.limitsLoading), limitsError: this.limitsError ?? null,
       planCards: this.planCards.dump(), mcpCards: this.mcpCards.dump(), switches: this.store.items.filter((it) => it.modelSwitch).map((it) => ({ id: it.id, ...it.modelSwitch })),
       perf: this.perf ? { renders: this.perf.n, avgMs: +(this.perf.total / this.perf.n).toFixed(2), maxMs: this.perf.max } : null,
       settings: { font_family: settings()?.font_family ?? null, font: settings()?.font ?? null, dark: settings()?.dark ?? null },

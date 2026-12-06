@@ -71,6 +71,8 @@ export type Capabilities = {
   background?: boolean;
   /** An MCP server that needs a sign-in can be signed in from the chat (`mcpSignIn`, protocol.md v3.16). */
   mcpSignIn?: boolean;
+  /** Usage limits can be fetched on demand (`refresh_limits`), even before any windows arrive. */
+  limits?: boolean;
 };
 
 /**

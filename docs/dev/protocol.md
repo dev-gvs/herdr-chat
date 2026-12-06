@@ -803,7 +803,8 @@ From T3 Code (`ComposerUsageLimits`, `UsageLimitRecoveryBanner`, `ProposedPlanCa
 ### ChatState
 
 ```ts
-limits: { windows: LimitWindow[]; checkedAt: number } | null;   // null: the agent reports none (Pi, an API-key account)
+capabilities.limits?: boolean;                                  // usage limits can be fetched on demand (`refresh_limits`) before any windows arrive
+limits: { windows: LimitWindow[]; checkedAt: number } | null;   // null: not fetched yet, or the agent reports none (Pi, an API-key account)
 limitStop: { resetAt: number | null; stoppedAt: number; autoResume: boolean; snoozed: boolean } | null;
 
 type LimitWindow = { id: string; kind: "session" | "weekly" | "monthly"; label: string;   // "Session", "Weekly", "Monthly"…
@@ -812,7 +813,7 @@ type LimitWindow = { id: string; kind: "session" | "weekly" | "monthly"; label: 
                      resetsAt?: number };            // epoch ms
 ```
 
-- **`limits`** (`host/limits.ts`): each `usage_limits` event replaces the windows with its ids; the rest stay, sorted session, weekly, monthly. Claude Code: `get_usage` at start and on `refresh_limits`, and every `rate_limit_event` (`utilization` 0–1 with its `rateLimitType`, and 2.1.x's `unifiedWindows`); Codex: `account/rateLimits/read` at start and on `refresh_limits`, and `account/rateLimits/updated` (the `codex` limit id's `primary` and `secondary`, their kind from `windowDurationMins`). Codex's old `codex-limits` status chip is gone.
+- **`limits`** (`host/limits.ts`): each `usage_limits` event replaces the windows with its ids; the rest stay, sorted session, weekly, monthly. Claude Code: `get_usage` at start and on `refresh_limits`, and every `rate_limit_event` (`utilization` 0–1 with its `rateLimitType`, and 2.1.x's `unifiedWindows`); Codex: `account/rateLimits/read` at start and on `refresh_limits`, and `account/rateLimits/updated` (the `codex` limit id's `primary` and `secondary`, their kind from `windowDurationMins`). Codex's old `codex-limits` status chip is gone. Antigravity (`agy >= 1.5.24`): `capabilities.limits: true`, fetched only on demand (`refresh_limits` runs `agy usage --json`; never at start or on a timer); epoch-zero reset timestamps (`1970-01-01T00:00:00Z`) are omitted.
 - **`limitStop`**: the last run hit a usage limit and wasn't stopped by you. Claude Code: a `rate_limit_event` with `status: "rejected"` during the run (overage that covers it doesn't count; a notice in T3's words: `Claude usage limit reached. This turn is paused until the 5-hour limit resets in 2h 5m.`), an answer with `error: "rate_limit"`, or a result with `api_error_status: 429`. Codex: a turn that fails with `codexErrorInfo` `usageLimitExceeded` / `rateLimitExceeded` or an HTTP 429. `resetAt`: the latest reset the run was told of (Codex: the full windows' latest reset, else the time in "Try again at 3:05 PM."), null when none was. The next run (any message) clears it, and so does a session change. Herdr's status stays `error` as for a failed run.
 - `autoResume`: at `resetAt` the host sends `Continue where you left off.` as a message. `snoozed`: Herdr's status is `idle` until `resetAt`, then `done` (Herdr notifies); off again (Wake now), `error`. The timers live in the host: a host restart forgets them.
 
