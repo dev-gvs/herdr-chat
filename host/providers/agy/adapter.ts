@@ -473,7 +473,8 @@ export class AgyAdapter implements ProviderAdapter {
     if (kind === "usage_update") {
       const used = num(u.used);
       const size = num(u.size);
-      if (used !== undefined) this.contextUsed = used;
+      // The /compact call's own usage is the old context plus its summary, not what is left after it.
+      if (used !== undefined && !this.compacting) this.contextUsed = used;
       if (size !== undefined && size > 0) this.contextWindow = size;
       return;
     }
@@ -761,13 +762,9 @@ export class AgyAdapter implements ProviderAdapter {
         this.emit({ type: "compaction", phase: "end", outcome: "aborted" });
         return;
       }
-      const tokensAfter = this.contextUsed ?? undefined;
-      this.emit({
-        type: "compaction",
-        phase: "end",
-        outcome: "done",
-        ...(tokensBefore !== undefined ? { tokensBefore, ...(tokensAfter !== undefined ? { tokensAfter } : {}) } : {}),
-      });
+      // What is left is known only from the next turn's usage.
+      this.contextUsed = null;
+      this.emit({ type: "compaction", phase: "end", outcome: "done", ...(tokensBefore !== undefined ? { tokensBefore } : {}) });
     } catch (err) {
       if (this.proc !== proc || gen !== this.promptGen) return;
       this.activePrompt = false;

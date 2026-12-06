@@ -264,7 +264,8 @@ rl.on("line", (line) => {
 
       if (text === "/compact") {
         update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Compacted checkpoint." } });
-        update(sid, { sessionUpdate: "usage_update", used: 400, size: 1048576 });
+        // As agy reports it: the summarization call's own usage, more than the context it compacted.
+        update(sid, { sessionUpdate: "usage_update", used: 2400, size: 1048576 });
         activePromptId = null;
         send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
         break;

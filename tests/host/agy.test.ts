@@ -192,7 +192,8 @@ test("agy: /compact is offered when advertised, sends bare /compact, and updates
       "compacted",
     );
     const notice = c.items.find((i: any) => i.kind === "notice" && i.source === "compaction");
-    assert.match(notice.text, /2k → 0k tokens/);
+    assert.equal(notice.text, "Compacted the conversation (2k tokens before).", "no after-count from the summarization call's usage");
+    assert.ok(!(c.state.usage?.contextTokens > 2000), "the summarization call's usage isn't the context after it");
     assert.equal(c.items.filter((i: any) => i.kind === "assistant").length, beforeAssistants, "compaction does not add a stray assistant bubble");
     const prompts = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l).text);
     assert.deepEqual(prompts, ["check the repo", "/compact"]);

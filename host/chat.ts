@@ -990,7 +990,9 @@ export class Chat {
     const text = ev.outcome === "done"
       ? ev.tokensBefore === undefined
         ? "Compacted the conversation."
-        : `Compacted the conversation: ${Math.round(ev.tokensBefore / 1000)}k → ${Math.round((ev.tokensAfter ?? 0) / 1000)}k tokens.`
+        : ev.tokensAfter === undefined
+          ? `Compacted the conversation (${Math.round(ev.tokensBefore / 1000)}k tokens before).`
+          : `Compacted the conversation: ${Math.round(ev.tokensBefore / 1000)}k → ${Math.round(ev.tokensAfter / 1000)}k tokens.`
       : ev.outcome === "aborted"
         ? "Compaction cancelled."
         : `Compaction failed: ${ev.error ?? "unknown error"}`;
