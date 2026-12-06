@@ -622,6 +622,7 @@ export class PiAdapter implements ProviderAdapter {
     return list.map((m: Rec) => ({
       provider: String(m.provider), id: String(m.id), name: String(m.name ?? m.id), reasoning: m.reasoning === true,
       enabled: modelEnabled(enabled, String(m.provider), String(m.id)),
+      ...(m.reasoning === true ? { efforts: PI_THINKING_LEVELS } : {}),
     }));
   }
 

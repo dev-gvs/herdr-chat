@@ -1278,7 +1278,15 @@ export class CodexAdapter implements ProviderAdapter {
     }
     return this.models
       .filter((m) => !m.hidden || m.id === this.settings.model)
-      .map((m) => ({ provider: this.settings.modelProvider || "openai", id: String(m.id), name: String(m.displayName ?? m.id), reasoning: true, enabled: true }));
+      .map((m) => {
+        const efforts = Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts.map((e: Rec) => String(e.reasoningEffort)) : [];
+        const defaultEffort = str(m.defaultReasoningEffort);
+        return {
+          provider: this.settings.modelProvider || "openai", id: String(m.id), name: String(m.displayName ?? m.id), reasoning: true, enabled: true,
+          ...(efforts.length ? { efforts } : {}),
+          ...(defaultEffort ? { defaultEffort } : {}),
+        };
+      });
   }
 
   async commands(): Promise<AgentCommand[]> {

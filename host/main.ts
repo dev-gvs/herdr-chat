@@ -197,6 +197,8 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     chat: chatId, cwd, session, adapter, terminal: terminalId, log,
     afterPid: handOver ? afterPid : null,
     segments,
+    startModel: provider !== "local" ? startModel : null,
+    startThinking,
     // From here the registry is the next agent's: this host only shuts down.
     onSwitchAgent: (to) => {
       const sessions = { ...entry.sessions, [sessionKey]: entry.sessionFile };
@@ -308,14 +310,6 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     for (const t0 = Date.now(); pidAlive(afterPid!) && Date.now() - t0 < waitMs; ) await new Promise((r) => setTimeout(r, 100));
   }
   chat.start(entry.sessionFile);
-  if ((startModel && provider !== "local") || startThinking) {
-    void chat.whenReady().then(async () => {
-      if (chat.state.phase === "conflict") return;
-      const slash = startModel?.indexOf("/") ?? -1;
-      if (startModel && provider !== "local" && slash > 0) await chat.setModel(startModel.slice(0, slash), startModel.slice(slash + 1)).catch((e) => log(`--model ${startModel}: ${e}`));
-      if (startThinking) await chat.setThinking(startThinking).catch((e) => log(`--thinking ${startThinking}: ${e}`));
-    });
-  }
 }
 
 async function withClient<T>(a: Args, fn: (c: ChatClient) => Promise<T>): Promise<T> {

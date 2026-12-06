@@ -70,7 +70,10 @@ test("models: each agent's catalog is probed and written, and the probe leaves n
     assert.ok(r.out.models.length > 0, `${provider} listed models`);
     assert.deepEqual(readCatalog(r.stateDir, provider), r.out, `${provider}: the file is what it printed`);
   }
-  assert.ok(agy.out.models.some((m: any) => m.provider === "antigravity" && m.id === "gemini-3.8-flash"), "agy's model option values");
+  assert.ok(agy.out.models.some((m: any) => m.provider === "antigravity" && m.id === "gemini-3.8-flash" && Array.isArray(m.efforts) && m.efforts.length > 0), "agy's catalog includes model effort levels");
+  assert.ok(claude.out.models.some((m: any) => Array.isArray(m.efforts) && m.efforts.length > 0), "claude's catalog includes model effort levels");
+  assert.ok(codex.out.models.some((m: any) => Array.isArray(m.efforts) && m.efforts.length > 0), "codex's catalog includes model effort levels");
+  assert.ok(pi.out.models.some((m: any) => m.reasoning && Array.isArray(m.efforts) && m.efforts.length > 0), "pi's catalog includes model effort levels");
   assert.deepEqual(files(join(agy.home, ".gemini", "antigravity-cli", "conversations")), [], "agy wrote no conversation");
   assert.deepEqual(files(join(claude.dir, "claude-config", "projects")).filter((f) => f.endsWith(".jsonl")), [], "claude wrote no transcript");
   assert.deepEqual(files(join(codex.dir, "codex-home", "sessions")), [], "codex wrote no rollout");
@@ -96,7 +99,9 @@ test("serve --model: a new chat starts on the model picked, and its models op re
   h.opts.env = { HOME: home, AGY_SETTINGS_PATH: join(home, ".gemini", "antigravity-cli", "settings.json") };
   try {
     await h.start();
-    await h.client.waitFor((x) => idle(x) && x.state.model?.id === "gemini-3.8-flash", 10_000, "the model picked");
+    // Waiting on idle alone verifies --model was applied before phase left "starting" (no flash of the default model).
+    await h.client.waitFor(idle, 10_000, "idle on the picked model");
+    assert.equal(h.client.state.model?.id, "gemini-3.8-flash");
     assert.equal(existsSync(catalogPath(h.stateDir, "agy")), false);
     const d = await h.client.req("models");
     const c = readCatalog(h.stateDir, "agy")!;

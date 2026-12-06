@@ -120,6 +120,7 @@ export class Connection {
     this.closed = false;
     this.attempt = 0;
     this.entry = null; // the chat's registry entry as of the last connection attempt (hostTerminal)
+    this.entryRead = false;
     this.started = null; // {address, at}: the host this connection started last (address null while hc run is out)
     this.welcome = null;
     this.connects = 0;
@@ -153,6 +154,7 @@ export class Connection {
     }
     this.provider = provider;
     this.restart();
+    if (this.status === "undecided") this.status = "starting";
     this.wake = true;
   }
 
@@ -219,6 +221,7 @@ export class Connection {
   async once(cx) {
     const entry = await readRegistry(this.o.chat);
     this.entry = entry;
+    this.entryRead = true;
     if (!entry?.port || !entry?.pid) {
       await this.ensureHost(cx, entry);
       return;

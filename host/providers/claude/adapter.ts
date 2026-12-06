@@ -689,9 +689,13 @@ export class ClaudeAdapter implements ProviderAdapter {
     } catch {}
     // Only the family aliases, which always point at the newest version: the full list also carries "default" and every older pin.
     const family = PICKER_FAMILIES.flatMap((f) => this.models.filter((m) => m.value === f));
-    return (family.length ? family : this.models).map((m) => ({
-      provider: "anthropic", id: String(m.value), name: displayName(m), reasoning: m.supportsEffort === true, enabled: true,
-    }));
+    return (family.length ? family : this.models).map((m) => {
+      const efforts = Array.isArray(m.supportedEffortLevels) ? m.supportedEffortLevels.map(String) : m.supportsEffort === true ? EFFORT_LEVELS : [];
+      return {
+        provider: "anthropic", id: String(m.value), name: displayName(m), reasoning: m.supportsEffort === true, enabled: true,
+        ...(efforts.length ? { efforts } : {}),
+      };
+    });
   }
 
   async commands(): Promise<AgentCommand[]> {

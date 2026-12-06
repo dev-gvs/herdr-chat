@@ -172,6 +172,9 @@ export type ChatOptions = {
   log: (msg: string) => void;
   /** The earlier agents' parts of this chat (portable.ts); null: the chat can't switch agents. */
   segments?: Segments | null;
+  /** The initial model ("provider/id") and thinking level picked before start; applied once before phase leaves "starting". */
+  startModel?: string | null;
+  startThinking?: string | null;
   /** switch_agent moved the chat to `provider`: the registry names it and each agent's session. */
   onSwitchAgent?: (provider: string) => void;
   onSessionFile?: (file: string | null) => void;
@@ -266,10 +269,14 @@ export class Chat {
   private frozenIds = new Set<string>();
   /** The folder's snapshot before each run (checkpoints.ts), for rewinds. */
   checkpoints: Checkpoints;
+  private initialModel: string | null;
+  private initialThinking: string | null;
 
   constructor(opts: ChatOptions) {
     this.opts = opts;
     this.adapter = opts.adapter;
+    this.initialModel = opts.startModel ?? null;
+    this.initialThinking = opts.startThinking ?? null;
     this.timeline = this.newTimeline();
     const media = opts.stateDir ? new MediaCache(join(opts.stateDir, "media"), opts.cwd, opts.log) : null;
     this.render = new Renderer(opts.imageDir ?? null, (id) => this.timeline.rawOutput.get(id), opts.log, media);
@@ -640,6 +647,19 @@ export class Chat {
     if (info.streaming && !this.runActive) {
       this.runActive = true;
       this.adapter.watchRun?.();
+    }
+    const startModel = this.initialModel;
+    const startThinking = this.initialThinking;
+    this.initialModel = null;
+    this.initialThinking = null;
+    if (startModel) {
+      const slash = startModel.indexOf("/");
+      if (slash > 0) await this.setModel(startModel.slice(0, slash), startModel.slice(slash + 1)).catch((e) => this.opts.log(`--model ${startModel}: ${errText(e)}`));
+      if (gen !== this.generation) return;
+    }
+    if (startThinking) {
+      await this.setThinking(startThinking).catch((e) => this.opts.log(`--thinking ${startThinking}: ${errText(e)}`));
+      if (gen !== this.generation) return;
     }
     if (this.state.phase === "starting") this.set({ phase: this.runActive || info.streaming ? "working" : "idle" });
     this.readyResolve?.();

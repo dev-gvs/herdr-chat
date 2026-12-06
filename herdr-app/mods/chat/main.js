@@ -921,6 +921,12 @@ export default class HerdrChat extends View {
       this.req("ack_editor_text", {}, cx);
     } else if (s.editorText == null) this.editorAcked = null;
     if (this.composer.menu?.kind === "slash") this.updateMenu(cx);
+    if (this.pendingModel && this.conn.status === "connected" && s.provider === this.pendingModel.agent && s.phase !== "starting" && s.model) {
+      const sendEffort = this.pendingEffortSend;
+      this.pendingModel = null;
+      this.pendingEffortSend = null;
+      if (sendEffort && sendEffort !== s.thinking) this.fire("set_thinking", { level: sendEffort }, cx);
+    }
     // The strip's steps stay open while the same plan is on, not for the next one.
     if (!samePlan(this.planShown, s.plan)) this.planOpen = false;
     this.planShown = s.plan;
@@ -1437,17 +1443,21 @@ export default class HerdrChat extends View {
           const last = v.lastPick();
           return { agent: last?.agent && v.agents?.includes(last.agent) ? last.agent : v.agents?.[0] ?? null, model: last?.model ?? null };
         }
-        const m = v.store.state.model;
+        const m = v.displayModel();
         return { agent: v.providerId(), model: m ? `${m.provider}/${m.id}` : null };
       },
       // A model picked in this empty chat starts its host: the rail stays open meanwhile, not locked to the agent
       // that is still starting.
       locked: () => (v.agentLocked() ? v.providerId() : null),
       effort: (hi) => {
-        const isSameActive = !v.undecided() && (!hi || (hi.agent === v.providerId() && hi.m.id === v.store.state.model?.id));
+        const activeModel = v.displayModel();
+        const isSameActive = !v.undecided() && (!hi || (hi.agent === v.providerId() && hi.m.id === activeModel?.id));
         if (isSameActive) {
-          if (v.hasThinking()) return { levels: v.thinkingLevels(), current: v.store.state.thinking ?? null, modelLabel: v.store.state.model?.name ?? v.store.state.model?.id ?? "" };
-          if (hi?.m?.efforts?.length) return { levels: hi.m.efforts, current: v.store.state.thinking ?? hi.m.defaultEffort ?? null, modelLabel: hi.m.name ?? hi.m.id };
+          if (v.pendingModel && v.pendingModel.agent === v.providerId() && v.pendingModel.efforts?.length && (v.conn.status !== "connected" || v.store.state.phase === "starting")) {
+            return { levels: v.pendingModel.efforts, current: v.pendingModel.thinking ?? v.store.state.thinking ?? null, modelLabel: v.pendingModel.name ?? v.pendingModel.id };
+          }
+          if (v.hasThinking()) return { levels: v.thinkingLevels(), current: v.displayThinking() ?? null, modelLabel: activeModel?.name ?? activeModel?.id ?? "" };
+          if (hi?.m?.efforts?.length) return { levels: hi.m.efforts, current: v.displayThinking() ?? hi.m.defaultEffort ?? null, modelLabel: hi.m.name ?? hi.m.id };
           return null;
         }
         if (hi?.m?.efforts?.length) {
@@ -1455,21 +1465,28 @@ export default class HerdrChat extends View {
           const cur = v.pendingEfforts?.get(key) ?? hi.m.defaultEffort ?? null;
           return { levels: hi.m.efforts, current: cur, modelLabel: hi.m.name ?? hi.m.id };
         }
-        return v.undecided() || !v.hasThinking() ? null : { levels: v.thinkingLevels(), current: v.store.state.thinking ?? null, modelLabel: v.store.state.model?.name ?? v.store.state.model?.id ?? "" };
+        return v.undecided() || !v.hasThinking() ? null : { levels: v.thinkingLevels(), current: v.displayThinking() ?? null, modelLabel: activeModel?.name ?? activeModel?.id ?? "" };
       },
       modes: () => {
         const s = v.store.state;
         const modes = v.undecided() ? [] : s.capabilities?.permissionModes ?? [];
         return modes.length ? { modes, current: s.permissionMode ?? null } : null;
       },
-      modelLabel: () => (v.undecided() ? "" : v.store.state.model?.name ?? v.store.state.model?.id ?? ""),
+      modesPending: () => v.undecided() || v.conn.status !== "connected" || !v.store.state.capabilities,
+      modelLabel: () => (v.undecided() ? "" : v.displayModel()?.name ?? v.displayModel()?.id ?? ""),
       pick: (agent, m, cx) => v.chooseModel(agent, m, cx),
       setEffort: (level, cx, hi) => {
-        const isSameActive = !v.undecided() && (!hi || (hi.agent === v.providerId() && hi.m.id === v.store.state.model?.id));
+        const ready = v.conn.status === "connected" && v.store.state.phase !== "starting";
+        const isSameActive = !v.undecided() && ready && (!hi || (hi.agent === v.providerId() && hi.m.id === v.store.state.model?.id));
         if (isSameActive) return v.fire("set_thinking", { level }, cx);
         if (hi?.m) {
           if (!v.pendingEfforts) v.pendingEfforts = new Map();
           v.pendingEfforts.set(`${hi.agent}:${hi.m.provider}/${hi.m.id}`, level);
+          if (v.pendingModel && hi.agent === v.pendingModel.agent && hi.m.id === v.pendingModel.id) {
+            v.pendingModel = { ...v.pendingModel, thinking: level };
+            v.pendingEffortSend = level;
+            if (!v.conn.started) v.conn.o.thinking = level;
+          }
           cx.notify();
         }
       },
@@ -1540,29 +1557,56 @@ export default class HerdrChat extends View {
     }
   }
 
+  // The model and thinking to show in the composer and picker: the picked one until the starting host is ready on it.
+  displayModel() {
+    const s = this.store.state;
+    const p = this.pendingModel;
+    if (p && p.agent === this.providerId() && (this.conn.status !== "connected" || s.phase === "starting" || !s.model)) return p;
+    return s.model;
+  }
+
+  displayThinking() {
+    const s = this.store.state;
+    const p = this.pendingModel;
+    if (p && p.agent === this.providerId() && (this.conn.status !== "connected" || s.phase === "starting" || !s.model)) return p.thinking ?? s.thinking;
+    return s.thinking;
+  }
+
   // A model picked while the agent is open: an undecided chat starts that agent's host on it; the running
   // agent's own model is set; another agent's host replaces the running one.
   chooseModel(agent, m, cx) {
     const model = m ? `${m.provider}/${m.id}` : null;
-    const thinking = m ? (this.pendingEfforts?.get(`${agent}:${m.provider}/${m.id}`) ?? m.defaultEffort ?? null) : null;
+    const thinking = m ? (this.pendingEfforts?.get(`${agent}:${m.provider}/${m.id}`) ?? null) : null;
+    const pending = m ? {
+      agent, provider: m.provider, id: m.id, name: m.name || m.id,
+      ...(m.icon ? { icon: m.icon } : {}),
+      ...(m.efforts?.length ? { efforts: m.efforts } : {}),
+      thinking: thinking ?? m.defaultEffort ?? null,
+    } : null;
     this.pickedAgent = agent;
     try {
       localStorage.setItem("herdr-chat.lastPick", JSON.stringify({ agent, model }));
     } catch {}
     if (this.undecided()) {
       this.log(`picked ${agent} ${model ?? "(its default)"}${thinking ? ` effort=${thinking}` : ""}`);
+      this.pendingModel = pending;
+      this.pendingEffortSend = null;
       this.conn.choose(agent, model, { thinking });
       return this.flash(null, cx);
     }
     const switchLocalModel = agent === "local" && this.providerId() === "local" && m && m.id !== this.store.state.model?.id;
     if (agent === this.providerId() && !switchLocalModel) {
+      this.pendingModel = null;
+      this.pendingEffortSend = null;
       if (m) this.fire("set_model", { provider: m.provider, modelId: m.id }, cx);
       return;
     }
     const term = this.conn.hostTerminal();
     if (!term || this.replacing()) return this.flash(`${this.providerName()} is still starting: pick again in a moment`, cx);
-    if (!this.agentOpen()) return this.handOff(term, agent, model, cx, { thinking });
+    if (!this.agentOpen()) return this.handOff(term, agent, model, cx, { thinking, pending });
     this.log(`switching ${this.providerId()} → ${agent} ${model ?? "(its default)"} before the first message`);
+    this.pendingModel = pending;
+    this.pendingEffortSend = null;
     this.conn.choose(agent, model, { thinking });
     // Until the new host's snapshot: its agent, not the old one's model and controls.
     this.store.state = { ...this.store.state, provider: agent, providerName: PROVIDER_NAMES[agent] ?? agent, model: null, capabilities: null, thinking: null, limits: null };
@@ -1577,7 +1621,7 @@ export default class HerdrChat extends View {
 
   // A portable handoff (T3 Code's): the host keeps this agent's part of the timeline (switch_agent), then the next
   // agent's host starts in its place and its first prompt carries the conversation so far.
-  handOff(term, agent, model, cx, { thinking = null } = {}) {
+  handOff(term, agent, model, cx, { thinking = null, pending = null } = {}) {
     if (this.store.working()) return this.flash(`Wait until ${this.providerName()} is done, or press Esc, before switching agents`, cx);
     const from = this.providerId();
     cx.spawn(async (cx) => {
@@ -1587,6 +1631,8 @@ export default class HerdrChat extends View {
       } catch (e) {
         return this.flash(`Couldn't switch to ${PROVIDER_NAMES[agent] ?? agent}: ${message(e)}`, cx);
       }
+      this.pendingModel = pending;
+      this.pendingEffortSend = null;
       this.conn.choose(agent, model, { handoff: true, thinking });
       this.store.state = { ...this.store.state, provider: agent, providerName: PROVIDER_NAMES[agent] ?? agent, model: null, capabilities: null, thinking: null, limits: null };
       this.limitsOpen = false;
@@ -2699,7 +2745,7 @@ export default class HerdrChat extends View {
     const backendSt = (s.statuses ?? []).find((x) => x.key === "local-backend");
     const backendText = backendSt ? spansText(backendSt.spans).trim() : "";
     if (backendText) return row(t.muted, spinner(12), backendText);
-    if (s.phase === "starting") return row(t.muted, spinner(12), `Starting ${s.model?.name ?? this.providerName()}…`);
+    if (s.phase === "starting") return row(t.muted, spinner(12), `Starting ${this.displayModel()?.name ?? this.providerName()}…`);
     if (s.phase === "handoff") {
       if (this.confirmClose) return row(t.blocked, icon("terminal", 13), `Close ${this.providerName()}'s terminal UI? What it's doing there stops.`,
         [["handoff-close", "Close it", "handoff:close"], ["handoff-cancel", "Cancel", "handoff:cancel"]]);
@@ -2719,10 +2765,16 @@ export default class HerdrChat extends View {
     return null;
   }
 
-  // A new chat: nothing said yet (startup notices don't count).
+  // A new chat: nothing said yet (startup notices don't count). While starting a fresh chat (picked
+  // from undecided, or brand-new with no registry yet), stay in the empty layout instead of dropping
+  // to the timeline bottom and jumping back to center once the empty snapshot arrives.
   isEmpty() {
     if (this.undecided()) return true;
-    return this.store.loaded && !this.store.hasOlder && !this.store.items.some((it) => it.kind !== "notice") && !this.store.working();
+    if (!this.store.loaded) {
+      return !this.sub && !this.conn.o.session && !this.conn.o.handOver && !this.conn.o.handoff
+        && (Boolean(this.conn.o.chosen) || (this.conn.entryRead && !this.conn.entry));
+    }
+    return !this.store.hasOlder && !this.store.items.some((it) => it.kind !== "notice") && !this.store.working();
   }
 
   // What the activity line says while Pi works or waits.
@@ -2887,17 +2939,20 @@ export default class HerdrChat extends View {
         if (Math.abs(sz.width - this.widthPt) > 0.5) { this.widthPt = sz.width; this.sized(this.width); cx.notify(); }
       })
       .on_drop((e, cx) => this.drop(e.paths ?? [], cx))
-      .children(this.sub ? [this.subBar(t)] : [])
-      .children(banner ? [div().flex_none().pt(10).child(this.column(div().child(banner)))] : []);
+      .children(this.sub ? [this.subBar(t)] : []);
     for (const a of Object.keys(SHORTCUTS)) root = root.on_action(actionName(a), (_e, cx) => this.shortcut(a, cx));
 
     if (empty) {
       // Startup notices (an extension's warning) don't end the empty state: they show under it.
+      // Any banner ("Starting…") overlays the top of the empty pane so appearing/disappearing never shifts the centered composer.
       const notes = rows.filter((r) => r.kind === "item" && r.item.kind === "notice").slice(-3);
-      return this.hud(root.child(v_flex().flex_1().min_h(0).justify_center().pb(40)
-        .child(this.column(v_flex().child(emptyState(this, t)).child(bottom)
-          .when(notes.length > 0, (e) => e.child(v_flex().gap(2).children(notes.map((r) => row(r, c)))))))));
+      return this.hud(root.child(div().relative().flex_1().min_h(0).flex().flex_col()
+        .child(v_flex().flex_1().min_h(0).justify_center().pb(40)
+          .child(this.column(v_flex().child(emptyState(this, t)).child(bottom)
+            .when(notes.length > 0, (e) => e.child(v_flex().gap(2).children(notes.map((r) => row(r, c))))))))
+        .when(Boolean(banner), (e) => e.child(div().absolute().top(10).left(0).right(0).child(this.column(div().child(banner)))))));
     }
+    if (banner) root = root.child(div().flex_none().pt(10).child(this.column(div().child(banner))));
     const overlayH = this.overlayH();
     if (overlayH + CLEAR !== this.timeline.pad) this.debug.mark();
     const timeline = this.timeline.view(rows, (r) => this.column(row(r, c)), {

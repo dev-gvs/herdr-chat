@@ -59,24 +59,28 @@ export function footerControls(v, t, { width }) {
   // T3 Code's model trigger (ProviderModelPicker on a ComposerControl): the agent's mark, the model, the effort
   // level after it in muted text. No agent yet (a new chat): "Choose model" alone. The picker opens above it.
   const undecided = v.undecided();
-  const name = undecided ? "Choose model" : s.model?.name ?? s.model?.id ?? "Model";
+  const model = v.displayModel ? v.displayModel() : s.model;
+  const thinking = v.displayThinking ? v.displayThinking() : s.thinking;
+  const name = undecided ? "Choose model" : model?.name ?? model?.id ?? "Model";
   const provider = v.providerId();
   const small = tiny || tier === "sm";
-  const effort = !undecided && caps?.thinkingLevels?.length > 0;
+  const effort = !undecided && (caps?.thinkingLevels?.length > 0 || model?.efforts?.length > 0);
   const open = v.picker?.kind === "model";
   let trigger = h_flex().id("chip-model").h(28).px(tiny ? 6 : 8).gap(6).items_center().flex_none().rounded(8).cursor_pointer()
     .text_size(14).font_medium().text_color(open ? t.foreground : alpha(t.foreground, 0.8))
     .hover((x) => x.bg(t.hover).text_color(t.foreground))
     .on_click((_e, cx) => v.control("chip:model", cx))
-    .when(!undecided, (e) => e.child(s.model?.icon ? modelIcon(s.model.icon, provider, 16) : providerIcon(provider, 16)))
+    .when(!undecided, (e) => e.child(model?.icon ? modelIcon(model.icon, provider, 16) : providerIcon(provider, 16)))
     // The effort sits a word space after the name (T3's -ms-0.5 on the trigger's 6 px gap).
     .when(!tiny || undecided, (e) => e.child(h_flex().flex_none().gap(4).items_center()
       .child(div().flex_none().max_w(tier === "sm" ? 72 : tier === "md" ? 120 : 224).truncate().child(tier === "sm" ? shortModel(name) : name))
-      .when(effort, (x) => x.child(div().id("chip-thinking").flex_none().max_w(96).truncate().text_color(t.muted).child(levelLabel(s.thinking ?? "default"))))));
+      .when(effort, (x) => x.child(div().id("chip-thinking").flex_none().max_w(96).truncate().text_color(t.muted).child(levelLabel(thinking ?? "default"))))));
   if (open) trigger = trigger.bg(t.hover);
   drawn.push("model");
   if (effort) drawn.push("thinking");
-  left.push(open ? Popup.new("model-picker-anchor", trigger).flex_none().anchor("bottom_left")
+  // The trigger sits right-aligned next to the send button, so pinning the popup's right edge keeps it
+  // horizontally still as the trigger's label or effort chip changes width.
+  left.push(open ? Popup.new("model-picker-anchor", trigger).flex_none().anchor("bottom_right")
     .content(div().pb(4).child(v.picker.view(t, (a, cx) => v.action(a, cx), { width: v.colW(), onOutside: (cx) => v.outside(cx) }))) : trigger);
   const u = s.usage;
   const usage = [];

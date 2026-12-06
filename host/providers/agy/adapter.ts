@@ -670,6 +670,12 @@ export class AgyAdapter implements ProviderAdapter {
   };
 
   async listModels(): Promise<AgentModel[]> {
+    const thought = this.configOpt("thought_level");
+    const efforts = Array.isArray(thought?.options)
+      ? thought.options.map((o: Rec) => str(o?.value)).filter((v: string | undefined): v is string => Boolean(v))
+      : this.capabilities.thinkingLevels;
+    const defaultEffort = str(thought?.currentValue);
+    const extra = { ...(efforts.length ? { efforts } : {}), ...(defaultEffort ? { defaultEffort } : {}) };
     const opt = this.configOpt("model");
     if (opt && Array.isArray(opt.options) && opt.options.length) {
       return (opt.options as Rec[])
@@ -680,6 +686,7 @@ export class AgyAdapter implements ProviderAdapter {
           name: str(o.name) ?? o.value,
           reasoning: true,
           enabled: true,
+          ...extra,
         }));
     }
     return this.availableModels.map((m) => ({
@@ -688,6 +695,7 @@ export class AgyAdapter implements ProviderAdapter {
       name: m.name,
       reasoning: true,
       enabled: true,
+      ...extra,
     }));
   }
 

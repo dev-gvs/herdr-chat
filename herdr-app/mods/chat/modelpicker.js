@@ -98,6 +98,8 @@ export class ModelPicker {
     this.railSel = 0;
     this.effortSel = null;
     this.modesOpen = false;
+    // Keep the footer's height stable across agent selection / startup while the popup stays open.
+    this.reserveFooter = Boolean(this.src.modes?.() || this.src.modesPending?.());
     this.expandedLegacy = new Set();
     this.expandedSections = new Set();
     this.tab = null;
@@ -633,17 +635,24 @@ export class ModelPicker {
     return col;
   }
 
-  // ComposerPickerFooter: permissions one menu deeper, at the right. Only for an agent with modes.
+  // ComposerPickerFooter: permissions one menu deeper, at the right. Only for an agent with modes;
+  // while undecided or starting, a reserved slot of the same height keeps the popup from resizing.
   footerView(t, rule, muted40) {
     const m = this.src.modes();
-    if (!m?.modes?.length) return null;
-    const cur = m.modes.find((x) => x.id === m.current) ?? null;
-    let trigger = h_flex().id("model-picker-modes").ml_auto().h(28).px(8).gap(6).items_center().rounded(6).cursor_pointer().text_size(12)
-      .text_color(this.modesOpen ? t.foreground : t.muted).hover((s) => s.bg(alpha(t.foreground, 0.09)).text_color(t.foreground))
-      .on_click((_e, cx) => { cx.stop_propagation(); this.modesOpen = !this.modesOpen; this.notify(cx); })
-      .child(icon("shield", 14)).child(cur?.label ?? "Permissions").child(icon("chevron-up", 12));
-    if (this.modesOpen) trigger = trigger.bg(alpha(t.foreground, 0.09));
-    return h_flex().flex_wrap().items_center().gap(8).px(12).py(8).border_t_1().border_color(rule).bg(muted40).child(trigger);
+    if (m?.modes?.length) {
+      this.reserveFooter = true;
+      const cur = m.modes.find((x) => x.id === m.current) ?? null;
+      let trigger = h_flex().id("model-picker-modes").ml_auto().h(28).px(8).gap(6).items_center().rounded(6).cursor_pointer().text_size(12)
+        .text_color(this.modesOpen ? t.foreground : t.muted).hover((s) => s.bg(alpha(t.foreground, 0.09)).text_color(t.foreground))
+        .on_click((_e, cx) => { cx.stop_propagation(); this.modesOpen = !this.modesOpen; this.notify(cx); })
+        .child(icon("shield", 14)).child(cur?.label ?? "Permissions").child(icon("chevron-up", 12));
+      if (this.modesOpen) trigger = trigger.bg(alpha(t.foreground, 0.09));
+      return h_flex().flex_wrap().items_center().gap(8).px(12).py(8).border_t_1().border_color(rule).bg(muted40).child(trigger);
+    }
+    if (!this.reserveFooter) return null;
+    return h_flex().items_center().gap(8).px(12).py(8).border_t_1().border_color(rule).bg(muted40)
+      .child(h_flex().ml_auto().h(28).px(8).gap(6).items_center().text_size(12).text_color(t.dim).opacity(0.5)
+        .child(icon("shield", 14)).child("Permissions"));
   }
 
   // The permissions menu, over the effort column above the footer (side top, align end).
