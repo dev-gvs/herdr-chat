@@ -58,6 +58,11 @@ export class Timeline {
 
   scrollBy(dy) {
     this.want = null;
+    if (this.total <= this.viewH) {
+      this.sticky = true;
+      this.top = 0;
+      return;
+    }
     if (this.sticky && dy > 0) {
       this.sticky = false;
       this.top = Math.max(0, this.total - this.viewH);
@@ -65,7 +70,7 @@ export class Timeline {
     if (this.sticky) return;
     this.top -= dy;
     if (this.top < 0) this.top = 0;
-    if (this.top >= this.total - this.viewH - 2) this.sticky = true;
+    if (dy < 0 && this.top >= this.total - this.viewH - 2) this.sticky = true;
   }
 
   // Debug: the rows built, in order, each with its y in the viewport (layout px).
@@ -178,15 +183,24 @@ export class Timeline {
       const was = this.h(it); // the height it was laid out with: its last measure, else the estimate
       this.heights.set(it.id, h);
       this.heightsSeen?.add(it.id, Math.round(h));
-      // A row above the viewport changed size: keep the view still. The rows
-      // after it move by as much, so their offsets (a prepend's anchor) do too.
+      const dh = h - was;
       const off = this.offsets.get(it.id);
-      if (!this.sticky && off !== undefined && off < this.top) {
-        this.top += h - was;
-        for (const [id, o] of this.offsets) if (o > off) this.offsets.set(id, o + h - was);
+      if (off !== undefined) this.total += dh;
+      // Only a row strictly above the viewport shifts what's on screen; a row straddling
+      // `this.top` (e.g. a long streaming reply) grows downward without moving its visible
+      // top. Rows after any resized row still shift their offsets (for same-frame callbacks
+      // and prepend anchors).
+      if (!this.sticky && off !== undefined) {
+        if (off + was <= this.top) this.top = Math.max(0, this.top + dh);
+        let after = false;
+        for (const [id, o] of this.offsets) {
+          if (after) this.offsets.set(id, o + dh);
+          else if (id === it.id) after = true;
+        }
       }
-      // Sticky, a known row growing needs no redraw: it's pinned to the bottom.
-      if (!this.sticky || old === undefined) cx.notify();
+      // Sticky, a known row growing needs no redraw unless total just crossed viewH (top(0) → bottom(pad)).
+      const crossed = off !== undefined && this.total - dh <= this.viewH && this.total > this.viewH;
+      if (!this.sticky || old === undefined || crossed) cx.notify();
     });
     return div().id(this.id).relative().flex_1().min_h(0).w_full().overflow_hidden()
       .on_size_change((s, cx) => {
