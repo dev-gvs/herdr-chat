@@ -32,6 +32,7 @@ export async function readConfig() {
       args: list(a.args) ?? [],
       env: { ...(mine.env ?? {}), ...(a.env ?? {}) },
       tui: list(a.tui),
+      envCommand: list(a.envCommand),
     };
   };
   const localModels = Array.isArray(mine.local?.models)

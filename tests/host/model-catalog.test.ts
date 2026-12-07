@@ -5,13 +5,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_PI, HOST_ENTRY, HOST_NODE, Host, ROOT, idle, startHost } from "./harness.ts";
 import { FAKE_CLAUDE } from "../fake-claude/host.ts";
 import { FAKE_CODEX } from "../fake-codex/host.ts";
-import { catalogPath, readCatalog } from "../../host/catalog.ts";
+import { catalogPath, catalogScope, readCatalog } from "../../host/catalog.ts";
 
 const FAKE_AGY = join(ROOT, "tests", "fake-agy", "fake-agy.mjs");
 for (const f of [FAKE_AGY, FAKE_CLAUDE, FAKE_CODEX, FAKE_PI]) chmodSync(f, 0o755);
@@ -136,4 +136,70 @@ test("serve --model: a chat that already has a session keeps its own model", asy
   } finally {
     await b.stop();
   }
+});
+
+test("models: envCommand scopes catalogs separately per environment output", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "pich-catalog-scope-")));
+  const home = join(dir, "home");
+  const appHome = join(dir, "app-home");
+  const stateDir = join(dir, "state");
+  const personalCwd = join(dir, "personal");
+  const workCwd = join(dir, "work");
+  mkdirSync(personalCwd, { recursive: true });
+  mkdirSync(workCwd, { recursive: true });
+  mkdirSync(join(appHome, "data", "herdr-chat"), { recursive: true });
+
+  // Fake envCommand that prints different CLAUDE_CONFIG_DIR per folder and sets a different fake scenario per folder.
+  const personalScenario = join(dir, "personal.json");
+  const workScenario = join(dir, "work.json");
+  writeFileSync(personalScenario, JSON.stringify({
+    models: [
+      { value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)", supportsEffort: true },
+      { value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus 5.5", supportsEffort: true },
+      { value: "sonnet", resolvedModel: "claude-sonnet-5-5", displayName: "Sonnet 5.5", supportsEffort: true },
+    ],
+  }));
+  writeFileSync(workScenario, JSON.stringify({
+    models: [
+      { value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)", supportsEffort: true },
+      { value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus", supportsEffort: true },
+      { value: "claude-fable-5-2[1m]", resolvedModel: "claude-fable-5-2", displayName: "Fable", supportsEffort: true },
+    ],
+  }));
+  const envScript = join(dir, "env.sh");
+  writeFileSync(envScript, `#!/bin/sh
+if [ "$PWD" = "${workCwd}" ]; then
+  echo "CLAUDE_CONFIG_DIR=${join(dir, "claude-work")}"
+  echo "FAKE_CLAUDE_SCENARIO=${workScenario}"
+else
+  echo "CLAUDE_CONFIG_DIR=${join(dir, "claude-personal")}"
+  echo "FAKE_CLAUDE_SCENARIO=${personalScenario}"
+fi
+`, { mode: 0o755 });
+  writeFileSync(join(appHome, "data", "herdr-chat", "settings.json"), JSON.stringify({ claude: { envCommand: [envScript] } }));
+
+  const runProbe = (cwd: string) => new Promise<{ code: number | null; out: any; stderr: string }>((resolve) => {
+    const env: Record<string, string> = {};
+    for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("HC_") && !k.startsWith("HERDR_")) env[k] = v;
+    Object.assign(env, { HOME: home, HERDR_APP_HOME: appHome, ANTHROPIC_MODEL: "" });
+    const args = [HOST_ENTRY, "models", "--provider", "claude", "--cwd", cwd, "--state-dir", stateDir, "--app-home", appHome, "--claude", FAKE_CLAUDE];
+    const p = spawn(HOST_NODE, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let stderr = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.stderr.on("data", (d) => (stderr += d));
+    p.on("exit", (code) => resolve({ code, out: JSON.parse(out), stderr }));
+  });
+
+  const personal = await runProbe(personalCwd);
+  const work = await runProbe(workCwd);
+  assert.equal(personal.code, 0, personal.stderr);
+  assert.equal(work.code, 0, work.stderr);
+
+  const personalScope = catalogScope(`CLAUDE_CONFIG_DIR=${join(dir, "claude-personal")}\nFAKE_CLAUDE_SCENARIO=${personalScenario}\n`);
+  const workScope = catalogScope(`CLAUDE_CONFIG_DIR=${join(dir, "claude-work")}\nFAKE_CLAUDE_SCENARIO=${workScenario}\n`);
+  assert.notEqual(personalScope, workScope);
+  assert.equal(existsSync(catalogPath(stateDir, "claude")), false, "unscoped catalog was not written");
+  assert.deepEqual(readCatalog(stateDir, "claude", personalScope)!.models.map((m) => m.id), ["opus", "sonnet"]);
+  assert.deepEqual(readCatalog(stateDir, "claude", workScope)!.models.map((m) => m.id), ["opus", "claude-fable-5-2[1m]"]);
 });

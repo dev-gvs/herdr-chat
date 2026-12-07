@@ -891,7 +891,8 @@ agent (T3 Code's ProviderModelPicker on a draft thread). Picking one starts that
 - **Props.** `provider` unset or `""`, and no registry entry for the chat: no agent yet. No host is started and
   the registry isn't written until the pick. The mod's connection is `undecided` meanwhile; a send opens the
   picker and keeps the draft. `props.prompt` waits for the pick too.
-- **Model catalogs.** `<stateDir>/models/<provider>.json`, written atomically:
+- **Model catalogs.** `<stateDir>/models/<provider>.json` (or `<provider>-<scope>.json` when `envCommand` is
+  configured, scoped by a 16-hex-char FNV-1a hash of the command's normalized output), written atomically:
 
   ```ts
   { v: 1, provider: string, name: string,   // the agent: "agy", "Antigravity"

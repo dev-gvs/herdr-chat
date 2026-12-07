@@ -132,7 +132,7 @@ test("claude: model, effort and permission mode switch live and reach the CLI", 
     // Nothing configured: the chip stays on Claude Code's own "default" entry.
     assert.deepEqual([c.state.model.id, c.state.model.name], ["default", "Default"]);
     const { models } = await c.req("models");
-    assert.deepEqual(models.map((m: any) => m.id), ["haiku", "sonnet", "opus"]);
+    assert.deepEqual(models.map((m: any) => m.id), ["opus", "sonnet", "haiku"]);
     assert.deepEqual(models[1], { provider: "anthropic", id: "sonnet", name: "Sonnet 5.5", reasoning: true, enabled: true, efforts: ["low", "medium", "high", "xhigh", "max"] });
     await c.req("set_model", { provider: "anthropic", modelId: "haiku" });
     await c.waitFor((x) => x.state.model?.id === "haiku", 2000);
@@ -333,6 +333,43 @@ test("claude: opusplan from the settings when Claude Code doesn't list it; a pro
     await c.waitFor((x) => x.state.model?.id === "haiku", 2000, "the pin wins");
     assert.equal(c.state.model.name, "Haiku 5.5");
     h.artifact("claude-opusplan-unlisted");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("claude: listModels reflects real CLI availability (non-alias ids like claude-fable-5-2[1m], overflow as disabled)", async () => {
+  const scenarioModels = [
+    { value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
+    { value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
+    { value: "claude-fable-5-2[1m]", resolvedModel: "claude-fable-5-2", displayName: "Fable", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
+    { value: "sonnet", resolvedModel: "claude-sonnet-5-5", displayName: "Sonnet", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
+    { value: "haiku", resolvedModel: "claude-haiku-5-5", displayName: "Haiku", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
+    { value: "claude-fable-5-1", resolvedModel: "claude-fable-5-1", displayName: "Fable 5.1", overflow: true, supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
+  ];
+  const h = await startClaude({ name: "claude-real-models", speed: 4, scenario: { models: scenarioModels, default: [{ text: "model={model}" }] } });
+  try {
+    const c = h.client;
+    await c.waitFor((x) => idle(x) && x.state.model, 10_000);
+    const { models } = await c.req("models");
+    assert.deepEqual(
+      models.map((m: any) => ({ id: m.id, name: m.name, enabled: m.enabled })),
+      [
+        { id: "opus", name: "Opus", enabled: true },
+        { id: "claude-fable-5-2[1m]", name: "Fable", enabled: true },
+        { id: "sonnet", name: "Sonnet", enabled: true },
+        { id: "haiku", name: "Haiku", enabled: true },
+        { id: "claude-fable-5-1", name: "Fable 5.1", enabled: false },
+      ],
+    );
+    await c.req("set_model", { provider: "anthropic", modelId: "claude-fable-5-2[1m]" });
+    await c.waitFor((x) => x.state.model?.id === "claude-fable-5-2[1m]", 2000);
+    assert.equal(c.state.model.name, "Fable");
+    await c.req("send", { text: "ping" });
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "assistant"), 5000);
+    assert.equal(c.items.find((i) => i.kind === "assistant").text, "model=claude-fable-5-2[1m]");
+    assert.equal(c.state.model.id, "claude-fable-5-2[1m]");
+    assert.equal(c.state.model.name, "Fable");
   } finally {
     await h.stop();
   }

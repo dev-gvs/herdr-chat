@@ -39,11 +39,10 @@ export function applyEnvChanges(env: NodeJS.ProcessEnv, changes: EnvChange[]): v
 }
 
 /**
- * Runs `command` in `cwd` and applies what it prints to `env`. Throws when it
- * fails: an agent started with the default environment instead could use the
- * wrong account or config dir.
+ * Runs `command` in `cwd`, applies what it prints to `env`, and returns the parsed changes and raw output.
+ * Throws when it fails: an agent started with the default environment instead could use the wrong account or config dir.
  */
-export function applyEnvCommand(command: string[], cwd: string, env: NodeJS.ProcessEnv = process.env): EnvChange[] {
+export function runEnvCommand(command: string[], cwd: string, env: NodeJS.ProcessEnv = process.env): { changes: EnvChange[]; stdout: string } {
   const [program, ...args] = command;
   if (!program) throw new Error("envCommand is empty");
   let out: string;
@@ -55,5 +54,14 @@ export function applyEnvCommand(command: string[], cwd: string, env: NodeJS.Proc
   }
   const changes = parseEnvOperands(out);
   applyEnvChanges(env, changes);
-  return changes;
+  return { changes, stdout: out };
+}
+
+/**
+ * Runs `command` in `cwd` and applies what it prints to `env`. Throws when it
+ * fails: an agent started with the default environment instead could use the
+ * wrong account or config dir.
+ */
+export function applyEnvCommand(command: string[], cwd: string, env: NodeJS.ProcessEnv = process.env): EnvChange[] {
+  return runEnvCommand(command, cwd, env).changes;
 }

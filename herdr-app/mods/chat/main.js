@@ -36,7 +36,7 @@ import { getDoc, hideHost, locate } from "./hostpane.js";
 import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
 import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
-import { installedAgents, probingNow, readCatalog, refreshCatalog } from "./catalog.js";
+import { installedAgents, probingNow, readCatalog, refreshCatalog, resolveCatalogScope } from "./catalog.js";
 import { ModelPicker } from "./modelpicker.js";
 import { Store } from "./store.js";
 import { Timeline } from "./timeline.js";
@@ -126,6 +126,7 @@ export default class HerdrChat extends View {
     this.mcpCards = new McpCards(this);
     this.picker = null;
     this.catalogs = new Map(); // agent → its model catalog (catalog.js), for the picker while the agent is still open
+    this.catalogScopes = new Map(); // agent → envCommand catalog scope (null when unscoped)
     this.agents = null; // the installed agents, once read
     this.handoff = null;
     this.transcript = false;
@@ -1435,7 +1436,7 @@ export default class HerdrChat extends View {
         const live = v.liveModels?.agent === id ? v.liveModels.list : null;
         const c = v.catalogs.get(id);
         const list = live?.length ? live : c?.models?.length ? c.models : null;
-        const note = list ? null : probingNow(id) ? "Listing its models..." : c?.error ? `Couldn't list its models: ${c.error}` : null;
+        const note = list ? null : probingNow(id, v.catalogScopes.get(id) ?? null) ? "Listing its models..." : c?.error ? `Couldn't list its models: ${c.error}` : null;
         return { list, note };
       },
       active: () => {
@@ -1512,12 +1513,18 @@ export default class HerdrChat extends View {
     this.catalogsLoading = true;
     cx.spawn(async (cx) => {
       try {
+        const cwd = this.cwd ?? home();
         const { cfg, agents } = await installedAgents();
-        for (const id of agents) this.catalogs.set(id, await readCatalog(id, cfg));
+        await Promise.all(agents.map(async (id) => {
+          const scope = await resolveCatalogScope(cfg, id, cwd, { log: (m) => this.log(m) });
+          this.catalogScopes.set(id, scope);
+          this.catalogs.set(id, await readCatalog(id, cfg, scope));
+        }));
         this.agents = agents;
         this.catalogsChanged(cx);
         await Promise.all(agents.map(async (id) => {
-          const c = await refreshCatalog(cfg, id, this.cwd ?? home(), { at: this.catalogs.get(id)?.at ?? 0, log: (m) => this.log(m) });
+          const scope = this.catalogScopes.get(id) ?? null;
+          const c = await refreshCatalog(cfg, id, cwd, { at: this.catalogs.get(id)?.at ?? 0, scope, log: (m) => this.log(m) });
           if (c) this.catalogs.set(id, c);
           this.catalogsChanged(cx);
         }));
@@ -2848,8 +2855,9 @@ export default class HerdrChat extends View {
   modelName(m) {
     const s = this.store.state.model;
     if (s && (`${s.provider}/${s.id}` === m || s.id === m)) return s.name || s.id;
-    // An alias resolved by the agent ("haiku" → "claude-haiku-5-5"): the current model's name.
-    if (s?.id && s.name && String(m).toLowerCase().includes(String(s.id).toLowerCase())) return s.name;
+    // An alias resolved by the agent ("haiku" → "claude-haiku-5-5", "claude-fable-5-2[1m]" → "claude-fable-5-2"): the current model's name.
+    const base = s?.id ? String(s.id).replace(/\[[^\]]+\]$/, "").toLowerCase() : "";
+    if (base && s?.name && String(m).toLowerCase().includes(base)) return s.name;
     const known = this.modelNames?.get(m);
     return known ?? String(m).split("/").pop();
   }

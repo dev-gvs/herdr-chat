@@ -15,7 +15,7 @@ import { ChatClient, parseWait } from "./client.ts";
 import { createAdapter, createLocalAdapter, DEFAULT_PROVIDER, findTui, herdrApp, probeModels, providerLabel, providerNames, tuiSession } from "./providers/index.ts";
 import { LocalAdapter } from "./providers/local/adapter.ts";
 import { runBackendReaper } from "./backend.ts";
-import { nextCatalog, readCatalog, writeCatalog } from "./catalog.ts";
+import { catalogScope, nextCatalog, readCatalog, writeCatalog } from "./catalog.ts";
 import { Segments } from "./portable.ts";
 import { parseTuiGroup, terminalView, tuiBusy } from "./providers/tui.ts";
 import { processTable } from "./process.ts";
@@ -25,7 +25,7 @@ import { appHomeOf, labelSelf, newChatId, planSubagent } from "./subagent.ts";
 import { readChatConfig, type LocalModelConfig } from "./settings.ts";
 import { PaneWatch } from "./panewatch.ts";
 import { hostBuild } from "./build.ts";
-import { applyEnvCommand } from "./envcommand.ts";
+import { applyEnvCommand, runEnvCommand } from "./envcommand.ts";
 
 const USAGE = `herdr-chat-host serve   --chat <id> --cwd <dir> --state-dir <dir> [--provider pi] [--session <file>] [--model <provider/id>] [--after-pid <pid> [--thinking <level>]] [--app-home <dir>] [--<provider> <cmd>] [-- <agent args>]
   (--model: the model a new chat starts on (no session yet), or with --after-pid the TUI's; a restart of a chat with a session ignores it)
@@ -58,11 +58,12 @@ function die(msg: string): never {
 }
 
 /** The agent's envCommand (settings.json), applied to this process before anything reads the agent's files. */
-function applyAgentEnv(provider: string, cwd: string, appHome: string): string | null {
+function applyAgentEnv(provider: string, cwd: string, appHome: string): { summary: string; scope: string } | null {
   const command = readChatConfig(appHome).agent(provider).envCommand;
   if (!command?.length) return null;
-  const changes = applyEnvCommand(command, cwd);
-  return changes.map((c) => ("unset" in c ? `-${c.unset}` : Object.keys(c.set)[0])).join(" ");
+  const { changes, stdout } = runEnvCommand(command, cwd);
+  const summary = changes.map((c) => ("unset" in c ? `-${c.unset}` : Object.keys(c.set)[0])).join(" ");
+  return { summary, scope: catalogScope(stdout) };
 }
 
 function defaultStateDir(): string {
@@ -92,6 +93,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   let localSpec: LocalModelConfig | null = null;
   let localModels: LocalModelConfig[] = [];
   let envApplied: string | null = null;
+  let envCatalogScope: string | null = null;
   try {
     if (provider === "local") {
       const cfg = readChatConfig(appHome);
@@ -105,12 +107,14 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
         const changes = applyEnvCommand(localSpec.envCommand, cwd);
         envApplied = changes.map((c) => ("unset" in c ? `-${c.unset}` : Object.keys(c.set)[0])).join(" ");
       } else if (localSpec.envCommand === null) {
-        envApplied = applyAgentEnv(localSpec.harness, cwd, appHome);
+        envApplied = applyAgentEnv(localSpec.harness, cwd, appHome)?.summary ?? null;
       }
       for (const k of localSpec.unsetEnv) delete process.env[k];
       Object.assign(process.env, localSpec.env);
     } else {
-      envApplied = applyAgentEnv(provider, cwd, appHome);
+      const r = applyAgentEnv(provider, cwd, appHome);
+      envApplied = r?.summary ?? null;
+      envCatalogScope = r?.scope ?? null;
     }
   } catch (e) {
     die(e instanceof Error ? e.message : String(e));
@@ -199,6 +203,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     segments,
     startModel: provider !== "local" ? startModel : null,
     startThinking,
+    catalogScope: envCatalogScope,
     // From here the registry is the next agent's: this host only shuts down.
     onSwitchAgent: (to) => {
       const sessions = { ...entry.sessions, [sessionKey]: entry.sessionFile };
@@ -382,8 +387,9 @@ async function main(): Promise<void> {
         process.stdout.write(JSON.stringify(c) + "\n", () => process.exit(0));
         return;
       }
+      let scope: string | null = null;
       try {
-        applyAgentEnv(provider, cwd, appHome);
+        scope = applyAgentEnv(provider, cwd, appHome)?.scope ?? null;
       } catch (e) {
         die(e instanceof Error ? e.message : String(e));
       }
@@ -395,8 +401,8 @@ async function main(): Promise<void> {
       } catch (e) {
         r = { error: e instanceof Error ? e.message : String(e) };
       }
-      const c = nextCatalog(readCatalog(stateDir, provider), provider, providerLabel(provider), r);
-      writeCatalog(stateDir, c);
+      const c = nextCatalog(readCatalog(stateDir, provider, scope), provider, providerLabel(provider), r);
+      writeCatalog(stateDir, c, scope);
       if (c.error) {
         try {
           mkdirSync(join(stateDir, "logs"), { recursive: true, mode: 0o700 });

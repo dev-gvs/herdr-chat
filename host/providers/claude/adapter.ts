@@ -49,8 +49,6 @@ const POLL_MS = () => num(process.env.HERDR_CHAT_CLAUDE_POLL_MS, 1_000);
 const withoutContext = (model: string) => model.replace(/\[[^\]]+\]$/, "");
 /** A supportedModels entry's name as the chip and picker show it: "Sonnet 5.5 (recommended)" → "Sonnet 5.5". */
 const displayName = (m: Rec) => String(m.displayName ?? m.value).replace(/\s*\(recommended\)\s*$/i, "");
-/** The picker's models, in its order. */
-const PICKER_FAMILIES = ["haiku", "sonnet", "opus", "fable"];
 /** Claude Code's alias that runs Opus in plan mode and Sonnet otherwise (supportedModels may not list it). */
 const OPUSPLAN = "opusplan";
 
@@ -213,9 +211,10 @@ export class ClaudeAdapter implements ProviderAdapter {
     const init: Rec = await p.control({ subtype: "initialize" }, 30_000);
     this.models = Array.isArray(init.models) ? init.models : [];
     this.commandList = Array.isArray(init.commands) ? init.commands : [];
-    // A transcript names the full model id; the picker shows the alias it resolves from.
+    // A transcript names the full model id; the picker shows the entry it resolves from.
     if (this.modelValue && !this.models.some((x) => x.value === this.modelValue)) {
-      const alias = this.models.find((x) => x.resolvedModel === this.modelValue);
+      const base = withoutContext(this.modelValue);
+      const alias = this.models.find((x) => x.value !== "default" && (x.resolvedModel === this.modelValue || x.resolvedModel === base));
       if (alias) this.modelValue = String(alias.value);
     }
     const version = typeof init.claude_code_version === "string" ? init.claude_code_version : null;
@@ -248,7 +247,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     // opusplan's turns report its Opus or Sonnet: that is still opusplan, any other model is a pin we didn't see.
     const opusplan = want === OPUSPLAN && (!live || this.opusplanRuns(live));
     if (live && !opusplan && m?.resolvedModel !== withoutContext(live) && m?.value !== live) {
-      m = this.models.find((x) => x.value === live) ?? this.models.find((x) => x.resolvedModel === live && x.value !== "default");
+      m = this.models.find((x) => x.value === live) ?? this.models.find((x) => x.resolvedModel === withoutContext(live) && x.value !== "default");
     }
     const id = opusplan ? OPUSPLAN : m ? String(m.value) : live ?? want;
     return {
@@ -687,12 +686,14 @@ export class ClaudeAdapter implements ProviderAdapter {
       const r: Rec = await p.control({ subtype: "list_models" }, 15_000);
       if (Array.isArray(r.models) && r.models.length) this.models = r.models;
     } catch {}
-    // Only the family aliases, which always point at the newest version: the full list also carries "default" and every older pin.
-    const family = PICKER_FAMILIES.flatMap((f) => this.models.filter((m) => m.value === f));
-    return (family.length ? family : this.models).map((m) => {
+    // Report every real model Claude Code offers (excluding the "default" meta-alias when concrete models exist).
+    // Older pins marked `overflow: true` by the CLI stay collapsed behind "Show more" (`enabled: false`).
+    const concrete = this.models.filter((m) => m.value !== "default");
+    const list = concrete.length ? concrete : this.models;
+    return list.map((m) => {
       const efforts = Array.isArray(m.supportedEffortLevels) ? m.supportedEffortLevels.map(String) : m.supportsEffort === true ? EFFORT_LEVELS : [];
       return {
-        provider: "anthropic", id: String(m.value), name: displayName(m), reasoning: m.supportsEffort === true, enabled: true,
+        provider: "anthropic", id: String(m.value), name: displayName(m), reasoning: m.supportsEffort === true, enabled: m.overflow !== true,
         ...(efforts.length ? { efforts } : {}),
       };
     });

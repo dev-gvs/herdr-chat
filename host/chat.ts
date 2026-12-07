@@ -175,6 +175,8 @@ export type ChatOptions = {
   /** The initial model ("provider/id") and thinking level picked before start; applied once before phase leaves "starting". */
   startModel?: string | null;
   startThinking?: string | null;
+  /** Model catalog scope from the agent's `envCommand`, or null for the unscoped catalog file. */
+  catalogScope?: string | null;
   /** switch_agent moved the chat to `provider`: the registry names it and each agent's session. */
   onSwitchAgent?: (provider: string) => void;
   onSessionFile?: (file: string | null) => void;
@@ -1710,7 +1712,7 @@ export class Chat {
     // Fresher than the last probe: a new chat's picker reads it (catalog.ts).
     if (this.opts.stateDir) {
       try {
-        writeCatalog(this.opts.stateDir, nextCatalog(null, agent.id, agent.name, { models }));
+        writeCatalog(this.opts.stateDir, nextCatalog(null, agent.id, agent.name, { models }), this.opts.catalogScope ?? null);
       } catch (e) {
         this.opts.log(`model catalog write failed: ${e}`);
       }
