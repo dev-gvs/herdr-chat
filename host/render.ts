@@ -270,10 +270,13 @@ export class Renderer {
     if (s && !this.redo.has(item.id) && s.warm === warm && s.text === item.text && s.streaming === item.streaming && s.theme === this.themeKey) return;
     this.redo.delete(item.id);
     this.seen.set(item, { warm, text: item.text, streaming: item.streaming, theme: this.themeKey });
-    const defs: Defs = this.media ? linkDefs(item.text) : new Map();
+    const raw = splitBlocks(item.text, item.streaming);
+    const defs: Defs = this.media
+      ? linkDefs(raw.filter((b): b is { type: "markdown"; text: string } => b.type === "markdown").map((b) => b.text).join("\n\n"))
+      : new Map();
     const srcs = new Set<string>();
     const image = (im: MdImage) => this.image(item, im, srcs);
-    item.blocks = splitBlocks(item.text, item.streaming).flatMap((b): Block | Block[] => {
+    item.blocks = raw.flatMap((b): Block | Block[] => {
       if (b.type === "markdown") {
         if (!this.media) return b;
         return splitImages(b.text, defs).map((p): Block => (p.type === "markdown" ? p : p.type === "images" ? { ...p, images: p.images.map(image) } : { ...p, nodes: mapTree(p.nodes, image) }));

@@ -8,7 +8,14 @@ export type RawBlock =
   | { type: "mermaid"; source: string; open: boolean };
 
 const OPEN_RE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
+const CLOSE_RE = /^([ \t]*)(`{3,}|~{3,})[ \t]*$/;
 const LIST_RE = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)/;
+
+interface Fence {
+  char: string;
+  len: number;
+  indent: number;
+}
 
 function width(ws: string): number {
   let n = 0;
@@ -33,41 +40,32 @@ function langOf(info: string): string | null {
   return lang ? lang : null;
 }
 
-/**
- * Splits markdown into prose and fenced blocks, in order. A fence that isn't
- * closed by the end of `text` is `open` while `streaming` (afterwards it
- * runs to the end, as in CommonMark).
- */
-export function splitBlocks(text: string, streaming: boolean): RawBlock[] {
-  const out: RawBlock[] = [];
-  let md: string[] = [];
-  let fence: { char: string; len: number; indent: number; lang: string | null; lines: string[] } | null = null;
-  // List context: the content column of the current list item, so an indented fence inside it counts.
+function isClose(line: string, f: Fence): boolean {
+  const m = CLOSE_RE.exec(line);
+  return !!m && m[2]![0] === f.char && m[2]!.length >= f.len && width(m[1]!) <= f.indent + 3;
+}
+
+/** A nested opening fence inside `parent`: same char, at least as long, non-empty info string, within closing indent. */
+function nestedOpen(line: string, parent: Fence): Fence | null {
+  const m = OPEN_RE.exec(line);
+  if (!m) return null;
+  const marker = m[2]!;
+  const info = m[3]!;
+  if (marker[0] !== parent.char || marker.length < parent.len) return null;
+  if (!info.trim() || (marker[0] === "`" && info.includes("`"))) return null;
+  const indent = width(m[1]!);
+  if (indent > parent.indent + 3) return null;
+  return { char: marker[0]!, len: marker.length, indent };
+}
+
+/** True when a plain CommonMark scan of `lines[from..]` ends inside an unclosed fence. */
+function endsOpen(lines: string[], from: number): boolean {
+  let f: Fence | null = null;
   let listCol = -1;
-
-  const flushMd = () => {
-    while (md.length && !md[0]!.trim()) md.shift();
-    while (md.length && !md[md.length - 1]!.trim()) md.pop();
-    if (md.length) out.push({ type: "markdown", text: md.join("\n") });
-    md = [];
-  };
-  const emitFence = (open: boolean) => {
-    const f = fence!;
-    const code = f.lines.join("\n");
-    if (f.lang?.toLowerCase() === "mermaid") out.push({ type: "mermaid", source: code, open });
-    else out.push({ type: "code", lang: f.lang, code, open });
-    fence = null;
-  };
-
-  for (const line of text.split(/\r?\n/)) {
-    if (fence) {
-      const f: { char: string; len: number; indent: number } = fence;
-      const close = /^([ \t]*)(`+|~+)[ \t]*$/.exec(line);
-      if (close && close[2]![0] === f.char && close[2]!.length >= f.len && width(close[1]!) <= f.indent + 3) {
-        emitFence(false);
-        continue;
-      }
-      fence.lines.push(dedent(line, f.indent));
+  for (let i = from; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (f) {
+      if (isClose(line, f)) f = null;
       continue;
     }
     const m = OPEN_RE.exec(line);
@@ -78,8 +76,106 @@ export function splitBlocks(text: string, streaming: boolean): RawBlock[] {
       const valid = !(marker[0] === "`" && info.includes("`"));
       const placed = indent <= 3 || (listCol >= 0 && indent >= listCol && indent <= listCol + 3);
       if (valid && placed) {
+        f = { char: marker[0]!, len: marker.length, indent };
+        continue;
+      }
+    }
+    const li = LIST_RE.exec(line);
+    if (li) listCol = width(li[1]!) + li[2]!.length + Math.max(1, width(li[3]!));
+    else if (line.trim() && width(/^[ \t]*/.exec(line)![0]) === 0) listCol = -1;
+  }
+  return f !== null;
+}
+
+/**
+ * Finds the closing line index for `outer` starting at `start`, or -1 if unclosed.
+ * Models often wrap a prompt or markdown block in ```text / ```markdown and nest
+ * ```lang ... ``` inside it instead of using a longer outer fence. When an inner
+ * opener (with an info string) appears before the first plain closer, pair inner
+ * fences so the outer block closes at its own fence instead of splitting mid-block.
+ */
+function findFenceClose(lines: string[], start: number, outer: Fence, streaming: boolean): number {
+  let plain = -1;
+  let sawNested = false;
+  for (let i = start; i < lines.length; i++) {
+    if (isClose(lines[i]!, outer)) {
+      plain = i;
+      break;
+    }
+    if (!sawNested && nestedOpen(lines[i]!, outer)) sawNested = true;
+  }
+  if (!sawNested || plain === -1) return plain;
+
+  const stack: Fence[] = [];
+  let nested = -1;
+  for (let i = start; i < lines.length; i++) {
+    const line = lines[i]!;
+    const top = stack[stack.length - 1];
+    if (top) {
+      if (isClose(line, top)) {
+        stack.pop();
+        continue;
+      }
+      const sub = nestedOpen(line, top);
+      if (sub) stack.push(sub);
+      continue;
+    }
+    if (isClose(line, outer)) {
+      nested = i;
+      break;
+    }
+    const sub = nestedOpen(line, outer);
+    if (sub) stack.push(sub);
+  }
+
+  if (nested === -1) return streaming ? -1 : plain;
+  if (!streaming && endsOpen(lines, nested + 1) && !endsOpen(lines, plain + 1)) return plain;
+  return nested;
+}
+
+/**
+ * Splits markdown into prose and fenced blocks, in order. A fence that isn't
+ * closed by the end of `text` is `open` while `streaming` (afterwards it
+ * runs to the end, as in CommonMark).
+ */
+export function splitBlocks(text: string, streaming: boolean): RawBlock[] {
+  const out: RawBlock[] = [];
+  let md: string[] = [];
+  // List context: the content column of the current list item, so an indented fence inside it counts.
+  let listCol = -1;
+
+  const flushMd = () => {
+    while (md.length && !md[0]!.trim()) md.shift();
+    while (md.length && !md[md.length - 1]!.trim()) md.pop();
+    if (md.length) out.push({ type: "markdown", text: md.join("\n") });
+    md = [];
+  };
+  const emitFence = (lang: string | null, body: string[], open: boolean) => {
+    const code = body.join("\n");
+    if (lang?.toLowerCase() === "mermaid") out.push({ type: "mermaid", source: code, open });
+    else out.push({ type: "code", lang, code, open });
+  };
+
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const m = OPEN_RE.exec(line);
+    if (m) {
+      const indent = width(m[1]!);
+      const marker = m[2]!;
+      const info = m[3]!;
+      const valid = !(marker[0] === "`" && info.includes("`"));
+      const placed = indent <= 3 || (listCol >= 0 && indent >= listCol && indent <= listCol + 3);
+      if (valid && placed) {
         flushMd();
-        fence = { char: marker[0]!, len: marker.length, indent, lang: langOf(info), lines: [] };
+        const outer: Fence = { char: marker[0]!, len: marker.length, indent };
+        const close = findFenceClose(lines, i + 1, outer, streaming);
+        const end = close === -1 ? lines.length : close;
+        const body: string[] = [];
+        for (let j = i + 1; j < end; j++) body.push(dedent(lines[j]!, indent));
+        emitFence(langOf(info), body, close === -1 && streaming);
+        if (close === -1) break;
+        i = close;
         continue;
       }
     }
@@ -88,7 +184,6 @@ export function splitBlocks(text: string, streaming: boolean): RawBlock[] {
     if (li) listCol = width(li[1]!) + li[2]!.length + Math.max(1, width(li[3]!));
     else if (line.trim() && width(/^[ \t]*/.exec(line)![0]) === 0) listCol = -1;
   }
-  if (fence) emitFence(streaming);
   flushMd();
   return out;
 }
