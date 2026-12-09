@@ -1,4 +1,4 @@
-# T3 Code fixes (2026-12-03), sourced by run.sh: flows `helddigit`, `stopped`, `queuemove`. A digit key
+# T3 Code fixes (2026-12-03, 2026-12-09), sourced by run.sh: flows `helddigit`, `stopped`, `queuemove`, `failedfold`. A digit key
 # held on a card answers once (t3code b7d20ab548): its auto-repeat neither
 # toggles a multi-select option back and forth nor, once a permission card has
 # closed, types the digit into the composer. Linux only: keys.py holds a key
@@ -92,4 +92,17 @@ if want queuemove; then
   [ "$(d "d['queue']['followUp']")" = '["/tdd the parser"]' ] && ok "still first among the follow-ups" || fail "queue $(d "d['queue']")"
   shot queuemove-1-runs-next 0.2
   expect '[ "$(phase)" = idle ] && [ "$(d "[i[\"skills\"] for i in d[\"items\"] if i[\"kind\"] == \"user\"][-1] == [\"tdd\"]")" = true ] && [ "$(d "d[\"items\"][-1][\"kind\"]")" = assistant ]' "the skill ran after the build" 45
+fi
+
+# Flow `failedfold`: a run whose work failed still folds into "Worked for …", so
+# its tool calls can be collapsed (t3code 3fd584fdcc).
+if want failedfold; then
+  step "claude: a run with a failed command folds once it settles, leaving the answer"
+  CHAT=$(open_chat_p failedfold claude t3fixes)
+  ready
+  send_text "fix the test"
+  expect '[ "$(phase)" = idle ] && [ "$(d "d[\"items\"][-1][\"kind\"]")" = assistant ]' "the run answers" 15
+  [ "$(d "[i[\"status\"] for i in d[\"items\"] if i[\"kind\"] == \"tool\"]")" = '["error", "done"]' ] && ok "the command failed, the read didn't" || fail "tools $(d "[i[\"status\"] for i in d[\"items\"] if i[\"kind\"] == \"tool\"]")"
+  [ "$(d "len(d['folds'])")" = 1 ] && ok "the run is folded" || fail "folds $(d "d['folds']")"
+  shot failedfold-1-folded 0.4
 fi

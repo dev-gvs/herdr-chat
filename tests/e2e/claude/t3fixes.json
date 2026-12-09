@@ -29,6 +29,35 @@
      "text": "Built."
     }
    ]
+  },
+  {
+   "match": "fix the test",
+   "steps": [
+    {
+     "text": "Running the test first."
+    },
+    {
+     "tool": "Bash",
+     "input": {
+      "command": "npm test"
+     },
+     "ask": false,
+     "result": {
+      "content": "1 failing",
+      "is_error": true
+     }
+    },
+    {
+     "tool": "Read",
+     "input": {
+      "file_path": "test.js"
+     },
+     "ask": false
+    },
+    {
+     "text": "Fixed the failing assertion."
+    }
+   ]
   }
  ]
 }

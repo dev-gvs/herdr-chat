@@ -141,15 +141,15 @@ function keptReplies(rows, from) {
 // A finished run's work and commentary fold into one "Worked for …" row
 // (t3code), placed where the first was, leaving the answer on screen; open
 // (`isOpen(id)`), the rows follow it where they were. A run whose work failed
-// stays unfolded, so what failed is on screen. A run the person stopped stays
-// unfolded while it's the latest, then folds as "You stopped after …" (t3code),
-// whatever its stop left failed.
+// folds too, so it can be collapsed; a failed or unfinished step after its last
+// reply stays on screen beside the fold, out of its group (t3code). A run the
+// person stopped stays unfolded while it's the latest, then folds as "You
+// stopped after …" (t3code), whatever its stop left failed.
 function foldRun(rows, from, ms, isOpen, stopped, latest) {
   if (stopped && latest) return;
+  const standalone = stopped ? new Set() : splitTrailingUnsettled(rows, from);
   const work = [];
-  for (let i = from; i < rows.length; i++) if (isWorkRow(rows[i])) work.push(i);
-  const failed = work.some((i) => (rows[i].items ?? [rows[i].item]).some((x) => x.status === "error"));
-  if (failed && !stopped) return;
+  for (let i = from; i < rows.length; i++) if (isWorkRow(rows[i]) && !standalone.has(rows[i].id)) work.push(i);
   const kept = keptReplies(rows, from);
   const hidden = [...work, ...commentaryRows(rows, from).filter((i) => !kept.has(i))].sort((a, b) => a - b);
   if (!hidden.length) return;
@@ -159,6 +159,28 @@ function foldRun(rows, from, ms, isOpen, stopped, latest) {
   if (open) { rows.splice(hidden[0], 0, foldRow); return; }
   for (let k = hidden.length - 1; k >= 0; k--) rows.splice(hidden[k], 1);
   rows.splice(hidden[0], 0, foldRow);
+}
+
+const unsettled = (it) => it.status === "error" || it.status === "running";
+
+// The ids of the run's failed or unfinished steps after its last reply. A group
+// holding one is split into its items, so the steps that finished still fold.
+function splitTrailingUnsettled(rows, from) {
+  let last = rows.length - 1;
+  while (last >= from && !(rows[last].kind === "item" && rows[last].item.kind === "assistant")) last--;
+  const ids = new Set();
+  for (let i = rows.length - 1; i > last && i >= from; i--) {
+    const r = rows[i];
+    if (!isWorkRow(r)) continue;
+    if (r.kind === "item") {
+      if (unsettled(r.item)) ids.add(r.id);
+      continue;
+    }
+    if (!r.items.some(unsettled)) continue;
+    rows.splice(i, 1, ...r.items.map((it) => ({ id: it.id, kind: "item", item: it })));
+    for (const it of r.items) if (unsettled(it)) ids.add(it.id);
+  }
+  return ids;
 }
 
 // state: ChatState. Returns rows: {id, kind: "item"|"group"|"footer"|"fold"|"activity", ...},
