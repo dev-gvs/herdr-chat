@@ -560,7 +560,13 @@ export class CodexAdapter implements ProviderAdapter {
         return;
       case "hook/completed": {
         const run = p.run ?? {};
-        if (mine && (run.status === "failed" || run.status === "blocked")) {
+        if (!mine) return;
+        // A hook's `systemMessage` comes as a `warning` entry of a run that otherwise completed.
+        const warning = (Array.isArray(run.entries) ? run.entries : [])
+          .filter((e: Rec) => e?.kind === "warning" && typeof e.text === "string" && e.text.trim())
+          .map((e: Rec) => e.text.trim()).join("\n");
+        if (warning) this.emit({ type: "notice", level: "warning", source: "notify", text: `${run.eventName ?? ""} hook${run.source ? ` (${run.source})` : ""}: ${warning}`.trimStart() });
+        if (run.status === "failed" || run.status === "blocked") {
           this.emit({ type: "notice", level: "warning", source: "notify", text: `Hook ${run.eventName ?? ""} ${run.status}${run.statusMessage ? `: ${run.statusMessage}` : ""}`.replace(/\s+/g, " ") });
         }
         return;
