@@ -19,6 +19,7 @@ import { userFileCards } from "./attach.js";
 import { changedCard } from "./changed.js";
 import { QUOTE_MAX, parseSent, quoteCard } from "./quote.js";
 import { shellCard } from "./shell.js";
+import { plainLine } from "./plaintext.js";
 import { switchRow } from "./switchrow.js";
 
 const MAX_LINES = 400;
@@ -516,7 +517,7 @@ function agentCard(it, d, c) {
     .hover((s) => s.bg(t.hover)).on_click((_e, cx) => c.toggle(`kids:${it.id}`, cx))
     .child(icon("bot", 13).text_color(t.dim))
     .child(div().flex_none().text_size(12.5).text_color(t.muted).child("Agent"))
-    .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(d.description || it.title || it.name))
+    .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(plainLine(d.description) || it.title || it.name))
     .when(Boolean(d.agentType), (e) => e.child(chip(d.agentType, t.muted, t)))
     .child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.dim)
       .child(plural(kids.length, "step")).child(icon(open ? "chevron-down" : "chevron-right", 11)))
