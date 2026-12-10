@@ -155,7 +155,8 @@ function foldRun(rows, from, ms, isOpen, stopped, latest) {
   if (!hidden.length) return;
   const id = `w-${rows[hidden[0]].id}`;
   const open = isOpen(id);
-  const foldRow = { id, kind: "fold", ms, open, ...(stopped ? { stopped: true } : {}) };
+  const first = rows[hidden[0]];
+  const foldRow = { id, kind: "fold", ms, open, first: first.kind === "group" ? first.items[0].id : first.id, ...(stopped ? { stopped: true } : {}) };
   if (open) { rows.splice(hidden[0], 0, foldRow); return; }
   for (let k = hidden.length - 1; k >= 0; k--) rows.splice(hidden[k], 1);
   rows.splice(hidden[0], 0, foldRow);
@@ -287,6 +288,20 @@ const VERB = {
 
 // A work group's summary: "Ran 3 commands · read 2 files · edited 1 file", its
 // span of time, and its worst status.
+// The item a find from row `id` (the first on screen) starts at: an item's own, a
+// group's or a fold's first (t3code). A footer, a model switch or the working row has
+// no match of its own, so the row after it.
+export function findStart(rows, id) {
+  const at = rows.findIndex((r) => r.id === id);
+  if (at < 0) return null;
+  for (const r of rows.slice(at)) {
+    if (r.kind === "item") return r.id;
+    if (r.kind === "group") return r.items[0].id;
+    if (r.kind === "fold") return r.first;
+  }
+  return null;
+}
+
 export function groupSummary(items) {
   const n = {};
   const paths = { edit: new Set(), write: new Set(), read: new Set() };

@@ -9,7 +9,7 @@
 import { div } from "gpui-kit";
 import { h_flex, InputState, Input } from "gpui-base";
 import { settings } from "herdr";
-import { buildRows } from "./rows.js";
+import { buildRows, findStart } from "./rows.js";
 import { alpha, icon, message } from "./util.js";
 
 const MAX_QUERY = 200;
@@ -187,7 +187,8 @@ export class FindBar {
     const q = this.trimmed();
     const gen = ++this.gen;
     const keep = fromView ? null : this.current();
-    const start = fromView ? this.view.timeline.firstShown?.() ?? null : null;
+    const top = fromView ? this.view.timeline.firstShown?.() ?? null : null;
+    const start = top == null ? null : findStart(this.view.rows ?? [], top);
     if (!q) {
       this.result = null;
       this.searched = null;
