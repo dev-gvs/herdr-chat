@@ -91,7 +91,11 @@ export function blocks(it, c) {
       marks?.skip(b.text ?? ""); // the host counts the images' markdown as prose (find.ts)
       el = imagesRow(key, b, it, c);
     } else if (b.type === "tree") el = treeView(key, b, it, c, marks);
-    else el = c.codeView?.(key) || markdown(`md-${it.id}-${i}`, (marks ? marks.markdown(b.text) : b.text) + (b.defs ? `\n\n${b.defs}` : ""));
+    else {
+      const md = marks ? marks.markdown(b.text) : b.text;
+      // The retained view draws the block's own text, so a block with marks is drawn here instead.
+      el = (md === b.text && c.codeView?.(key)) || markdown(`md-${it.id}-${i}`, md + (b.defs ? `\n\n${b.defs}` : ""));
+    }
     return div().pt(gap).child(el);
   }));
 }

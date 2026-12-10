@@ -93,6 +93,7 @@ export class Marker {
     this.active = active; // occurrence in this message to draw stronger, or -1
     this.colors = colors;
     this.n = 0;
+    this.drew = false; // a mark went into drawn markdown (the e2e reads it)
   }
 
   // Markdown with its matches marked.
@@ -112,6 +113,7 @@ export class Marker {
       if (prev && prev[0] === r.s) prev[2] ||= k === this.active;
       else spans.push([r.s, r.e, k === this.active]);
     }
+    if (spans.length) this.drew = true;
     let out = "";
     let last = 0;
     for (const [s, e, active] of spans) {
@@ -358,8 +360,9 @@ export class FindBar {
     if (!this.result.matches.some((m) => m.id === id)) return null;
     const cur = this.current();
     const colors = MARKS[settings()?.dark === false ? "light" : "dark"];
-    this.marked?.push(id);
-    return new Marker(this.searched, cur?.id === id ? cur.occurrence : -1, colors);
+    const m = new Marker(this.searched, cur?.id === id ? cur.occurrence : -1, colors);
+    this.marked?.push([id, m]);
+    return m;
   }
 
   action(a, cx) {
@@ -403,6 +406,6 @@ export class FindBar {
 
   dump() {
     return { open: this.open, query: this.query, searched: this.searched, total: this.result?.total ?? null,
-      matches: this.result?.matches ?? null, index: this.index, current: this.current(), status: this.status, label: this.label(), paging: this.paging, marked: this.marked ?? [] };
+      matches: this.result?.matches ?? null, index: this.index, current: this.current(), status: this.status, label: this.label(), paging: this.paging, marked: (this.marked ?? []).filter(([, m]) => m.drew).map(([id]) => id) };
   }
 }
