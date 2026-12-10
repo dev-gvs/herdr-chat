@@ -12,7 +12,10 @@ if want find; then
   ready
   expect '[ "$(d "d[\"hasOlder\"]")" = true ]' "the first turn isn't loaded (hasOlder)"
   FIRST_Q=$(host | python3 -c 'import json,sys; print(json.load(sys.stdin)["items"][0]["id"])' 2>/dev/null || true)
-  cmd shortcut:find
+  # The real key, not the mod's command: a lost binding has to fail here.
+  FIND_KEY=$([ "$PK" = ctrl ] && echo 3:ctrl,shift || echo 3:cmd)
+  keys "$FIND_KEY"
+  until_ '[ "$(fd "[\"open\"]")" = true ]' 3 || { note "the find key didn't land: again, primed"; cmd focus; sleep 0.3; keys 56:shift "$FIND_KEY"; }
   expect '[ "$(fd "[\"open\"]")" = true ]' "the find shortcut opens the bar"
   cmd "find:type:defaultopen"
   expect '[ "$(fd "[\"total\"]")" = 6 ]' "6 matches over the whole chat, case folded" 8
