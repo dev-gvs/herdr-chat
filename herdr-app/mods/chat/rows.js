@@ -286,10 +286,8 @@ const VERB = {
   search: ["searched", "time"], web: ["made", "web lookup"], agent: ["ran", "agent"], generic: ["called", "tool"],
 };
 
-// A work group's summary: "Ran 3 commands · read 2 files · edited 1 file", its
-// span of time, and its worst status.
 // The item a find from row `id` (the first on screen) starts at: an item's own, a
-// group's or a fold's first (t3code). A footer, a model switch or the working row has
+// group's or a fold's first. A footer, a model switch or the working row has
 // no match of its own, so the row after it.
 export function findStart(rows, id) {
   const at = rows.findIndex((r) => r.id === id);
@@ -302,6 +300,8 @@ export function findStart(rows, id) {
   return null;
 }
 
+// A work group's summary: "Ran 3 commands · read 2 files · edited 1 file", its
+// span of time, and its worst status.
 export function groupSummary(items) {
   const n = {};
   const paths = { edit: new Set(), write: new Set(), read: new Set() };

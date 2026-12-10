@@ -1,5 +1,5 @@
-// Markdown as one line of the text it stands for (t3code's subagentDisplay): an agent
-// card's header shows a prompt the agent wrote, often Markdown.
+// Markdown as one line of the text it stands for: an agent card's header shows a
+// prompt the agent wrote, often Markdown.
 
 // Headings and bullets are read per line, so they go before the lines are joined: after
 // that a `#` in a sentence would look like a heading.
