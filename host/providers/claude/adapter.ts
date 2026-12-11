@@ -243,7 +243,9 @@ export class ClaudeAdapter implements ProviderAdapter {
     const want = this.wantedModel();
     const live = this.mapper.initModel;
     // An exact alias first; `opus[1m]` falls back to `opus` only when the list has no `opus[1m]`.
-    let m = this.models.find((x) => x.value === want) ?? this.models.find((x) => x.value === withoutContext(want));
+    let m = this.models.find((x) => x.value === want) ?? this.models.find((x) => x.value === withoutContext(want))
+      // A config can name the full id (`claude-opus-5-5`): the chip shows the entry it resolves from.
+      ?? this.models.find((x) => x.value !== "default" && x.resolvedModel === withoutContext(want));
     // opusplan's turns report its Opus or Sonnet: that is still opusplan, any other model is a pin we didn't see.
     const opusplan = want === OPUSPLAN && (!live || this.opusplanRuns(live));
     if (live && !opusplan && m?.resolvedModel !== withoutContext(live) && m?.value !== live) {

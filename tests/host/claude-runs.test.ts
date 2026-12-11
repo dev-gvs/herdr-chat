@@ -124,6 +124,24 @@ test("claude: with no --model the chip shows the configured model from the start
   }
 });
 
+test("claude: a configured full model id shows as the entry it resolves from", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "pich-claude-full-id-")));
+  mkdirSync(join(dir, "claude-config"), { recursive: true });
+  writeFileSync(join(dir, "claude-config", "settings.json"), JSON.stringify({ model: "claude-opus-5-5" }));
+  const h = await startClaude({ name: "claude-full-id", speed: 4, dir, scenario: { default: [{ text: "model={model}" }] } });
+  try {
+    const c = h.client;
+    await c.waitFor((x) => idle(x) && x.state.model, 10_000);
+    assert.deepEqual([c.state.model.id, c.state.model.name], ["opus", "Opus 5.5"], "before any turn");
+    assert.deepEqual(c.state.capabilities.thinkingLevels, ["low", "medium", "high", "xhigh", "max"]);
+    await c.req("send", { text: "which?" });
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.text?.startsWith("model=")), 5000);
+    assert.deepEqual([c.state.model.id, c.state.model.name], ["opus", "Opus 5.5"], "after the turn's init");
+  } finally {
+    await h.stop();
+  }
+});
+
 test("claude: model, effort and permission mode switch live and reach the CLI", async () => {
   const h = await startClaude({ name: "claude-settings", speed: 4, scenario: { default: [{ text: "model={model} effort={effort} mode={mode}" }] } });
   try {
