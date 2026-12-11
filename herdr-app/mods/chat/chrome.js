@@ -296,6 +296,21 @@ export function emptyState(v, t) {
     .when(Boolean(name), (e) => e.child(div().font_medium().child(`${name}?`)));
 }
 
+// Under an empty chat's composer: this folder's newest sessions, one click to resume one here.
+export function recentSessions(v, rows, t) {
+  if (!rows?.length) return null;
+  const line = (id, onClick) => h_flex().id(id).h(26).px(8).gap(10).items_center().rounded(6).text_size(13).text_color(t.muted)
+    .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(onClick);
+  return v_flex().w_full().mt(14)
+    .child(h_flex().h(20).px(8).items_center().justify_between().text_size(12).text_color(t.dim)
+      .child(div().child("Recent in this folder"))
+      .child(h_flex().id("recent-all").px(4).rounded(4).text_color(t.muted).cursor_pointer()
+        .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => v.control("recent:all", cx)).child("All sessions")))
+    .children(rows.map((r, i) => line(`recent-${i}`, (_e, cx) => v.control(`recent:${i}`, cx)).tooltip(r.path)
+      .child(div().flex_1().min_w(0).truncate().child(r.label))
+      .child(div().flex_none().text_size(12).text_color(t.dim).child(r.meta))));
+}
+
 // Under the composer of a new chat: the folder, as T3 Code's context strip shows the project's.
 export function folderChip(v, t) {
   const cwd = (v.store.state.cwd || v.cwd || "").replace(v.homeDir, "~");

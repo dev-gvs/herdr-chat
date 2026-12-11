@@ -43,7 +43,7 @@ import { Timeline } from "./timeline.js";
 import { lineOf, planProgress, row, samePlan } from "./cards.js";
 import { buildRows, cardLive, groupCards } from "./rows.js";
 import { space } from "./space.js";
-import { branchChip, emptyState, folderChip, footerControls, planStrip, queueChips, queueLabels, widgetTray } from "./chrome.js";
+import { branchChip, emptyState, folderChip, footerControls, planStrip, queueChips, queueLabels, recentSessions, widgetTray } from "./chrome.js";
 import { openFile } from "./files.js";
 import { isPdf, openWithSystem, pickFiles } from "./attach.js";
 import { TurnDiff } from "./turndiff.js";
@@ -454,6 +454,7 @@ export default class HerdrChat extends View {
       }
     }
     if (this.conn.status === "connected" && this.store.loaded) this.syncTheme(cx);
+    this.wantRecent(cx);
     if (this.firstPrompts && this.conn.status === "connected" && this.store.loaded && this.store.state.phase === "idle") {
       const [first, ...rest] = this.firstPrompts;
       this.firstPrompts = null;
@@ -1741,6 +1742,36 @@ export default class HerdrChat extends View {
     load(cx, true);
   }
 
+  // An empty chat's 5 newest sessions in this folder, under the composer. Asked again each time the
+  // chat turns empty with a running host, as a /new or another agent changes what the list is.
+  wantRecent(cx) {
+    const key = this.conn.status === "connected" && this.store.loaded && !this.sub && !this.undecided() && this.isEmpty()
+      ? `${this.providerId()}:${this.store.state.cwd}` : null;
+    if (key === (this.recent?.key ?? null)) return;
+    const recent = (this.recent = key && { key, rows: [] });
+    this.debug.mark();
+    if (!recent) return cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        for (let refresh = true; ; refresh = false) {
+          const d = await this.req("sessions", { scope: "cwd", query: "", refresh }, cx);
+          if (this.recent !== recent) return;
+          const now = Date.now();
+          recent.rows = (d?.sessions ?? []).filter((s) => s.path !== this.store.state.sessionFile && s.messageCount !== 0).slice(0, 5)
+            .map((s) => ({ path: s.path, label: oneLine(s.name || s.firstMessage) || baseName(s.path),
+              meta: [s.messageCount == null ? null : plural(s.messageCount, "message"), relTime(s.modified, now)].filter(Boolean).join(" · ") }));
+          this.debug.mark();
+          cx.notify();
+          if (!d?.loading) return;
+          await cx.sleep(300);
+          if (this.recent !== recent) return;
+        }
+      } catch (e) {
+        this.log(`recent sessions: ${message(e)}`);
+      }
+    });
+  }
+
   // /fork: the person's messages, newest first. The pick makes a new session up to
   // that message (the agent's own fork; this one stays as it was) and puts the
   // message back in the composer, to edit and send.
@@ -2216,6 +2247,11 @@ export default class HerdrChat extends View {
           if (ch) return this.answer("choice", this.dialog.choiceAnswer(ch), cx);
           break;
         }
+        if (what === "recent:all") return this.openSessionsPicker(cx);
+        if (what.startsWith("recent:")) {
+          const r = this.recent?.rows[Number(what.slice(7))];
+          return r && this.fire("switch_session", { path: r.path }, cx);
+        }
         if (what.startsWith("dialog:reason:")) { this.dialog.field?.set_value?.(what.slice(14)); break; }
         if (what.startsWith("dialog:other:")) { // dialog:other:<question index>:<text>
           const [qi, ...rest] = what.slice(13).split(":");
@@ -2662,6 +2698,7 @@ export default class HerdrChat extends View {
       sub: this.sub, peekMode: this.peekMode, subStatus: this.sub ? this.subStatus() : null, subState: this.subTerm()?.state ?? null,
       connection: { status: this.conn.status, error: this.conn.error, connects: this.conn.connects, autoStart: this.conn.autoStart, link: this.conn.link?.kind ?? null },
       seq: this.store.seq, snapshots: this.store.snapshots,
+      recent: this.recent ? this.recent.rows.map((r) => r.path) : null,
       provider: s.provider ?? this.conn.provider ?? this.provider ?? null, providerName: this.providerName(),
       capabilities: s.capabilities ?? null, permissionMode: s.permissionMode ?? null,
       phase: s.phase, error: s.error, model: s.model ? `${s.model.provider}/${s.model.id}` : null, thinking: s.thinking,
@@ -2962,6 +2999,7 @@ export default class HerdrChat extends View {
       return this.hud(root.child(div().relative().flex_1().min_h(0).flex().flex_col()
         .child(v_flex().flex_1().min_h(0).justify_center().pb(40)
           .child(this.column(v_flex().child(emptyState(this, t)).child(bottom)
+            .children([recentSessions(this, this.recent?.rows, t)].filter(Boolean))
             .when(notes.length > 0, (e) => e.child(v_flex().gap(2).children(notes.map((r) => row(r, c))))))))
         .when(Boolean(banner), (e) => e.child(div().absolute().top(10).left(0).right(0).child(this.column(div().child(banner)))))));
     }

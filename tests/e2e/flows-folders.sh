@@ -1,4 +1,4 @@
-# Folder defaults and effort picks, sourced by run.sh: flows `folderdefault`, `effortpick`.
+# Folder defaults, effort picks and recent sessions, sourced by run.sh: flows `folderdefault`, `effortpick`, `recent`.
 # settings.json `folders`: a new chat in a matching folder starts on its agent, model and effort without asking.
 # The picker's effort column: a level clicked on a model the chat isn't on picks that model at that level.
 
@@ -50,4 +50,34 @@ if want effortpick; then
   expect '[ "$(phase)" = idle ]' "fake-claude is up (idle)" 20
   expect '[ "$(d "d[\"model\"]")" = "$TARGET" ]' "on the highlighted model, $TARGET" 10
   expect '[ "$(d "d[\"thinking\"]")" = low ]' "at the clicked level, low" 10
+fi
+
+if want recent; then
+  step "recent: an empty chat lists this folder's newest sessions under the composer; a click resumes one"
+  REC="$BASE/recent-proj"; mkdir -p "$REC"; REC="$(cd "$REC" && pwd -P)"
+  REC_DIR="$PI_CODING_AGENT_DIR/sessions/--$(printf %s "$REC" | sed 's#^/##; s#[/:]#-#g')--"
+  mkdir -p "$REC_DIR"
+  python3 - "$REC_DIR" "$REC" <<'PY'
+import json, os, sys
+d, cwd = sys.argv[1], sys.argv[2]
+for i in range(7):
+    p = f"{d}/2026-01-0{i + 1}T00-00-00-000Z_e2e-rec{i}.jsonl"
+    rows = [{"type": "session", "version": 3, "id": f"e2e-rec{i}", "timestamp": f"2026-01-0{i + 1}T00:00:00.000Z", "cwd": cwd},
+            {"type": "message", "id": "u1", "parentId": None, "timestamp": f"2026-01-0{i + 1}T00:00:01.000Z", "message": {"role": "user", "content": [{"type": "text", "text": f"Recent task {i}"}], "timestamp": 1}},
+            {"type": "message", "id": "a1", "parentId": "u1", "timestamp": f"2026-01-0{i + 1}T00:00:02.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Done."}], "timestamp": 2}}]
+    open(p, "w").write("".join(json.dumps(r) + "\n" for r in rows))
+    os.utime(p, (1767225600 + i * 86400,) * 2)
+PY
+  CHAT="c-$(openssl rand -hex 4)"
+  do_ pane.focus --terminal "$SHELL_T"; keys 56:shift
+  "$APP" do tab.new "{\"name\":\"recent\",\"space\":\"$SPACE\",\"mod\":\"chat\",\"props\":{\"chat\":\"$CHAT\",\"provider\":\"pi\",\"cwd\":\"$REC\"}}" >>"$LOG" 2>&1 || fail "tab.new recent"
+  expect '[ "$(phase)" = idle ]' "Pi is up (idle)" 20
+  expect '[ "$(d "len(d[\"recent\"] or [])")" = 5 ]' "5 recent sessions listed ($(d 'd["recent"]'))" 10
+  [ "$(d "d['recent'][0].endswith('e2e-rec6.jsonl') and d['recent'][4].endswith('e2e-rec2.jsonl')")" = true ] \
+    && ok "newest first: rec6 … rec2" || fail "order: $(d 'd["recent"]')"
+  shot recent-1-list 0.4
+  PICK=$(d "d['recent'][1]")
+  cmd "click:recent:1"
+  expect '[ "$(d "d[\"sessionFile\"]")" = "$PICK" ] && [ "$(phase)" = idle ]' "the click switched this chat to that session" 15
+  expect '[ "$(d "d[\"recent\"]")" = null ]' "with messages in it, the chat shows no list" 8
 fi
