@@ -136,6 +136,7 @@ it; every key is optional):
   "pi":     { "command": "/path/to/pi", "args": ["--model", "anthropic/claude-sonnet-4-5"] },
   "claude": { "env": { "CLAUDE_CONFIG_DIR": "/path/to/config" } },
   "codex":  { "tui": ["my-wrapper", "codex"] },
+  "folders": [{ "path": "/path/to/app*", "agent": "claude", "model": "anthropic/opus", "effort": "high" }],
   "updates": { "check": false }
 }
 ```
@@ -146,7 +147,10 @@ runs). `envCommand` (per agent, an argv) runs in the chat's folder
 before the agent starts and prints env(1) operands, one per line (`NAME=value`,
 `-uNAME`). They change the host's environment as well as the agent's, so a
 per-folder `CLAUDE_CONFIG_DIR` also moves where the chat finds sessions. A
-failing `envCommand` stops the chat instead of starting the agent without it. A new chat picks up a change. `updates.check: false` stops the daily
+failing `envCommand` stops the chat instead of starting the agent without it. A new chat picks up a change. `folders` starts a
+new chat in a matching folder (the path or below it; `*` matches within one
+name) on that agent, model and effort instead of asking, unless it was opened
+for another agent. `updates.check: false` stops the daily
 look for a new release (a release install only); `updates.feed` points it at
 another URL with GitHub's release JSON.
 

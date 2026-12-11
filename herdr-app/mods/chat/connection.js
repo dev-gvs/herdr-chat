@@ -48,7 +48,22 @@ export async function readConfig() {
           ...(typeof m.defaultEffort === "string" && m.defaultEffort ? { defaultEffort: m.defaultEffort } : {}),
         }))
     : [];
-  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, agent, local: { models: localModels } };
+  const str = (v) => (typeof v === "string" && v ? v : null);
+  const folders = Array.isArray(mine.folders)
+    ? mine.folders
+        .filter((f) => f && typeof f === "object" && str(f.path) && str(f.agent))
+        .map((f) => ({ path: f.path, agent: f.agent, model: str(f.model), effort: str(f.effort) }))
+    : [];
+  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, agent, local: { models: localModels }, folders };
+}
+
+/** The first `folders` entry whose path holds `cwd`; `*` in a path stands for any characters within one name. */
+export function folderDefault(folders, cwd) {
+  if (!cwd) return null;
+  return folders.find((f) => {
+    const glob = f.path.replace(/\/+$/, "").replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*");
+    return new RegExp(`^${glob}(/|$)`).test(cwd);
+  }) ?? null;
 }
 
 export async function readRegistry(chat) {
@@ -306,6 +321,17 @@ export class Connection {
     // A chat that moved between agents (registry `sessions`, protocol.md v3.14) is on the registry's agent, whatever
     // its props say, until the person picks again (choose).
     const moved = Boolean(entry?.sessions) && !this.o.chosen;
+    // A brand-new chat in a folder with a default (settings.json "folders") starts on it instead of asking, unless
+    // it was opened for another agent.
+    if (!entry && !this.o.session && !this.o.chosen && !this.o.handOver) {
+      const d = folderDefault((await readConfig()).folders, this.o.cwd);
+      if (d && (!this.o.provider || this.o.provider === d.agent)) {
+        this.o.provider = d.agent;
+        this.o.model ??= d.model;
+        this.o.thinking ??= d.effort;
+        this.o.chosen = true;
+      }
+    }
     const provider = (moved ? entry.provider : null) || this.o.provider || entry?.provider || (entry || this.o.session ? DEFAULT_PROVIDER : null);
     if (!provider) {
       this.set("undecided", null, cx);

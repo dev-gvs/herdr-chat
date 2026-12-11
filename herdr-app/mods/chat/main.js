@@ -1487,6 +1487,11 @@ export default class HerdrChat extends View {
             v.pendingModel = { ...v.pendingModel, thinking: level };
             v.pendingEffortSend = level;
             if (!v.conn.started) v.conn.o.thinking = level;
+          } else if (v.undecided() || hi.agent !== v.providerId() || hi.agent === "local") {
+            // A level is a pick of its model too: one click starts that model at that level.
+            return v.chooseModel(hi.agent, hi.m, cx);
+          } else if (ready) {
+            return v.fire("set_model", { provider: hi.m.provider, modelId: hi.m.id }, cx, (_d, cx) => v.fire("set_thinking", { level }, cx));
           }
           cx.notify();
         }
