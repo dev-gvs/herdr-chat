@@ -7,5 +7,6 @@
   "latest": "ctrl-shift-down",
   "focusComposer": "ctrl-l",
   "newChat": "ctrl-alt-n",
-  "find": "ctrl-shift-f"
+  "find": "ctrl-shift-f",
+  "stash": "ctrl-s"
 }

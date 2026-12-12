@@ -29,7 +29,7 @@
 
 import { View, div } from "gpui-kit";
 import { fps_monitor } from "gpui-fps";
-import { v_flex, h_flex, Popup } from "gpui-base";
+import { v_flex, h_flex, Popup, TextView } from "gpui-base";
 import { agents, appHome, closeOverlay, focused, hc, home, layout, nextCommand, notify, openOverlay, panes, props, run, settings, setShared, shared, spaces, terminals, theme, updates, window as appWindow } from "herdr";
 import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
@@ -60,7 +60,11 @@ import { blockImages, gallery, mediaSource } from "./mdimages.js";
 import { MediaMenu } from "./mediamenu.js";
 import { TermBar } from "./termbar.js";
 import { FindBar } from "./findbar.js";
-import { Quotes, citationOf, parseSent } from "./quote.js";
+import { Quotes, citationOf, parseSent, sideDraft } from "./quote.js";
+import { SelectionBar, canSelect } from "./selection.js";
+import { Minimap } from "./minimap.js";
+import { detailsChip, detailsModel, rememberSideChat, toggleSection } from "./details.js";
+import { Stash, typedChar } from "./stash.js";
 import { BackgroundWork, presentBackground } from "./background.js";
 import { shellChip, shellCommandOf } from "./shell.js";
 import { recoveryBanner } from "./limits.js";
@@ -114,10 +118,16 @@ export default class HerdrChat extends View {
     // back with the tab on every start of Herdr, so that they went out once is kept with the chat's own storage.
     const prompts = (Array.isArray(p.prompt) ? p.prompt : [p.prompt]).filter((x) => typeof x === "string" && x.trim()).map((x) => x.trim());
     this.firstPrompts = !this.sub && prompts.length && !localStorage.getItem(`herdr-chat.prompted.${this.chat}`) ? prompts : null;
+    // A side chat's cited passage (askInSideChat), left unsent in its composer once.
+    this.firstDraft = !this.sub && typeof p.draft === "string" && p.draft && !localStorage.getItem(`herdr-chat.drafted.${this.chat}`) ? p.draft : null;
     this.store = new Store();
     this.timeline = new Timeline("herdr-chat-timeline", uiScale);
     this.find = new FindBar(this);
     this.quotes = new Quotes();
+    this.selection = new SelectionBar(this);
+    this.minimap = new Minimap(this, cx.focus_handle());
+    this.stash = new Stash(this);
+    this.sideOf = !this.sub && typeof p.sideOf === "string" ? p.sideOf : null; // the chat this side chat came from
     this.media = new MediaMenu({ say: (text, cx) => this.flash(text, cx), retry: (id, cx) => this.retryMedia(id, cx) });
     this.expanded = new Set();
     this.modalFocus = cx.focus_handle();
@@ -463,6 +473,16 @@ export default class HerdrChat extends View {
     }
     if (this.conn.status === "connected" && this.store.loaded) this.syncTheme(cx);
     this.wantRecent(cx);
+    if (this.firstDraft && this.conn.status === "connected" && this.store.loaded) {
+      localStorage.setItem(`herdr-chat.drafted.${this.chat}`, "1");
+      if (!this.composer.value.trim()) {
+        this.quotes.restore(this.composer, this.firstDraft);
+        this.composer.focus();
+      }
+      this.firstDraft = null;
+      this.debug.mark();
+      cx.notify();
+    }
     if (this.firstPrompts && this.conn.status === "connected" && this.store.loaded && this.store.state.phase === "idle") {
       const [first, ...rest] = this.firstPrompts;
       this.firstPrompts = null;
@@ -855,7 +875,7 @@ export default class HerdrChat extends View {
     const cur = this.codeViews.get(key);
     const block = b ?? cur?.block;
     if (!block) return;
-    const props = block.type === "markdown" ? { owner: this.uid, key, markdown: block.text ?? "", id: `md-${key.replace(":", "-")}` }
+    const props = block.type === "markdown" ? { owner: this.uid, key, markdown: block.text ?? "", id: this.selection.idOf(key.slice(0, key.lastIndexOf(":")), `md-${key.replace(":", "-")}`), item: key.slice(0, key.lastIndexOf(":")) }
       : { owner: this.uid, key, lang: block.lang ?? null, code: block.code ?? "", lines: block.lines ?? null,
         full: this.expanded.has(`code:${key}`), copied: this.copiedAt.has(`code:${key}`) };
     if (!cur) {
@@ -864,7 +884,7 @@ export default class HerdrChat extends View {
       return;
     }
     const p = cur.props;
-    if (p.markdown === props.markdown && p.code === props.code && p.lang === props.lang && p.full === props.full && p.copied === props.copied && (p.lines?.length ?? 0) === (props.lines?.length ?? 0)) return;
+    if (p.markdown === props.markdown && p.id === props.id && p.code === props.code && p.lang === props.lang && p.full === props.full && p.copied === props.copied && (p.lines?.length ?? 0) === (props.lines?.length ?? 0)) return;
     cur.props = props;
     cur.block = block;
     cur.entity.set_props(props);
@@ -1306,6 +1326,7 @@ export default class HerdrChat extends View {
       case "steer": return this.send(cx);
       case "followUp": return this.send(cx, "followUp");
       case "model": return toggle("model", () => this.openModelPicker(cx));
+      case "stash": return this.stash.key(cx);
       case "effort":
         if (!this.hasThinking()) return this.flash(`${this.providerName()} has no thinking levels for this model`, cx);
         return toggle("model", () => this.openEffort(cx));
@@ -1807,6 +1828,7 @@ export default class HerdrChat extends View {
   // ---- keys ---------------------------------------------------------------------
 
   action(a, cx) {
+    if (a === "herdrchat_escape" && this.selection.shown() && this.selection.dismiss(cx)) return;
     if (this.bgWork.open) {
       if (a === "herdrchat_escape") this.bgWork.close(cx);
       return;
@@ -2032,6 +2054,50 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
+  // The selection toolbar's Cite: the selected passage as a chip in the composer.
+  citeSelection(cite, cx) {
+    this.quotes.cite(this.composer, cite);
+    this.takeSelection(cx);
+    this.composer.focus();
+    this.debug.mark();
+    cx.notify();
+  }
+
+  takeSelection(cx) {
+    const item = this.selection.take();
+    if (item) for (const k of this.codeViews.keys()) if (k.startsWith(`${item}:`)) this.setCodeProps(k, null, cx);
+  }
+
+  // Ask in side chat (T3 Code's side chat): this conversation copied by the host (side_chat), opened in a chat
+  // beside this one, the passage cited in its composer, unsent.
+  askInSideChat(cite, cx) {
+    const me = this.myPane();
+    if (!me) return this.flash("This chat has no pane to open a side chat beside", cx);
+    this.takeSelection(cx);
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const r = await this.req("side_chat", {}, cx);
+        const chat = `c-${hexId(8)}`;
+        const hostEnv = props()?.hostEnv; // (E2E: the fake agent's scenario)
+        const before = new Set(panes().map((x) => x.pane));
+        run("pane.split", { direction: "right", pane: me.pane, mod: MOD,
+          props: { chat, provider: r.provider, cwd: r.cwd, session: r.session, draft: sideDraft(cite), sideOf: this.chat, ...(hostEnv ? { hostEnv } : {}) } });
+        this.lastSideChat = chat;
+        rememberSideChat(this.chat, chat, cite.text);
+        for (let i = 0; i < 50; i++) {
+          const mine = panes().find((x) => !before.has(x.pane) && x.mod === MOD && x.tab === me.tab);
+          if (mine) { run("pane.focus", { pane: mine.pane }); break; }
+          await cx.sleep(100);
+        }
+      } catch (e) {
+        this.flash(`side chat: ${message(e)}`, cx);
+      }
+      this.debug.mark();
+      cx.notify();
+    });
+  }
+
   // An answer's "Quote selection": the passage on the clipboard, as a chip in the composer.
   quoteClip(it, cx) {
     this.quotes.peek(cx);
@@ -2125,7 +2191,85 @@ export default class HerdrChat extends View {
 
   // An image or diagram, big, in a dialog over the window. `gallery` ({items: [{path, size, name}], index}):
   // the answer's images the viewer pages through with ← →, the one shown among them.
-  enlarge(path, size, cx, gallery = null) {
+  setDetailsOpen(open, cx) {
+    this.detailsOpen = open;
+    if (!open) this.detailsChoosing = false;
+    this.debug.mark();
+    cx.notify();
+  }
+
+  // Thread details' rows (details.js).
+  detailsControl(what, cx) {
+    const s = this.store.state;
+    const close = () => this.setDetailsOpen(false, cx);
+    if (what === "choose") { this.detailsChoosing = !this.detailsChoosing; this.debug.mark(); return cx.notify(); }
+    if (what.startsWith("show:")) { toggleSection(what.slice(5)); this.debug.mark(); return cx.notify(); }
+    if (what === "folder") {
+      close();
+      return openWithSystem(s.cwd || this.cwd).catch((e) => this.flash(message(e), cx));
+    }
+    if (what === "session") {
+      if (!s.sessionFile) return;
+      cx.write_to_clipboard(s.sessionFile);
+      this.lastCopy = { id: "session", len: s.sessionFile.length, text: s.sessionFile };
+      return this.flash("Copied the session's path", cx);
+    }
+    if (what === "branch") return this.control("branch", cx);
+    if (what === "running") { close(); return this.bgWork.control("bg:details", cx); }
+    if (what === "plan") { close(); this.planOpen = true; this.debug.mark(); return cx.notify(); }
+    if (what === "parent") { close(); return this.focusChat(this.sideOf ?? this.chat, cx); }
+    if (what.startsWith("side:")) { close(); return this.focusChat(what.slice(5), cx); }
+    if (what.startsWith("agent:")) {
+      close();
+      const id = what.slice(6);
+      this.timeline.reveal(id);
+      this.debug.mark();
+      return cx.notify();
+    }
+    this.log(`details:${what}: unknown`);
+  }
+
+  // Another chat's pane (not a subagent's), focused; a flash when it isn't open in this window.
+  focusChat(chat, cx) {
+    cx.spawn(async (cx) => {
+      try {
+        this.docPanes = modPanes(await readDoc(), MOD);
+      } catch {}
+      const other = this.docPanes?.find((x) => x.props?.chat === chat && !x.props?.subagent && panes().some((p) => p.pane === x.pane));
+      if (other) {
+        run("tab.select", { id: other.tab });
+        run("pane.focus", { pane: other.pane });
+      } else this.flash("That chat isn't open in this window", cx);
+      this.debug.mark();
+      cx.notify();
+    });
+  }
+
+  // An HTML block's Preview: the page drawn by the host (html_preview), in the image viewer; without a browser to
+  // draw it, the page itself in the person's browser.
+  previewHtml(code, cx) {
+    if (this.previewingHtml) return;
+    this.previewingHtml = code;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const r = await this.req("html_preview", { html: code }, cx);
+        this.lastPreview = r;
+        if (r.image) this.enlarge(r.image, { w: r.w, h: r.h }, cx, null, { page: r.page, name: "HTML preview" });
+        else {
+          await openWithSystem(r.page);
+          this.flash(`Opened the page in the browser: ${r.error}`, cx);
+        }
+      } catch (e) {
+        this.flash(`HTML preview: ${message(e)}`, cx);
+      }
+      this.previewingHtml = null;
+      this.debug.mark();
+      cx.notify();
+    });
+  }
+
+  enlarge(path, size, cx, gallery = null, extra = null) {
     const rel = homeRel(path, appHome());
     if (!rel) return this.flash("Can't show a file outside the app's folder", cx);
     const w = Math.min(1400, Math.max(320, (size?.w ?? 900) + 48));
@@ -2134,9 +2278,9 @@ export default class HerdrChat extends View {
     const items = gallery?.items?.length > 1
       ? gallery.items.map((g) => ({ path: homeRel(g.path, appHome()), w: g.size?.w ?? null, h: g.size?.h ?? null, name: g.name, source: g.source ?? null })).filter((g) => g.path)
       : null;
-    const name = gallery?.items?.[gallery.index]?.name ?? null;
+    const name = extra?.name ?? gallery?.items?.[gallery.index]?.name ?? null;
     openOverlay({ mod: MOD, kind: "dialog", width: 0.85, height: 0.85, props: { viewer: {
-      path: rel, w: size?.w ?? null, h: size?.h ?? null, want: [w, h], name, source: gallery?.items?.[gallery.index]?.source ?? null,
+      path: rel, w: size?.w ?? null, h: size?.h ?? null, want: [w, h], name, source: gallery?.items?.[gallery.index]?.source ?? null, page: extra?.page ?? null,
       ...(items ? { gallery: items, index: items.length === gallery.items.length ? gallery.index : Math.max(0, items.findIndex((g) => g.path === rel)) } : {}),
     } } });
     this.debug.mark();
@@ -2257,9 +2401,20 @@ export default class HerdrChat extends View {
         this.lastCopy = { id: "branch", len: what.length, text: what };
         return this.flash(`Copied ${what}`, cx);
       }
+      case "details": return this.setDetailsOpen(!this.detailsOpen, cx);
       case "status:toggle-hidden": this.showHidden = !this.showHidden; break;
       case "plan": this.planOpen = !this.planOpen; break;
       case "bg:details": case "bg:stop": return this.bgWork.control(what, cx);
+      case "minimap:prev": case "minimap:next": {
+        const to = this.minimap.neighbour(what === "minimap:prev" ? -1 : 1);
+        return to == null ? this.log(`${what}: no turn there`) : this.minimap.go(to, cx);
+      }
+      case "minimap:focus": this.minimap.focus.focus(); break;
+      case "selection:cite": case "selection:side": {
+        const cite = this.selection.citation();
+        if (!cite) return this.log(`${what}: nothing selected in an answer`);
+        return what === "selection:cite" ? this.citeSelection(cite, cx) : this.askInSideChat(cite, cx);
+      }
       case "latest": this.timeline.toBottom(); break;
       case "send": return this.send(cx);
       case "peek:tab": return this.openAsTab(cx);
@@ -2293,6 +2448,7 @@ export default class HerdrChat extends View {
           break;
         }
         if (what.startsWith("bg:")) return this.bgWork.control(what, cx);
+        if (what.startsWith("details:")) return this.detailsControl(what.slice(8), cx);
         if (what.startsWith("plan:")) { // plan:<menu|copy|download|save|save-ok|save-cancel>:<item id>[:<path>]
           const [, act, id, ...rest] = what.split(":");
           const it = this.store.get(id);
@@ -2458,6 +2614,12 @@ export default class HerdrChat extends View {
     else if (c.startsWith("key:")) this.action(`herdrchat_${c.slice(4)}`, cx);
     else if (c.startsWith("drop:")) this.drop(c.slice(5).split(","), cx);
     else if (c.startsWith("focus-work:")) this.workFocus.get(c.slice(11))?.focus();
+    else if (c.startsWith("minimap:go:")) this.minimap.go(Number(c.slice(11)), cx);
+    else if (c.startsWith("preview:")) {
+      const [id, k] = [c.slice(8, c.lastIndexOf(":")), Number(c.slice(c.lastIndexOf(":") + 1))];
+      const b = this.store.get(id)?.blocks?.[k];
+      if (b?.type === "code") this.previewHtml(b.code ?? "", cx); else this.log(`${c}: no code block there`);
+    }
     else if (c.startsWith("hover:")) this.setHover(c.slice(6) || this.hover, Boolean(c.slice(6)), cx);
     else if (c.startsWith("svghover:")) this.setSvgHover(c.slice(9) || this.svgHover, Boolean(c.slice(9)), cx);
     else if (c === "clear") this.composer.clear();
@@ -2763,7 +2925,10 @@ export default class HerdrChat extends View {
       picker: this.picker ? pickerDump(this.picker) : null,
       closedBy: this.closedBy ?? null, footerTier: this.footerTier ?? null, footerStatuses: this.footerStatuses ?? null, bottomH: this.bottomH ?? null, queueLabels: queueLabels(s).map((x) => x[0]), byeAt: this.byeAt ?? null,
       handoff: this.handoff, transcript: this.transcript, hostHandoff: s.handoff ?? null, conflict: s.conflict ?? null,
-      media: this.media.dump(), find: this.find.dump(), reply: this.quotes.reply, quotes: this.quotes.chips(this.composer).map((x) => this.quotes.cited.get(x.token.id)),
+      media: this.media.dump(), find: this.find.dump(), reply: this.quotes.reply, htmlPreview: this.lastPreview ?? null, details: this.detailsOpen ? { open: true, choosing: Boolean(this.detailsChoosing), shown: this.detailsShown ?? null } : { open: false, model: detailsModel(this) }, selection: this.selection.dump(), stash: this.stash.dump(), minimap: this.minimap.dump(), sideChat: this.lastSideChat ?? null,
+      // Where rows are (layout px from the timeline's top) and the chat is (window px): the e2e's pointer drags.
+      layoutAt: { root: this.selection.root, scale: uiScale(), colLeft: this.colLeft(), top: this.timeline.top, viewH: this.timeline.viewH, total: this.timeline.total,
+        rows: (this.timeline.laid?.items ?? []).map((r, i) => ({ id: r.id, y: this.timeline.laid.offs[i], h: this.timeline.h(r) })).slice(-30) }, quotes: this.quotes.chips(this.composer).map((x) => this.quotes.cited.get(x.token.id)),
       focusedWork: this.workOrder.find((id) => this.workFocus.get(id)?.is_focused()) ?? null,
       confirmClose: Boolean(this.confirmClose), hover: this.hover ?? null,
       rewindAsk: this.rewindAsk ? { modal: this.modalFocus.is_focused(), selected: this.rewindAsk.selected, item: this.rewindAsk.item, busy: this.rewindAsk.busy, conversation: this.rewindAsk.preview?.conversation, files: this.rewindAsk.preview?.files?.count ?? null } : null,
@@ -2904,6 +3069,12 @@ export default class HerdrChat extends View {
     return this.width && this.width < 600 ? 12 : 24;
   }
 
+  // The answers' left edge in the chat, layout px.
+  colLeft() {
+    const w = this.widthPt / uiScale();
+    return (w - Math.min(COL_MAX, w)) / 2 + this.pad();
+  }
+
   colW() {
     return Math.min(COL_MAX, this.width || COL_MAX) - 2 * this.pad();
   }
@@ -2945,6 +3116,7 @@ export default class HerdrChat extends View {
       codeView: (key) => this.codeViews.get(key)?.entity ?? null,
       toggle: (id, cx) => this.toggle(id, cx), more: (id, cx) => this.more(id, cx),
       copy: (id, text, cx) => this.copy(id, text, cx), copied: (id) => this.copiedAt.has(id),
+      previewHtml: (code, cx) => this.previewHtml(code, cx),
       enlarge: (p, size, cx, gallery) => this.enlarge(p, size, cx, gallery), media: this.media, svgSize: (p) => this.svgSize(p), traceThumb: (p, w, h) => this.thumbsSeen?.add(p, w, h),
       openFile: (p, line, cx) => this.openFile(p, line, cx), editResend: (it, cx) => this.editResend(it, cx),
       openAttachment: (p, cx) => this.openAttachment(p, cx), openTurnDiff: (ch, abs, cx) => this.openTurnDiff(ch, abs, cx),
@@ -2956,7 +3128,11 @@ export default class HerdrChat extends View {
       children: this.children, color: (fg) => (fg?.startsWith("#") ? fg : theme()[fg] ?? null),
       find: (id) => this.find.marker(id), goTo: (id, cx) => this.find.bring(id, cx),
       rewind: this.sub ? null : (it, cx) => this.askRewind(it, cx),
-      reply: (it, cx) => this.replyTo(it, cx), quotable: (it) => this.quotes.clipCitation(it), quote: (it, cx) => this.quoteClip(it, cx),
+      reply: (it, cx) => this.replyTo(it, cx), quote: (it, cx) => this.quoteClip(it, cx),
+      // A Herdr whose TextView reports selections has the toolbar (selection.js); else the clipboard's passage.
+      quotable: this.nativeSelect ? null : (it) => this.quotes.clipCitation(it),
+      selected: (it) => (this.nativeSelect && it.kind === "assistant" ? (view, s, cx) => { this.selection.changed(it.id, view, s); cx.notify(); } : null),
+      selId: (item, id) => this.selection.idOf(item, id),
     };
   }
 
@@ -3025,6 +3201,7 @@ export default class HerdrChat extends View {
 
   renderChat(cx) {
     this.renders = (this.renders ?? 0) + 1;
+    this.nativeSelect ??= typeof TextView?.markdown === "function" && canSelect(TextView.markdown("herdr-chat-probe", " "));
     const t = theme();
     const s = this.store.state;
     this.find.watch(cx);
@@ -3061,15 +3238,17 @@ export default class HerdrChat extends View {
       .children([solid(widgetTray(this, below, t), 10, t)].filter(Boolean))
       // A flash message and the branch, under the card. It has the page's color when there's
       // something on it, as T3 Code's context strip under the card, so the timeline doesn't show through.
-      .child(h_flex().h(16).mt(-4).px(6).gap(10).items_center().rounded(6).when(Boolean(hintText) || Boolean(s.git?.name), (e) => e.bg(t.background))
+      .child(h_flex().h(16).mt(-4).px(6).gap(10).items_center().rounded(6).when(Boolean(hintText) || Boolean(s.git?.name) || !this.sub, (e) => e.bg(t.background))
         .child(empty && !hintText ? folderChip(this, t) : div().flex_1().min_w(0).text_size(11).truncate().text_color(this.flashText ? t.blocked : t.dim).child(hintText ?? ""))
-        .children([branchChip(this, t, { width: this.colW() })].filter(Boolean)));
+        .children([this.sub ? null : detailsChip(this, t), branchChip(this, t, { width: this.colW() })].filter(Boolean)));
     let root = this.corners(v_flex().id("herdr-chat").key_context("HerdrChat").size_full().min_h(0).bg(t.background)).text_color(t.foreground).text_size(13)
       .on_size_change((sz, cx) => {
         if (Math.abs(sz.height - this.heightPt) > 0.5) { this.heightPt = sz.height; cx.notify(); }
         if (Math.abs(sz.width - this.widthPt) > 0.5) { this.widthPt = sz.width; this.sized(this.width); cx.notify(); }
       })
       .on_drop((e, cx) => { if (!this.modalOpen()) this.drop(e.paths ?? [], cx); })
+      .on_mouse_move((e, cx) => this.selection.pointer(e, cx))
+      .on_mouse_up("left", (e, cx) => this.selection.pointer(e, cx))
       .children(this.sub ? [this.subBar(t)] : []);
     for (const a of Object.keys(SHORTCUTS)) root = root.on_action(actionName(a), (_e, cx) => this.shortcut(a, cx));
 
@@ -3096,9 +3275,12 @@ export default class HerdrChat extends View {
     const queued = (s.queue?.steering?.length ?? 0) + (s.queue?.followUp?.length ?? 0);
     return this.hud(root
       .child(div().relative().flex_1().min_h(0).flex().flex_col()
+        .on_key_down((e, cx) => this.typeToComposer(e, cx))
         .child(timeline)
         .when(!banner, (e) => e.child(topFade(t)))
         .children([this.find.bar(t, Math.min(360, Math.max(200, (this.width || 400) - 24)))].filter(Boolean).map((bar) => div().absolute().top(12).right(12).child(bar)))
+        .children([this.minimap.view(t, { gutter: this.colLeft(), viewH: this.timeline.viewH })].filter(Boolean))
+        .children([this.selection.view(t, { left: this.colLeft(), bottom: overlayH, sideChat: this.caps()?.sideChat === true && !this.sub && !this.peekMode })].filter(Boolean))
         // T3's ScrollToEndButton: just above the overlay, whatever it holds.
         .when(!this.timeline.sticky && !this.find.open, (e) => e.child(div().absolute().left(0).right(0).bottom(overlayH + 4).py(6).flex().justify_center()
           .child(h_flex().id("latest").h(24).px(7).gap(6).items_center()
@@ -3109,6 +3291,20 @@ export default class HerdrChat extends View {
             .when(queued > 0, (x) => x.child(div().text_color(t.muted).child(`· ${queued} queued`))))))
         // The composer and what stacks on it float over the timeline's bottom, which scrolls on under them.
         .child(div().absolute().left(0).right(0).bottom(0).pt(OVERLAY_TOP).child(this.column(div().child(blocking(bottom, (e, cx) => this.wheelTimeline(e, cx))))))));
+  }
+
+  // Type to focus (stash.js typedChar): something in the timeline has the keys (a card's button, the minimap)
+  // and no field there is open.
+  typeToComposer(e, cx) {
+    const ch = typedChar(e);
+    if (!ch || this.composer.focused || this.picker || this.find.open || this.modalOpen() || this.store.state.dialog) return;
+    if (this.planCards.save || [...this.mcpCards.flows.values()].some((f) => f?.field)) return;
+    cx.stop_propagation();
+    this.composer.focus();
+    this.composer.ta.replace(ch);
+    this.composer.value = this.composer.ta.value();
+    this.debug.mark();
+    cx.notify();
   }
 
   wheelTimeline(e, cx) {

@@ -16,7 +16,11 @@ export const CODE_CAP = 30; // lines shown before "Show all N lines"
 const RENDER_MAX = 600; // lines ever built for one block (the rest: copy it)
 export const LINE_H = 19;
 
-export const prose = (id, text) => TextView.markdown(id, text).selectable(true);
+// `onSelect(viewId, selection, cx)`: what the person selects in it (selection.js), where the app reports it.
+export const prose = (id, text, onSelect) => {
+  const el = TextView.markdown(id, text).selectable(true);
+  return onSelect && typeof el.on_selection_change === "function" ? el.on_selection_change((s, cx) => onSelect(id, s, cx)) : el;
+};
 
 // Markdown → the chunks drawn one TextView each, so the space between
 // paragraphs, lists, tables and headings is ours (space.js), not the
@@ -59,10 +63,10 @@ export function mdChunks(text) {
 const above = (heading, prev) => (prev == null ? 0 : heading ? SPACE.headingAbove : prev.heading ? SPACE.headingBelow : SPACE.block);
 
 // Markdown as its chunks, spaced (one TextView when it's one chunk).
-export function markdown(id, text) {
+export function markdown(id, text, onSelect) {
   const parts = mdChunks(text || " ");
-  if (parts.length === 1) return prose(id, parts[0].text);
-  return v_flex().min_w(0).children(parts.map((p, j) => div().pt(above(p.heading, parts[j - 1])).child(prose(`${id}-${j}`, p.text))));
+  if (parts.length === 1) return prose(id, parts[0].text, onSelect);
+  return v_flex().min_w(0).children(parts.map((p, j) => div().pt(above(p.heading, parts[j - 1])).child(prose(`${id}-${j}`, p.text, onSelect))));
 }
 
 // Whether a block starts or ends with a heading (for the space around it).
@@ -94,7 +98,7 @@ export function blocks(it, c) {
     else {
       const md = marks ? marks.markdown(b.text) : b.text;
       // The retained view draws the block's own text, so a block with marks is drawn here instead.
-      el = (md === b.text && c.codeView?.(key)) || markdown(`md-${it.id}-${i}`, md + (b.defs ? `\n\n${b.defs}` : ""));
+      el = (md === b.text && c.codeView?.(key)) || markdown(c.selId ? c.selId(it.id, `md-${it.id}-${i}`) : `md-${it.id}-${i}`, md + (b.defs ? `\n\n${b.defs}` : ""), c.selected?.(it));
     }
     return div().pt(gap).child(el);
   }));
@@ -114,6 +118,17 @@ export function copyButton(id, text, c, { size = 12, label = null } = {}) {
     .child(icon(done ? "check" : "copy", size)).when(Boolean(label), (e) => e.child(done ? "Copied" : label));
 }
 
+const HTML = /^html?$/i;
+
+// An HTML block's Preview (T3 Code's HTML render, drawn by the host: htmlpreview.ts).
+function previewButton(key, code, c) {
+  const t = c.t;
+  return h_flex().id(`preview-${key}`).h(22).px(6).gap(5).items_center().rounded(6).cursor_pointer()
+    .text_size(11.5).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+    .tooltip("Show the page as it renders").on_click((_e, cx) => c.previewHtml(code, cx))
+    .child(icon("eye", 12)).child("Preview");
+}
+
 // A code card: language and copy on top, highlighted monospace lines below,
 // capped at CODE_CAP lines until "Show all N lines".
 export function codeCard(key, lang, code, lines, open, c) {
@@ -128,6 +143,7 @@ export function codeCard(key, lang, code, lines, open, c) {
   const head = h_flex().h(30).pl(12).pr(6).gap(8).items_center().border_b_1().border_color(c.line)
     .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(lang || "text"))
     .when(Boolean(open), (e) => e.child(spinner(11, t.dim)))
+    .when(!open && HTML.test(lang ?? "") && Boolean(c.previewHtml), (e) => e.child(previewButton(key, code, c)))
     .child(copyButton(`code:${key}`, code, c));
   const rendered = shown.map((l) => codeLine(l, t, t.foreground));
   // A finished block (codeview.js) scrolls sideways and selects; a streaming one is clipped.

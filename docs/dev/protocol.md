@@ -1087,6 +1087,53 @@ field, and Finish sign-in sends `mcp_sign_in_complete`. The page's address lives
 it closes. Without `capabilities.mcpSignIn` the card is a row saying the server needs a sign-in. Controls
 `click:mcp:<start|open|copy|paste|finish|cancel>:<item id>[:<address>]` (the e2e flows and box scenes).
 
+## v3.17 (fork): Ask in side chat (additive)
+
+T3 Code's side chat: text selected in an answer can be asked about in a new chat beside this one, which starts
+from this conversation and leaves the passage cited in its composer, unsent. This chat goes on as it was.
+
+### ChatState
+
+```ts
+capabilities.sideChat?: boolean;   // the adapter copies its session (sideFork): Pi, Claude Code, Codex
+```
+
+### Ops
+
+| op | args | data | notes |
+|---|---|---|---|
+| `side_chat` | — | `{session, provider, cwd, model: string \| null, thinking}` | the session copied under a new id, for a new chat to resume (`session` as `new_chat`/props take it). Pi: the session file copied beside it, its header with a new `id` and `parentSession`. Claude Code: the transcript copied under a new UUID, its title records dropped. Codex: `thread/fork` without `lastTurnId`, then `thread/unsubscribe` from the fork (its rollout path, or its id). Errors when there's nothing to copy yet (no message sent) |
+
+The copy is on disk before the new chat starts, so the new chat's props (`session`) bring it back after a restart
+like any other chat's.
+
+### The mod
+
+`selection.js`: on a Herdr whose TextView reports its selection (`on_selection_change`), a settled selection in an
+answer shows T3's toolbar above it (else below), at the answers' left edge: Cite (Shorten selection past
+`QUOTE_MAX`) and, with `capabilities.sideChat`, Ask in side chat. Ask asks `side_chat`, splits this chat's pane to
+the right with a chat whose props are `{chat, provider, cwd, session, draft, sideOf}`; `draft` is the composer text
+the new chat starts with once (`herdr-chat.drafted.<chat>` in localStorage), the `[assistant-quote-1]` token and
+its citation envelope (quote.js `sideDraft`). Either button clears the selection. Without the TextView API the
+answer keeps the clipboard's Quote selection. Controls `click:selection:<cite|side>` (the e2e flow `selection`).
+
+## v3.18 (fork): HTML preview (additive)
+
+T3 Code renders an agent's HTML page in a sandboxed frame. GPUI has no web view, so the host draws the page with
+a headless browser and the mod shows the picture; the page itself opens in the person's browser.
+
+### Ops
+
+| op | args | data | notes |
+|---|---|---|---|
+| `html_preview` | `html` | `{page, image: string \| null, w, h, error: string \| null}` | `page`: the HTML written under `<imageDir>/pages/page-<hash>.html`, a `<base href>` to the chat's folder added so relative addresses resolve as in the project. `image`: its picture beside it (`.png`), drawn by headless Firefox, else a Chromium, at T3's column width (728 px) and up to 2000 px tall, the blank rows under the page cut off (`w`, `h` its size). The same HTML again: the picture already drawn. `image` null: no browser, or it failed (`error`) |
+
+### The mod
+
+An answer's `html` code block has Preview beside Copy (`rich.js` codeCard). Preview asks `html_preview` and opens
+the picture in the image viewer (viewer.js, prop `page`), whose header gets Open in browser; without a picture it
+opens the page in the browser and says why. Control `preview:<item>:<block index>` (the e2e flow `htmlpreview`).
+
 ## v3.9: a restart keeps the conversation (additive)
 
 ### ChatState

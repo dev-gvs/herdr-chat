@@ -143,7 +143,7 @@ export class CodeView extends View {
 
   render() {
     const p = this.p;
-    if (p.markdown != null) return markdown(p.id, p.markdown);
+    if (p.markdown != null) return markdown(p.id, p.markdown, p.item ? (view, s) => owners.get(p.owner)?.selection.changed(p.item, view, s) : undefined);
     const t = theme();
     const key = p.key;
     const owner = () => owners.get(p.owner);
@@ -152,6 +152,7 @@ export class CodeView extends View {
       expanded: new Set(p.full ? [`code:${key}`] : []),
       copied: () => Boolean(p.copied),
       copy: (id, text, cx) => owner()?.copy(id, text, cx),
+      previewHtml: (code, cx) => owner()?.previewHtml(code, cx),
       toggle: (id, cx) => owner()?.toggle(id, cx),
       codeBody: (rendered, texts) => this.body(rendered, texts, t),
     };

@@ -21,6 +21,7 @@ own Linux keys, the desktop and the chat's text fields leave free:
 | `focusComposer` | Ctrl+L |
 | `newChat` | Ctrl+Alt+N |
 | `find` | Ctrl+Shift+F |
+| `stash` | Ctrl+S |
 
 The others are the same as on macOS. Ctrl+C is a text field's copy there, so
 `stop` on Ctrl+C works outside the composer and the pickers' fields only (the
@@ -47,6 +48,7 @@ Konsole's Ctrl+Alt+T).
 | `focusComposer` | ⌘L (`cmd-l`) | Puts the keyboard back in the composer and closes an open picker. |
 | `newChat` | ⇧⌘N (`cmd-shift-n`) | Opens a new chat tab with the same agent in the same folder. |
 | `find` | ⌘F (`cmd-f`) | Opens the find bar over the chat, or puts the keyboard back in it with its text selected. In the field, Enter goes to the next match, Shift+Enter to the previous one, Esc closes it. |
+| `stash` | ⌘S (`cmd-s`) | T3 Code's prompt stash: puts the composer's prompt aside (its quotes, reply and images with it) and empties the composer. On an empty composer it puts back the only stashed prompt, or opens the list (the bookmark chip in the footer). A prompt put back goes after what the composer has. |
 
 `steer` and `followUp` work in the composer only. In a menu Enter picks, and
 on an approval card with nothing typed it answers. Shift+Enter is always a new

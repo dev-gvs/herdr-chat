@@ -20,6 +20,7 @@ import { bindComposerKeys } from "./composer.js";
 import { bindCodeKeys } from "./codeview.js";
 import { bindShortcuts } from "./shortcuts.js";
 import { bindFindKeys } from "./findbar.js";
+import { bindMinimapKeys } from "./minimap.js";
 import { modelPickerBindings } from "./modelpicker.js";
 import { PLATFORM } from "./platform.js";
 
@@ -35,6 +36,7 @@ function install(cx) {
   bindShortcuts(cx);
   bindCodeKeys(cx);
   bindFindKeys(cx);
+  bindMinimapKeys(cx);
   cx.bind_keys(modelPickerBindings());
   cx.bind_keys(Object.entries({ enter: "toggle", space: "toggle", escape: "leave", up: "prev", down: "next", tab: "next", "shift-tab": "prev" })
     .map(([keystroke, action]) => ({ keystroke, action: `herdrchat_work_${action}`, context: "HerdrChatWork" })));

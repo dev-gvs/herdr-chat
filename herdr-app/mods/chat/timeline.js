@@ -87,11 +87,11 @@ export class Timeline {
     this.want = null;
   }
 
-  // Scrolls row `id` on screen, `frac` of the way down it a third from the top
-  // (find: about where the match is in a long message). Held a few frames, as
-  // the rows above it are measured.
-  reveal(id, frac = 0) {
-    this.want = { id, frac, frames: 0 };
+  // Scrolls row `id` on screen, `frac` of the way down it `at` px from the top, else a third of the way
+  // down (find: about where the match is in a long message). Held a few frames, as the rows above it
+  // are measured.
+  reveal(id, frac = 0, at = null) {
+    this.want = { id, frac, at, frames: 0 };
   }
 
   // The first row on screen, by id.
@@ -148,7 +148,7 @@ export class Timeline {
       const i = items.findIndex((r) => r.id === this.want.id);
       if (i < 0 || this.want.frames++ > 4) this.want = null;
       else if (total > this.viewH) {
-        const y = offs[i] + this.want.frac * this.h(items[i]) - this.viewH / 3;
+        const y = offs[i] + this.want.frac * this.h(items[i]) - (this.want.at ?? this.viewH / 3);
         this.top = Math.max(0, Math.min(y, total - this.viewH));
         this.sticky = this.top >= total - this.viewH - 2;
       }

@@ -29,6 +29,7 @@ export const SHORTCUTS = {
   focusComposer: "Focus the composer",
   newChat: "New chat in this folder, same agent",
   find: "Find in chat",
+  stash: "Stash the prompt (on an empty composer: put one back)",
 };
 
 export const actionName = (a) => `herdrchat_k_${a}`;

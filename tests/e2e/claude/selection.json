@@ -1,0 +1,13 @@
+{
+  "turns": [
+    {
+      "match": "explain parsing",
+      "once": false,
+      "steps": [
+        {
+          "text": "The parser reads the numbers first and trims the input after that, so a long passage of text stays readable while it is cited back into the chat.\n\nIt keeps the whitespace between words, and it drops the blank lines at the end, which is what the tests check.\n\nNothing else changes: the same input gives the same output every time."
+        }
+      ]
+    }
+  ]
+}

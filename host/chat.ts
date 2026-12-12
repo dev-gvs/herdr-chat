@@ -27,6 +27,7 @@ import type { Attachments, PdfFile } from "./attachments.ts";
 import type { ImageFile } from "./imagesize.ts";
 import { Renderer, diffLines, warmRender } from "./render.ts";
 import { MediaCache } from "./media.ts";
+import { htmlPreview } from "./htmlpreview.ts";
 import { nextCatalog, writeCatalog } from "./catalog.ts";
 import { presentTool, prettyArgs } from "./tools.ts";
 import { findInItems } from "./find.ts";
@@ -1862,6 +1863,15 @@ export class Chat {
     return { text: this.asTyped(text) };
   }
 
+  /** Ask in side chat (protocol.md v3.17): the session copied for another chat, and what that chat starts on. */
+  async sideChat(): Promise<{ session: string; provider: string; cwd: string; model: string | null; thinking: string | null }> {
+    const agent = this.requireAgent();
+    if (!agent.sideFork) throw new Error(`${this.agent} can't open a side chat`);
+    const { session } = await agent.sideFork();
+    const m = this.state.model;
+    return { session, provider: this.adapter.id, cwd: this.opts.cwd, model: m ? `${m.provider}/${m.id}` : null, thinking: this.state.thinking };
+  }
+
   // ---------------------------------------------------------------- rewind (protocol.md v3.15)
 
   /**
@@ -2372,6 +2382,14 @@ export class Chat {
         return this.forkPoints();
       case "fork":
         return this.fork(String(a.point ?? ""));
+      case "html_preview": {
+        const html = typeof a.html === "string" ? a.html : "";
+        if (!html.trim()) throw new Error("html_preview: no HTML");
+        if (!this.opts.imageDir) throw new Error("html_preview: this host has no image folder");
+        return htmlPreview(html, join(this.opts.imageDir, "pages"), this.opts.cwd);
+      }
+      case "side_chat":
+        return this.sideChat();
       case "rewind_preview":
         return this.rewindPreview(String(a.item ?? ""));
       case "rewind":

@@ -1,0 +1,151 @@
+// The prompt stash (T3 Code's ComposerStashMenu and useComposerStash): Ctrl+S (⌘S) puts the composer's prompt
+// aside, with its quotes, reply and images, and empties it; the stash's badge in the footer lists what's there,
+// and a click puts one back.
+//
+// - T3's rules: at most 100 prompts, the newest first, shared by every chat; Ctrl+S on an empty composer puts
+//   back the only one, else opens the list; a prompt put back goes after what the composer has, a blank line
+//   between, and leaves the stash.
+// - A prompt is kept as it would be sent (quote.js wrap): its quotes and reply come back with it.
+// - Images are kept by path: one deleted since comes back as a chip of a missing file, as a dropped one would.
+
+import { div } from "gpui-kit";
+import { h_flex, v_flex, Popover } from "gpui-base";
+import { icon, relTime } from "./util.js";
+import { parseSent } from "./quote.js";
+
+const KEY = "herdr-chat.stash";
+export const STASH_MAX = 100; // T3's MAX_STASH_ENTRIES
+const SNIPPET = 90;
+
+export function stashEntries() {
+  try {
+    const list = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    return Array.isArray(list) ? list.filter((x) => x && typeof x.id === "string" && typeof x.text === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function save(list) {
+  localStorage.setItem(KEY, JSON.stringify(list.slice(0, STASH_MAX)));
+}
+
+export function snippet(entry) {
+  const sent = parseSent(entry.text);
+  const line = sent.parts.map((p) => (typeof p === "string" ? p : ` “${p.quote.text}” `)).join("").replace(/\s+/g, " ").trim();
+  if (line) return line.length <= SNIPPET ? line : `${line.slice(0, SNIPPET).trimEnd()}…`;
+  const n = entry.images?.length ?? 0;
+  return n ? `${n} image${n === 1 ? "" : "s"}` : "Empty prompt";
+}
+
+export class Stash {
+  constructor(view) {
+    this.v = view;
+    this.open = false;
+  }
+
+  entries() {
+    return stashEntries();
+  }
+
+  // Ctrl+S.
+  key(cx) {
+    const v = this.v;
+    const c = v.composer;
+    const text = c.value.replace(/\s+$/, "");
+    const images = c.chips.filter((x) => !x.pending).map((x) => ({ path: x.path, size: x.size ?? null }));
+    if (c.chips.some((x) => x.pending)) return v.flash("An image is still being attached: stash again once it's in", cx);
+    if (!text && !images.length) {
+      const list = this.entries();
+      if (list.length === 1) return this.restore(list[0].id, cx);
+      return this.setOpen(!this.open && list.length > 0, cx);
+    }
+    const list = this.entries();
+    if (list.length >= STASH_MAX) return v.flash(`The stash holds ${STASH_MAX} prompts. Put one back or delete one to make room`, cx);
+    const wire = v.quotes.wrap(text, c);
+    save([{ id: `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, text: wire, images, at: Date.now() }, ...list]);
+    c.clear();
+    v.quotes.clear();
+    v.flash(`Stashed · ${list.length + 1} in the stash`, cx);
+  }
+
+  restore(id, cx) {
+    const v = this.v;
+    const list = this.entries();
+    const entry = list.find((x) => x.id === id);
+    if (!entry) return;
+    const c = v.composer;
+    const now = c.value.trim() ? parseSent(v.quotes.wrap(c.value.replace(/\s+$/, ""), c)) : { parts: [], reply: null };
+    const back = parseSent(entry.text);
+    const parts = now.parts.length ? [...now.parts, "\n\n", ...back.parts] : back.parts;
+    v.quotes.restoreParts(c, { parts, reply: now.reply ?? back.reply });
+    const have = new Set(c.chips.map((x) => x.path));
+    for (const img of entry.images ?? []) if (!have.has(img.path)) c.addChip(img.path, { size: img.size });
+    save(list.filter((x) => x.id !== id));
+    if (list.length <= 1) this.open = false;
+    c.focus();
+    v.debug.mark();
+    cx.notify();
+  }
+
+  remove(id, cx) {
+    const list = this.entries().filter((x) => x.id !== id);
+    save(list);
+    if (!list.length) this.open = false;
+    this.v.debug.mark();
+    cx.notify();
+  }
+
+  setOpen(on, cx) {
+    this.open = on;
+    this.v.debug.mark();
+    cx.notify();
+  }
+
+  // ComposerStashBadge: the count, in the footer; null with nothing stashed.
+  badge(t, { tiny = false } = {}) {
+    const list = this.entries();
+    if (!list.length) return null;
+    const chip = h_flex().id("chip-stash").h(28).px(tiny ? 6 : 8).gap(5).items_center().rounded(8).flex_none().cursor_pointer()
+      .text_size(11.5).text_color(t.muted).hover((st) => st.bg(t.hover).text_color(t.foreground))
+      .when(this.open, (e) => e.bg(t.hover))
+      .tooltip(`${list.length} stashed prompt${list.length === 1 ? "" : "s"}`)
+      .child(icon("bookmark", 12.5)).child(String(list.length));
+    return Popover.new("stash").anchor("bottom_left").open(this.open)
+      .on_open_change((on, cx) => this.setOpen(on, cx))
+      .trigger(chip)
+      .content(this.menu(t, list));
+  }
+
+  menu(t, list) {
+    const now = Date.now();
+    const rows = list.map((x) => h_flex().id(`stash-${x.id}`).min_h(30).px(8).py(4).gap(10).items_center().rounded(7).cursor_pointer()
+      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.restore(x.id, cx))
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(snippet(x)))
+        .child(h_flex().gap(6).text_size(11).text_color(t.dim)
+          .child(div().child(relTime(x.at, now)))
+          .when((x.images?.length ?? 0) > 0, (e) => e.child(h_flex().gap(3).items_center().child(icon("image", 10)).child(String(x.images.length))))))
+      .child(div().id(`stash-del-${x.id}`).p(3).rounded(5).text_color(t.dim).cursor_pointer()
+        .hover((s) => s.text_color(t.foreground).bg(t.raised)).tooltip("Delete")
+        .on_click((_e, cx) => { cx.stop_propagation(); this.remove(x.id, cx); })
+        .child(icon("x", 12))));
+    return v_flex().w(360).max_h(360).p(4).gap(1).rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_md().overflow_hidden()
+      .child(h_flex().px(8).pt(4).pb(2).text_size(11).text_color(t.dim)
+        .child(div().flex_1().child("Stashed prompts")).child(div().child("Click to put back")))
+      .children(rows);
+  }
+
+  dump() {
+    return { open: this.open, entries: this.entries().map((x) => ({ id: x.id, snippet: snippet(x), images: x.images?.length ?? 0 })) };
+  }
+}
+
+// Type to focus (T3's composerFocusRedirect): a letter typed while the keys are elsewhere in the chat (the
+// timeline, a card's button) goes into the composer instead of being lost.
+export function typedChar(e) {
+  const m = e?.modifiers ?? {};
+  if (m.control || m.platform || m.alt || m.function) return null;
+  const ch = e?.key_char;
+  return typeof ch === "string" && [...ch].length === 1 && /\P{C}/u.test(ch) && ch !== " " ? ch : null;
+}

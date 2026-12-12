@@ -12,5 +12,6 @@
   "latest": "cmd-shift-b",
   "focusComposer": "cmd-l",
   "newChat": "cmd-shift-n",
-  "find": "cmd-f"
+  "find": "cmd-f",
+  "stash": "cmd-s"
 }

@@ -140,3 +140,18 @@ def pointer(x, y, action=None, dy=0):
         time.sleep(0.05)
         wl.button(LEFT, False)
     wl.close()
+
+
+def drag(x1, y1, x2, y2, steps=12):
+    """A press at X1,Y1, moved to X2,Y2 in STEPS, released there: a text selection."""
+    wl = FakeInput()
+    wl.move(x1, y1)
+    time.sleep(0.05)
+    wl.button(LEFT, True)
+    time.sleep(0.05)
+    for i in range(1, steps + 1):
+        wl.move(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps)
+        time.sleep(0.02)
+    time.sleep(0.05)
+    wl.button(LEFT, False)
+    wl.close()

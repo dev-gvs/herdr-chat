@@ -57,6 +57,8 @@ export type Capabilities = {
   rename: boolean;
   /** /fork: the adapter has `forkPoints` and `fork`. */
   fork: boolean;
+  /** Ask in side chat: the adapter has `sideFork` (protocol.md v3.17). */
+  sideChat?: boolean;
   /** The current model takes images. */
   images: boolean;
   /** PDFs go to the agent as documents, not only as their path (protocol.md v3.8). */
@@ -479,6 +481,11 @@ export interface ProviderAdapter {
    * text for the composer. Emits the `session` events, like `switchSession`.
    */
   fork?(point: string): Promise<{ text: string }>;
+  /**
+   * Optional: a copy of the whole session under a new id, which a side chat in
+   * another pane opens with `--session`. This chat stays on its own session.
+   */
+  sideFork?(): Promise<{ session: string }>;
   /**
    * Optional, with `fork`: the session as it was before that message, for a rewind (protocol.md v3.15).
    * An agent that can cut its own session back in place does so here; without it the chat rewinds with

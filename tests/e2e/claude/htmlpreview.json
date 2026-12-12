@@ -1,0 +1,12 @@
+{
+  "turns": [
+    {
+      "match": "chart",
+      "steps": [
+        {
+          "text": "Here is the chart:\n\n```html\n<!doctype html>\n<html><body style=\"margin:0;padding:24px;font-family:sans-serif;background:#fafafa\">\n<h2 style=\"margin:0 0 12px\">Tests by package</h2>\n<div style=\"display:flex;gap:10px;align-items:flex-end;height:140px\">\n<div style=\"width:48px;height:60%;background:#4c9a7a\"></div>\n<div style=\"width:48px;height:100%;background:#4a7fb0\"></div>\n<div style=\"width:48px;height:35%;background:#b07a4a\"></div>\n</div>\n<p id=\"js\">scripts: off</p>\n<script>document.getElementById('js').textContent = 'scripts: on';</script>\n</body></html>\n```\n\nPreview shows it as it renders."
+        }
+      ]
+    }
+  ]
+}

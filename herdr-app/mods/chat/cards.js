@@ -117,8 +117,8 @@ function actions(it, footer, c, { align = "start", text } = {}) {
     .children(foot ? [foot] : []).children(acts ? [acts] : []);
 }
 
-// An answer's Reply, and Quote selection while the clipboard holds a passage of it
-// (quote.js: a mod can't read a TextView's selection).
+// An answer's Reply, and Quote selection while the clipboard holds a passage of it: on a Herdr whose TextView
+// doesn't report its selection (selection.js has the toolbar where it does).
 function answerActions(it, c, btn) {
   const out = [btn(`reply-${it.id}`, "reply", "Reply to this response", (_e, cx) => c.reply(it, cx))];
   const cite = c.quotable?.(it);

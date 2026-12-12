@@ -172,7 +172,7 @@ export class CodexAdapter implements ProviderAdapter {
   readonly tools = CODEX_TOOLS;
   readonly capabilities: Capabilities = {
     steer: true, followUp: true, thinkingLevels: [], permissions: true, permissionModes: CODEX_PERMISSION_MODES,
-    extensionUi: false, compact: true, compactInstructions: false, rename: true, fork: true, images: true, cost: false, tui: true,
+    extensionUi: false, compact: true, compactInstructions: false, rename: true, fork: true, sideChat: true, images: true, cost: false, tui: true,
     shell: true, background: true, mcpSignIn: true,
   };
   /** thread/shellCommand runs as a turn of its own. */
@@ -1534,6 +1534,22 @@ export class CodexAdapter implements ProviderAdapter {
     }
     if (effort && this.settings.effort !== effort) await this.setThinking(effort).catch((e) => this.host?.log(`fork: effort ${effort}: ${errText(e)}`));
     return { text: turns[i]!.text };
+  }
+
+  /**
+   * `thread/fork` of the whole thread, left unloaded here: the side chat's own
+   * Codex resumes it from its rollout.
+   */
+  async sideFork(): Promise<{ session: string }> {
+    if (!this.thread || this.fresh) throw new Error("Nothing to take to a side chat yet: send a message first");
+    const { model } = this.settings;
+    const r = await this.require().request("thread/fork", {
+      threadId: this.thread, cwd: this.opts.cwd, config: THREAD_CONFIG, ...(model ? { model } : {}),
+    }, 60_000);
+    const id = str(r?.thread?.id);
+    if (!id) throw new Error("Codex didn't fork the thread");
+    this.proc?.request("thread/unsubscribe", { threadId: id }, 10_000).catch(() => {});
+    return { session: str(r?.thread?.path) ?? id };
   }
 
   /**

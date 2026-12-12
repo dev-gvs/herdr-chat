@@ -24,6 +24,8 @@ elif [ -n "${KWIN:-}" ]; then
   keys() { python3 -B "$E2E/keys.py" 0 "$@"; }
   click() { python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import wlinput; wlinput.pointer(float(sys.argv[2]), float(sys.argv[3]))' "$E2E" "$1" "$2"; }
   wheel() { python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import wlinput; wlinput.pointer(float(sys.argv[2]), float(sys.argv[3]), "wheel", float(sys.argv[4]))' "$E2E" "${1%%:*}" "$2" "$3"; }
+  hover() { python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import wlinput; wlinput.pointer(float(sys.argv[2]), float(sys.argv[3]), "move")' "$E2E" "$1" "$2"; }
+  drag() { python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import wlinput; wlinput.drag(*map(float, sys.argv[2:6]))' "$E2E" "$1" "$2" "$3" "$4"; }
 else
   PK=ctrl
   keys() { python3 "$E2E/x11input.py" spec "$@"; }

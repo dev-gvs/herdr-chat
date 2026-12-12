@@ -35,6 +35,7 @@ import { Debug } from "./debug.js";
 import { alpha, baseName, homeRel, uiScale } from "./util.js";
 import { PLATFORM } from "./platform.js";
 import { MediaMenu } from "./mediamenu.js";
+import { openWithSystem } from "./attach.js";
 
 const MIN = 0.1;
 const MAX = 8;
@@ -87,6 +88,7 @@ export class Viewer {
     this.path = v.path;
     this.name = v.name || null;
     this.mediaSrc = v.source ?? null;
+    this.page = v.page ?? null; // an HTML preview's page (htmlpreview.ts): the picture is of it
     this.abs = `${appHome().replace(/\/$/, "")}/${v.path}`;
     this.svg = /\.svg$/i.test(v.path);
     // A raster's size comes with its item or chip (protocol.md v3.7); without one (an older host) it's a
@@ -290,6 +292,10 @@ export class Viewer {
     });
   }
 
+  openPage() {
+    openWithSystem(this.page).catch((e) => { this.note = { text: String(e?.message ?? e), at: Date.now() }; });
+  }
+
   // ---- view --------------------------------------------------------------------------
 
   render(cx) {
@@ -377,6 +383,7 @@ export class Viewer {
         .child(btn("viewer-in", "+", "Zoom in (+)", () => this.zoomTo(this.z * STEP)))
         .child(btn("viewer-fit", "Fit", "Fit (0)", () => this.refit()))
         .child(div().w(8))
+        .children(this.page ? [btn("viewer-page", "Open in browser", "The page itself, live, in your browser", () => this.openPage())] : [])
         .child(btn("viewer-close", "Close · Esc", "Close (Esc)", () => closeOverlay(props()?.overlay))))
       .child(frame);
   }
@@ -389,7 +396,7 @@ export class Viewer {
         pan: { x: Math.round(this.x), y: Math.round(this.y) }, drawn: this.drawn ?? null,
         buckets: Object.fromEntries(this.buckets), wanted: this.bucketFor(this.z), under: this.under?.scale ?? null,
         focused: this.focus.is_focused(), dragging: Boolean(this.drag), drags: this.drags ?? 0, wheels: this.wheels,
-        lastKey: this.lastKey ?? null, source: this.mediaSrc, media: this.media.dump(), note: this.note?.text ?? null, bucketError: this.bucketError ?? null, error: this.lastError ?? null,
+        lastKey: this.lastKey ?? null, source: this.mediaSrc, page: this.page, media: this.media.dump(), note: this.note?.text ?? null, bucketError: this.bucketError ?? null, error: this.lastError ?? null,
       },
     };
   }

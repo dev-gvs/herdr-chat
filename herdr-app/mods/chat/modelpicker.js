@@ -53,6 +53,13 @@ function saveFavorites(list) {
 const LEVEL_LABELS = { xhigh: "Extra high", max: "Max", off: "Off", none: "None" };
 export const levelLabel = (l) => LEVEL_LABELS[l] ?? (l ? l[0].toUpperCase() + l.slice(1) : "Default");
 
+const FADE = [0.85, 0.6, 0.35, 0.15];
+function listFade(t, edge) {
+  const steps = edge === "top" ? FADE : [...FADE].reverse();
+  return div().absolute().left(0).right(0).h(16).flex().flex_col().when(edge === "top", (e) => e.top(0)).when(edge === "bottom", (e) => e.bottom(0))
+    .children(steps.map((a) => div().h(4).w_full().bg(alpha(t.popover, a))));
+}
+
 // Ctrl+1 on Linux, ⌘1 on macOS: T3's shortcut labels.
 const jumpLabel = (n) => (PLATFORM.mac ? `⌘${n}` : `Ctrl+${n}`);
 
@@ -107,8 +114,19 @@ export class ModelPicker {
     this.top = 0;
     this.initTab();
     this.input.on("change", (_e, cx) => {
+      if (this.reverting) return;
+      const value = this.input.value();
+      // The search field keeps the keys while the effort column has them: a letter typed there finds a level
+      // (T3's typeahead on the effort rows) and stays out of the search.
+      if (this.area === "effort" && value.length === this.query.length + 1 && value.startsWith(this.query)) {
+        this.reverting = true;
+        this.input.set_value(this.query);
+        this.reverting = false;
+        this.letter(value.slice(-1));
+        return this.notify(cx);
+      }
       this.touched = true;
-      this.query = this.input.value();
+      this.query = value;
       this.area = "list";
       this.sel = 0;
       this.top = 0;
@@ -314,6 +332,29 @@ export class ModelPicker {
     return true;
   }
 
+  // The next level after the focused one whose label starts with `ch`, round to the first.
+  letter(ch) {
+    const levels = this.effortRows();
+    const c = ch.toLowerCase();
+    const n = levels.length;
+    for (let k = 1; k <= n; k++) {
+      const i = ((this.effortSel ?? -1) + k + n) % n;
+      if (levelLabel(levels[i]).toLowerCase().startsWith(c)) { this.effortSel = i; return; }
+    }
+  }
+
+  // The permissions menu, with the keys (Tab from the effort column, or its button).
+  openModes(on) {
+    const m = this.src.modes?.();
+    if (on && !m?.modes?.length) return false;
+    this.modesOpen = on;
+    if (on) {
+      this.area = "modes";
+      this.modeSel = Math.max(0, m.modes.findIndex((x) => x.id === m.current));
+    } else if (this.area === "modes") this.area = "effort";
+    return true;
+  }
+
   // ---- keys and picks ----------------------------------------------------------------
 
   move(d) {
@@ -389,9 +430,24 @@ export class ModelPicker {
   // The view's key handler while the picker is open (main.js action); true when it took the key.
   action(a, cx) {
     const showRail = !this.searching() && this.entries().length > 0;
+    if (this.area === "modes" && this.modesOpen) {
+      const modes = this.src.modes?.()?.modes ?? [];
+      if (a === "herdrchat_up" || a === "herdrchat_down") {
+        const n = modes.length;
+        if (n) this.modeSel = ((this.modeSel ?? 0) + (a === "herdrchat_up" ? -1 : 1) + n) % n;
+      } else if (a === "herdrchat_enter") {
+        const x = modes[this.modeSel ?? 0];
+        this.openModes(false);
+        if (x) this.src.setMode(x.id, cx);
+      } else if (a === "herdrchat_tab") {
+        this.openModes(false);
+        this.area = "list";
+      } else this.openModes(false);
+      return this.notify(cx);
+    }
     if (a.startsWith("herdrchat_jump_")) this.jump(Number(a.slice(15)), cx);
     else if (a === "herdrchat_escape") {
-      if (this.modesOpen) this.modesOpen = false;
+      if (this.modesOpen) this.openModes(false);
       else return this.src.close(cx);
     } else if (a === "herdrchat_up") this.move(-1);
     else if (a === "herdrchat_down") this.move(1);
@@ -415,7 +471,8 @@ export class ModelPicker {
         else this.nudge(1);
       }
     } else if (a === "herdrchat_tab") {
-      if (this.area === "list") this.enterEffort();
+      if (this.area === "list") { if (!this.enterEffort()) this.openModes(true); }
+      else if (this.area === "effort") { if (!this.openModes(true)) this.area = "list"; }
       else this.area = "list";
     } else if (a === "herdrchat_backtab") {
       if (this.area === "list" && showRail) {
@@ -526,15 +583,20 @@ export class ModelPicker {
     const jumps = new Map(this.jumpKeys(rows).map((k, i) => [k, jumpLabel(i + 1)]));
     const { agent: activeAgent, model: activeModel } = this.src.active();
     const list = rows.slice(start, end).map((r, k) => this.rowView(r, start + k, t, { jumps, activeAgent, activeModel }));
+    this.fades = { top: start > 0, bottom: end < rows.length };
     const empty = this.src.agents() === null ? "Loading models..." : this.tab === "favorites" && !this.searching() ? "No favorites yet" : "No models found";
     const note = this.notice();
     const content = v_flex().flex_1().min_w(0).h(listH).bg(muted40)
       .when(!this.searching() && this.entries().length > 0, (e) => e.border_l_1().border_color(rule))
       .child(search)
-      .child(v_flex().id("model-picker-list").flex_1().min_h(0).pl(12).pr(10).py(LIST_PAD).gap(ROW_GAP).overflow_hidden()
-        .on_scroll_wheel((e, cx) => { cx.stop_propagation(); if (this.wheel(e.delta.y / uiScale())) this.notify(cx); })
-        .children(list)
-        .when(!rows.length, (e) => e.child(div().p(8).text_size(14).text_color(t.muted).flex().justify_center().child(empty))))
+      .child(div().relative().flex_1().min_h(0).flex().flex_col()
+        .child(v_flex().id("model-picker-list").flex_1().min_h(0).pl(12).pr(10).py(LIST_PAD).gap(ROW_GAP).overflow_hidden()
+          .on_scroll_wheel((e, cx) => { cx.stop_propagation(); if (this.wheel(e.delta.y / uiScale())) this.notify(cx); })
+          .children(list)
+          .when(!rows.length, (e) => e.child(div().p(8).text_size(14).text_color(t.muted).flex().justify_center().child(empty))))
+        // T3's scroll fades: rows past either edge fade out under it.
+        .when(start > 0, (e) => e.child(listFade(t, "top")))
+        .when(end < rows.length, (e) => e.child(listFade(t, "bottom"))))
       .when(Boolean(note), (e) => e.child(div().flex_none().border_t_1().border_color(rule).px(12).py(8).text_size(12).line_height(1.375).text_color(t.muted).child(note)));
     const picker = h_flex().w(stacked ? width : LIST_W).h(listH).flex_none().overflow_hidden()
       .when(!this.searching() && this.entries().length > 0, (e) => e.child(this.railView(t)))
@@ -644,7 +706,7 @@ export class ModelPicker {
       const cur = m.modes.find((x) => x.id === m.current) ?? null;
       let trigger = h_flex().id("model-picker-modes").ml_auto().h(28).px(8).gap(6).items_center().rounded(6).cursor_pointer().text_size(12)
         .text_color(this.modesOpen ? t.foreground : t.muted).hover((s) => s.bg(alpha(t.foreground, 0.09)).text_color(t.foreground))
-        .on_click((_e, cx) => { cx.stop_propagation(); this.modesOpen = !this.modesOpen; this.notify(cx); })
+        .on_click((_e, cx) => { cx.stop_propagation(); this.openModes(!this.modesOpen); this.notify(cx); })
         .child(icon("shield", 14)).child(cur?.label ?? "Permissions").child(icon("chevron-up", 12));
       if (this.modesOpen) trigger = trigger.bg(alpha(t.foreground, 0.09));
       return h_flex().flex_wrap().items_center().gap(8).px(12).py(8).border_t_1().border_color(rule).bg(muted40).child(trigger);
@@ -659,10 +721,11 @@ export class ModelPicker {
   modesMenu(t) {
     const m = this.src.modes();
     return v_flex().id("model-picker-modes-menu").absolute().right(12).bottom(48).w(224).p(4).gap(2).rounded(8).border_1().border_color(t.border).bg(t.popover).shadow_lg()
-      .on_mouse_down_out((_e, cx) => { if (this.modesOpen) { this.modesOpen = false; this.notify(cx); } })
+      .on_mouse_down_out((_e, cx) => { if (this.modesOpen) { this.openModes(false); this.notify(cx); } })
       .children((m?.modes ?? []).map((x, i) => h_flex().id(`mode-${i}`).h(32).px(8).gap(8).items_center().rounded(4).cursor_pointer().text_size(14).text_color(t.foreground)
         .hover((s) => s.bg(alpha(t.foreground, 0.09)))
-        .on_click((_e, cx) => { cx.stop_propagation(); this.modesOpen = false; this.src.setMode(x.id, cx); this.notify(cx); })
+        .when(this.area === "modes" && this.modeSel === i, (e) => e.bg(alpha(t.foreground, 0.09)))
+        .on_click((_e, cx) => { cx.stop_propagation(); this.openModes(false); this.src.setMode(x.id, cx); this.notify(cx); })
         .child(div().flex_1().min_w(0).truncate().child(x.label))
         .when(x.id === m.current, (e) => e.child(icon("check", 14).text_color(t.foreground)))));
   }
@@ -678,6 +741,7 @@ export class ModelPicker {
       types: top.map((r) => r.type), favorites: this.favorites,
       scope: rail.findIndex((x) => x.id === this.tab), scopeLabels: rail.map((x) => x.name), disabled: rail.filter((x) => x.disabled).map((x) => x.id),
       tab: this.tab, area: this.area, effort: this.effortRows(), effortSel: this.effortSel, locked: this.src.locked(),
+      modesOpen: this.modesOpen, modeSel: this.modesOpen ? this.modeSel ?? null : null, fades: this.fades ?? null,
       loading: this.src.agents() === null, stale: false, progress: null,
     };
   }

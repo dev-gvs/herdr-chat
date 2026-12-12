@@ -2,7 +2,9 @@
 // events and `get_messages` history into normalized events, and carries out
 // the core's commands. The settle fallback (a `get_state` probe after a quiet
 // spell) lives here because it is Pi's.
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { PiProcess } from "./rpc.ts";
 import { execFileResolved, resolveCommand, withEnv } from "../../process.ts";
 import type { PiRecord, Oversized } from "./rpc.ts";
@@ -150,7 +152,7 @@ export class PiAdapter implements ProviderAdapter {
   readonly tools = PI_TOOLS;
   readonly capabilities: Capabilities = {
     steer: true, followUp: true, thinkingLevels: PI_THINKING_LEVELS, permissions: false, permissionModes: [],
-    extensionUi: true, compact: true, compactInstructions: true, rename: true, fork: true, images: true, cost: true, tui: true,
+    extensionUi: true, compact: true, compactInstructions: true, rename: true, fork: true, sideChat: true, images: true, cost: true, tui: true,
   };
   private opts: AdapterOptions;
   private proc: PiProcess | null = null;
@@ -737,6 +739,24 @@ export class PiAdapter implements ProviderAdapter {
     const d = (await this.require().request("get_fork_messages", {}, 15_000)) as Rec;
     const list: Rec[] = Array.isArray(d?.messages) ? d.messages : [];
     return list.filter((m) => typeof m?.entryId === "string").map((m) => ({ id: m.entryId, text: typed(String(m.text ?? "")) }));
+  }
+
+  /**
+   * The session file copied beside it under a new id, its header naming the
+   * original as `parentSession`, as Pi's own fork writes one. Pi stays on this one.
+   */
+  async sideFork(): Promise<{ session: string }> {
+    const st = (await this.require().request("get_state", {}, 15_000)) as Rec;
+    const from = typeof st?.sessionFile === "string" && existsSync(st.sessionFile) ? st.sessionFile : null;
+    if (!from) throw new Error("Nothing to take to a side chat yet: send a message first");
+    const [head, ...rest] = readFileSync(from, "utf8").split("\n").filter((l) => l.trim());
+    const header = JSON.parse(head ?? "{}");
+    if (header?.type !== "session") throw new Error(`${from} doesn't start with a session header`);
+    const id = randomUUID();
+    const timestamp = new Date().toISOString();
+    const file = join(dirname(from), `${timestamp.replace(/[:.]/g, "-")}_${id}.jsonl`);
+    writeFileSync(file, [JSON.stringify({ ...header, id, timestamp, parentSession: from }), ...rest].join("\n") + "\n");
+    return { session: file };
   }
 
   /** Pi's own fork: a new session file up to that entry; Pi switches to it. */

@@ -3,7 +3,7 @@
 // login; no API keys, no SDK runtime.
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { ClaudeProcess } from "./process.ts";
 import type { ClaudeRecord } from "./process.ts";
 import { ClaudeMapper } from "./mapper.ts";
@@ -60,7 +60,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   readonly tools = CLAUDE_TOOLS;
   readonly capabilities: Capabilities = {
     steer: true, followUp: true, thinkingLevels: EFFORT_LEVELS, permissions: true, permissionModes: CLAUDE_PERMISSION_MODES,
-    extensionUi: false, compact: true, compactInstructions: true, rename: true, fork: true, images: true, cost: true, tui: true, documents: true,
+    extensionUi: false, compact: true, compactInstructions: true, rename: true, fork: true, sideChat: true, images: true, cost: true, tui: true, documents: true,
     shell: true, background: true, mcpSignIn: true,
   };
   private opts: AdapterOptions;
@@ -825,6 +825,29 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (p.at) this.forked = { from: this.sessionId, fromFile: from, at: p.at, file: sessionPath(this.opts.cwd, randomUUID()) };
     await this.restart(p.at ? this.forked!.file : null);
     return { text: p.text };
+  }
+
+  /**
+   * The transcript under a new session id, as `--fork-session` writes one: every
+   * record with the new id. The title stays with the original.
+   */
+  async sideFork(): Promise<{ session: string }> {
+    const from = this.file && existsSync(this.file) ? this.file : null;
+    if (!from || !this.sessionId) throw new Error("Nothing to take to a side chat yet: send a message first");
+    const old = this.sessionId;
+    const id = randomUUID();
+    const out: string[] = [];
+    for (const line of readFileSync(from, "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      let r: Rec;
+      try { r = JSON.parse(line); } catch { continue; }
+      if (r?.type === "custom-title" || r?.type === "ai-title") continue;
+      if (r?.sessionId === old) r.sessionId = id;
+      out.push(JSON.stringify(r));
+    }
+    const file = sessionPath(this.opts.cwd, id);
+    writeFileSync(file, out.join("\n") + "\n");
+    return { session: file };
   }
 }
 
