@@ -199,6 +199,9 @@ export class CodexAdapter implements ProviderAdapter {
   // ---- run state
   private runOpen = false;
   private activeTurn: string | null = null;
+  private promptEchoed = false;
+  private continued = false;
+  private continuationTimer: ReturnType<typeof setTimeout> | null = null;
   private turnStarting: Promise<unknown> | null = null;
   private aborting = false;
   private interruptPending = false;
@@ -461,6 +464,10 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   private resetRun(): void {
+    if (this.continuationTimer) clearTimeout(this.continuationTimer);
+    this.continuationTimer = null;
+    this.promptEchoed = false;
+    this.continued = false;
     this.runOpen = false;
     this.activeTurn = null;
     this.turnStarting = null;
@@ -655,6 +662,37 @@ export class CodexAdapter implements ProviderAdapter {
     this.onRateLimits(r?.rateLimitsByLimitId?.codex ?? r?.rateLimits);
   }
 
+  private retryLateInterrupt(turn: Rec): boolean {
+    if (this.aborting || this.continued || !this.promptEchoed || !this.activeTurn || turn.id !== this.activeTurn) return false;
+    const message = str(turn.error?.message);
+    if (!message || (turn.error.codexErrorInfo != null && turn.error.codexErrorInfo !== "other")) return false;
+    let failure: Rec;
+    try { failure = JSON.parse(message); } catch { return false; }
+    if (failure?.type !== "error" || failure.status !== 400 || failure.error?.type !== "invalid_request_error"
+        || failure.error.message !== "no active upstream websocket for response.interrupt") return false;
+    this.continued = true;
+    this.activeTurn = null;
+    this.retryAttempt = 1;
+    this.emit({ type: "retry", phase: "start", attempt: 1, maxAttempts: 1, delayMs: 2000, error: message });
+    this.continuationTimer = setTimeout(() => {
+      this.continuationTimer = null;
+      this.idleSeenAt = 0;
+      const proc = this.proc;
+      if (!proc || !this.thread) return;
+      // Codex already recorded the prompt. Sending it again would duplicate the user's message.
+      const pending = proc.request("turn/start", { threadId: this.thread, input: [] }, 60_000);
+      this.turnStarting = pending;
+      pending.catch((e) => {
+        if (this.turnStarting !== pending || this.activeTurn) return;
+        this.host?.log(`Codex continuation failed: ${errText(e)}`);
+        this.onTurnCompleted(turn);
+      }).finally(() => {
+        if (this.turnStarting === pending) this.turnStarting = null;
+      });
+    }, 2000);
+    return true;
+  }
+
   private onTurnCompleted(turn: Rec): void {
     const id = str(turn.id) ?? null;
     const status = str(turn.status);
@@ -674,6 +712,7 @@ export class CodexAdapter implements ProviderAdapter {
     }
     this.idleSeenAt = 0;
     this.bg.kick();
+    if (status === "failed" && this.retryLateInterrupt(turn)) return;
     if (status === "failed" && isUsageLimit(turn.error)) this.emit({ type: "limit_reached", resetAt: resetAt(this.limitWindows, str(turn.error?.message)) });
     if (this.thread) this.emitAll(this.mapper.turnCompleted(this.thread, turn));
     if (status === "failed") this.endRetry(false, str(turn.error?.message));
@@ -725,6 +764,7 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   private onUserEcho(item: Rec): void {
+    this.promptEchoed = true;
     const clientId = str(item.clientId);
     const i = clientId ? this.steering.findIndex((s) => s.id === clientId) : -1;
     if (i < 0) return;
@@ -956,7 +996,7 @@ export class CodexAdapter implements ProviderAdapter {
 
   private tick(): void {
     const host = this.host;
-    if (!host || !this.proc) return;
+    if (!host || !this.proc || this.continuationTimer || this.turnStarting) return;
     const busy = this.runOpen || host.running;
     if (!busy) return;
     const quiet = Date.now() - this.lastActivity;
@@ -1041,6 +1081,8 @@ export class CodexAdapter implements ProviderAdapter {
   private async sendTurn(m: Pick<Prompt, "text" | "lead">, images: ImageBlock[], id: string): Promise<string | null> {
     const proc = this.require();
     const threadId = this.requireThread();
+    this.promptEchoed = false;
+    this.continued = false;
     const params: Rec = { threadId, input: this.buildInput(m, images), clientUserMessageId: id, ...this.turnOverrides };
     // Thinking is invisible unless a summary is asked for; ask once (it sticks), unless the user chose one.
     if (!this.settings.summary) params.summary = "auto";
@@ -1144,6 +1186,13 @@ export class CodexAdapter implements ProviderAdapter {
   abort(): void {
     if (!this.proc) return;
     this.aborting = true;
+    if (this.continuationTimer) {
+      clearTimeout(this.continuationTimer);
+      this.continuationTimer = null;
+      this.endRetry(false);
+      this.settle(true);
+      return;
+    }
     if (this.compacting?.turn) {
       this.interrupt(this.compacting.turn);
       return;

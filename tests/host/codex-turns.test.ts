@@ -366,3 +366,45 @@ test("codex: a steer Codex acknowledged but dropped when its turn ended goes nex
     await h.stop();
   }
 });
+
+const lateInterrupt = JSON.stringify({ type: "error", status: 400, error: { type: "invalid_request_error", message: "no active upstream websocket for response.interrupt" } });
+
+test("codex continues an echoed prompt once after a late interrupt without resending it", async () => {
+  const h = await codexHost({ name: "cx-late", scenario: { prompts: [
+    { match: "^hello", steps: [{ fail: lateInterrupt, failInfo: "other" }] },
+    { match: "^$", steps: [{ text: "Recovered." }] },
+  ] } });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10000);
+    await c.req("send", { text: "hello" });
+    await c.waitFor(answered(/Recovered/), 10000);
+    assert.equal(h.requests("turn/start").length, 2);
+    assert.equal(c.items.filter((i) => i.kind === "user" && i.text === "hello").length, 1);
+  } finally { await h.stop(); }
+});
+
+test("codex cancels the late interrupt continuation when the person stops", async () => {
+  const h = await codexHost({ name: "cx-late-stop", scenario: { default: [{ fail: lateInterrupt }] } });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10000);
+    await c.req("send", { text: "hello" });
+    await c.waitFor((x) => x.items.some((i) => i.source === "retry"), 5000);
+    await c.req("abort");
+    await c.waitFor(idle, 5000);
+    await sleep(2200);
+    assert.equal(h.requests("turn/start").length, 1);
+  } finally { await h.stop(); }
+});
+
+test("codex stops after one unsuccessful continuation", async () => {
+  const h = await codexHost({ name: "cx-late-limit", scenario: { default: [{ fail: lateInterrupt }] } });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10000);
+    await c.req("send", { text: "hello" });
+    await c.waitFor((x) => idle(x) && h.requests("turn/start").length >= 2, 10000);
+    assert.equal(h.requests("turn/start").length, 2);
+  } finally { await h.stop(); }
+});
