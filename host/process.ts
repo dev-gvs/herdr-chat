@@ -2,7 +2,7 @@
 // and Linux; Win32_Process through PowerShell, taskkill and resolved commands on Windows (winproc.ts).
 // One backend, chosen once by platform.ts IS_WIN: callers never ask which OS it is.
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, readlinkSync } from "node:fs";
 import type { ChildProcess, ExecFileOptions, ExecFileSyncOptions, SpawnOptions } from "node:child_process";
 import { IS_WIN } from "./platform.ts";
 import { splitCommandLine, winKillTree, winProcesses, winProcessesAsync, winResolveCommand, type WinProc } from "./winproc.ts";
@@ -89,7 +89,20 @@ const posix: Backend = {
     for (const l of comms.split("\n")) {
       const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(-?\d+) (.*)$/.exec(l);
       if (!m) continue;
-      const pid = Number(m[1]), program = m[5]!.trim();
+      const pid = Number(m[1]);
+      let program = m[5]!.trim();
+      // Node 24 can report MainThread as comm. Only argv preserves spaces in the launcher path.
+      if (process.platform === "linux" && program === "MainThread") {
+        try {
+          if (/\/node(js)?$/.test(readlinkSync(`/proc/${pid}/exe`))) {
+            const [launcher, script = ""] = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0", 2);
+            if (launcher) {
+              out.push({ pid, ppid: Number(m[2]), pgid: Number(m[3]), tpgid: Number(m[4]), program: launcher, script });
+              continue;
+            }
+          }
+        } catch { /* The process may have exited since ps ran. */ }
+      }
       // A program that set its title (`process.title = "pi"`) has it as both comm and args.
       const line = args.get(pid) ?? "";
       const rest = line.startsWith(program) ? line.slice(program.length) : line.replace(/^\S+/, "");
