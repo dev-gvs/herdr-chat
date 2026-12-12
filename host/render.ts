@@ -200,7 +200,7 @@ type Seen = { warm: boolean; text?: string; streaming?: boolean; theme?: string;
 
 /** A link to an image by its extension (T3 Code's mediaKindFromPath "image"). */
 function isImageLink(href: string): boolean {
-  return /\.(png|jpe?g|gif|webp|bmp|svg|avif|heic|heif|tiff?|ico)$/i.test(href.replace(/[?#].*$/, ""));
+  return /\.(png|jpe?g|jfif|gif|webp|bmp|svg|avif|heic|heif|tiff?|ico)$/i.test(href.replace(/[?#].*$/, ""));
 }
 
 export class Renderer {

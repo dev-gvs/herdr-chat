@@ -55,7 +55,7 @@ const label = (im) => ["Image unavailable", im.alt].filter(Boolean).join(" · ")
 const drawable = (f) => f?.status === "ready" && f.path && homeRel(f.path, appHome());
 
 // A link to an image, by its extension (T3 Code's mediaKindFromPath).
-export const isImageLink = (href) => /\.(png|jpe?g|gif|webp|bmp|svg|avif|heic|heif|tiff?|ico)$/i.test((href ?? "").replace(/[?#].*$/, ""));
+export const isImageLink = (href) => /\.(png|jpe?g|jfif|gif|webp|bmp|svg|avif|heic|heif|tiff?|ico)$/i.test((href ?? "").replace(/[?#].*$/, ""));
 
 // Every image of a block, in reading order: an `images` block's, a `tree` block's (mdtree.js) wherever they sit.
 export function blockImages(b) {

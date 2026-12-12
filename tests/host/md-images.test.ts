@@ -266,7 +266,7 @@ test("markdown images: a failed fetch is tried again on a reconnect and a click,
         res.writeHead(200, { "content-type": "image/png" });
         res.end(png(30, 20));
       }
-    } else if (req.url === "/big.png") {
+    } else if (req.url === "/big.jfif") {
       res.writeHead(200, { "content-type": "image/png" });
       res.end(png(300, 200));
     } else {
@@ -276,7 +276,7 @@ test("markdown images: a failed fetch is tried again on a reconnect and a click,
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const answer = [`![Flaky](${base}/flaky.png)`, "", "![Plot](out/plot.png)", "", `Thumb [![T](out/plot.png)](${base}/big.png) and [![L](out/plot.png)](https://example.invalid/page)`].join("\n");
+  const answer = [`![Flaky](${base}/flaky.png)`, "", "![Plot](out/plot.png)", "", `Thumb [![T](out/plot.png)](${base}/big.jfif) and [![L](out/plot.png)](https://example.invalid/page)`].join("\n");
   const scenario = { prompts: [{ match: "show", steps: [{ assistant: { text: answer } }] }, { match: "again", steps: [{ assistant: { text: "Redrawn." } }] }] };
   const h = await startHost({ name: "md-images-retry", scenario, speed: 1 });
   try {

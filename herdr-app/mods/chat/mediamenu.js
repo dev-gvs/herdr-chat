@@ -21,8 +21,8 @@ import { openWithSystem } from "./attach.js";
 import { PLATFORM } from "./platform.js";
 import { baseName, uiScale } from "./util.js";
 
-const MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", svg: "image/svg+xml" };
-const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg|avif|heic|heif|tiff?|ico)$/i;
+const MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", jfif: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", svg: "image/svg+xml" };
+const IMAGE_EXT = /\.(png|jpe?g|jfif|gif|webp|bmp|svg|avif|heic|heif|tiff?|ico)$/i;
 
 const extOf = (p) => /\.(\w+)$/.exec(p ?? "")?.[1]?.toLowerCase() ?? "";
 
@@ -74,7 +74,7 @@ async function copyImage(path) {
   const mime = MIME[ext] ?? "image/png";
   let r;
   if (PLATFORM.mac) {
-    const cls = { png: "«class PNGf»", jpg: "JPEG picture", jpeg: "JPEG picture", gif: "GIF picture", bmp: "«class BMP »" }[ext];
+    const cls = { png: "«class PNGf»", jpg: "JPEG picture", jpeg: "JPEG picture", jfif: "JPEG picture", gif: "GIF picture", bmp: "«class BMP »" }[ext];
     if (!cls) throw new Error(`a ${ext.toUpperCase()} image can't go on the clipboard here. Save the image instead.`);
     r = await exec("osascript", ["-e", `set the clipboard to (read (POSIX file ${JSON.stringify(path)}) as ${cls})`]);
   } else {

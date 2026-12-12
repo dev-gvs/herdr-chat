@@ -259,8 +259,8 @@ export class Composer {
   wanted() {
     const v = this.value;
     const inPill = (at) => this.tokens().some((t) => t.range.start <= at && t.range.end > at);
-    const slash = /^\/([^\s]*)$/.exec(v);
-    if (slash && !inPill(0)) return { kind: "slash", query: slash[1], start: 0 };
+    const slash = /^(\s*)\/([^\s]*)$/.exec(v);
+    if (slash && !inPill(slash[1].length)) return { kind: "slash", query: slash[2], start: slash[1].length };
     const head = v.slice(0, this.cursor);
     const mid = /(^|\s)\/([^\s/]*)$/.exec(head);
     if (mid) {

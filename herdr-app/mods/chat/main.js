@@ -80,7 +80,7 @@ const FAST_MS = 10_000; // how long a new chat or host is polled fast (100 ms) f
 const APP_READ_AFTER_ECHO = 380; // ms from seeing a label echo to just before the app's next read (beforeAppRead)
 let VIEWS = 0;
 
-const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+const IMAGE = /\.(png|jpe?g|jfif|gif|webp)$/i;
 
 
 export default class HerdrChat extends View {
