@@ -135,6 +135,7 @@ export function duration(ms) {
   if (ms < 1000) return `${Math.round(ms)}ms`;
   if (ms < 60000) return `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)}s`;
   const m = Math.floor(ms / 60000);
+  if (m >= 60) return [Math.floor(m / 60) + "h", m % 60 ? (m % 60) + "m" : ""].filter(Boolean).join(" ");
   return `${m}m${Math.round((ms % 60000) / 1000)}s`;
 }
 

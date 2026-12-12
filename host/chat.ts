@@ -773,7 +773,7 @@ export class Chat {
     this.stopping = true;
     this.generation++;
     await this.adapter.dispose();
-    if (this.runActive) this.timeline.markStopped();
+    if (this.runActive) this.timeline.markStopped(Date.now());
     this.runActive = false;
     this.expectRun = 0;
     this.clearDialogs(false);
@@ -1111,7 +1111,7 @@ export class Chat {
     this.timeline.autonomous = false;
     this.autonomousNotice = null;
     const stopped = aborted || this.runAborted;
-    if (stopped && wasRun) this.timeline.markStopped();
+    if (stopped && wasRun) this.timeline.markStopped(Date.now());
     this.timeline.closeOpen(stopped ? "aborted" : "settled", this.agent);
     if (this.state.phase === "working" || this.state.phase === "starting") this.set({ phase: "idle" });
     this.clearCommandHint();

@@ -43,6 +43,7 @@ export type UserItem = Nested & {
   modelSwitch?: ModelSwitch;
   /** The person stopped the run this message started (rows.js folds it as "You stopped after …"). */
   stopped?: true;
+  durationMs?: number;
   /** The snapshot taken before the run this message started (checkpoints.ts): it can be rewound to. */
   checkpoint?: number;
 };
@@ -291,11 +292,12 @@ export class Timeline {
   }
 
   /** Marks the latest run as stopped by the person, on the message that started it. */
-  markStopped(): void {
+  markStopped(at?: number): void {
     for (let i = this.items.length - 1; i >= 0; i--) {
       const it = this.items[i]!;
       if (it.kind !== "user" || it.parent) continue;
       it.stopped = true;
+      if (at != null && at >= it.ts) it.durationMs ??= at - it.ts;
       this.dirty.add(it.id);
       return;
     }
@@ -499,7 +501,7 @@ export class Timeline {
         this.addNotice(ev.level, ev.source, ev.text, now);
         return true;
       case "run_stopped":
-        this.markStopped();
+        this.markStopped(ev.ts);
         return true;
       case "plan":
         this.setPlan(ev.steps.length ? planOf(ev) : null, now);

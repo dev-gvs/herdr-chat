@@ -20,13 +20,14 @@ test("find starts at the row on screen: a fold's first step, else the row after 
   const at = (id: string | null) => items.findIndex((it) => it.id === id);
   const second = rows.findIndex((r: any) => r.kind === "item" && r.item.text === "second");
   const fold = rows[second + 1];
+  assert.ok(fold);
   assert.equal(fold.kind, "fold");
-  assert.equal(findStart(rows, fold.id), items[3].id, "a fold on top: its first folded step, not the chat's first match");
-  assert.ok(at(findStart(rows, fold.id)) > at(items[2].id), "after the turn above it");
+  assert.equal(findStart(rows, fold.id), items[3]!.id, "a fold on top: its first folded step, not the chat's first match");
+  assert.ok(at(findStart(rows, fold.id)) > at(items[2]!.id), "after the turn above it");
   const footer = rows.find((r: any) => r.kind === "footer");
   assert.ok(footer, "a run ending on a failed step has its footer on a row of its own");
-  assert.equal(findStart(rows, footer.id), items[10].id, "a footer on top: the next message, not the answer above it");
-  assert.equal(findStart(rows, rows[0].id), items[0].id);
+  assert.equal(findStart(rows, footer.id), items[10]!.id, "a footer on top: the next message, not the answer above it");
+  assert.equal(findStart(rows, rows[0]!.id), items[0]!.id);
   assert.equal(findStart(rows, "gone"), null);
 });
 

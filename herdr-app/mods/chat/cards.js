@@ -41,6 +41,10 @@ export function row(r, c) {
 
 function rowBody(r, c) {
   if (r.kind === "group") return group(r, c);
+  if (r.kind === "interrupt") return h_flex().items_center().gap(10).py(6)
+    .child(div().flex_1().h(1).bg(c.line))
+    .child(div().text_size(12).text_color(c.t.dim).child("Run interrupted"))
+    .child(div().flex_1().h(1).bg(c.line));
   if (r.kind === "footer") return actions(null, r.footer, c);
   if (r.kind === "activity") return activity(c);
   if (r.kind === "fold") return fold(r, c);
@@ -327,7 +331,7 @@ export function thinking(it, c) {
       .child(shine(div().min_w(0).truncate().text_color(t.muted).child(label), it.streaming))
       .when(Boolean(it.interrupted && text), (e) => e.child(div().flex_none().text_size(11.5).text_color(t.dim).child("Stopped")))
       .child(chevron(open, c, Boolean(text) ? `w:${it.id}` : null)), `w:${it.id}`, c))
-    .when(open && Boolean(text), (e) => e.child(div().ml(28).mb(6).text_size(13).line_height("20px")
+    .when(open && Boolean(text), (e) => e.child(div().ml(30).mb(6).text_size(13).line_height("20px")
       .text_color(t.muted).child(prose(`th-${it.id}`, it.text || " "))));
 }
 
@@ -399,8 +403,8 @@ export function tool(it, c) {
   let body = null;
   if (open) body = toolBody(it, d, c);
   return v_flex()
-    .child(head).children(body ? [div().ml(28).mt(2).mb(6).rounded(8).border_1().border_color(t.border).bg(t.surface).child(body)] : [])
-    .children(it.images?.length ? [div().ml(28).pb(6).child(images(it.images, it.imageSizes, it.id, c))] : []);
+    .child(head).children(body ? [div().ml(30).mt(2).mb(6).rounded(8).border_1().border_color(t.border).bg(t.surface).child(body)] : [])
+    .children(it.images?.length ? [div().ml(30).pb(6).child(images(it.images, it.imageSizes, it.id, c))] : []);
 }
 
 // A bash command in full, wrapped: "$ <command>" (a tool card's body, a permission card's command).
@@ -424,7 +428,6 @@ function toolBody(it, d, c) {
   if (d.type === "edit") {
     if (d.diffLines?.length) parts.push(diffView(it.id, d.diffLines, c));
     else if (d.diff) parts.push(textDiff(it.id, d.diff, c));
-    else parts.push(mono(d.path ?? "", c));
   }
   if (d.type === "write" && d.bytes != null) parts.push(div().text_size(11.5).text_color(t.dim).child(`${count(d.bytes)} bytes`));
   if (d.type === "generic" || (d.type !== "bash" && d.type !== "edit" && !out)) {
@@ -463,7 +466,7 @@ function group(r, c) {
   const anim = c.groupAnim(r.id);
   const shownMembers = anim?.target === "close" ? r.items : members;
   let body = shownMembers.length
-    ? v_flex().id(`grp-cards-${r.id}`).flex_none().on_size_change((sz, cx) => c.groupMeasured(r.id, sz.height, cx))
+    ? v_flex().id(`grp-cards-${r.id}`).flex_none().pl(30).gap(6).on_size_change((sz, cx) => c.groupMeasured(r.id, sz.height, cx))
       .children(shownMembers.map((m) => (m.kind === "thinking" ? thinking(m, c) : tool(m, c))))
     : null;
   if (body && anim) {

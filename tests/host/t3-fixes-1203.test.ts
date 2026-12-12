@@ -98,7 +98,7 @@ test("a stopped run with no reply folds with its time once a newer run exists", 
   const rows = buildRows([u, t, user("next"), reply("ok")], { cwd: "/", phase: "idle" });
   const fold: any = rows.find((r: any) => r.kind === "fold");
   assert.deepEqual([fold.stopped, fold.ms], [true, 3500]);
-  assert.deepEqual(buildRows([u, t], { cwd: "/", phase: "idle" }).map((r: any) => r.kind), ["item", "item"], "the latest stays itemized");
+  assert.deepEqual(buildRows([u, t], { cwd: "/", phase: "idle" }).map((r: any) => r.kind), ["item", "item", "interrupt"], "the latest stays itemized");
 });
 
 test("claude: after /reload the resumed process's cost, which counts the earlier turns, isn't added to them again", async () => {
@@ -152,4 +152,12 @@ test("claude: thinking that ends on its own isn't marked interrupted", async () 
   } finally {
     await h.stop();
   }
+});
+
+test("a stopped turn includes the final tool's time and puts its footer below the divider", () => {
+  const items = [{ ...user("build"), ts: 100, stopped: true, durationMs: 12000 },
+    { ...reply("checking"), ts: 200, durationMs: 100 }, { ...tool("build"), ts: 300 }];
+  const rows = buildRows(items, { cwd: "/", phase: "idle" });
+  assert.deepEqual(rows.slice(-2).map((r: any) => r.kind), ["interrupt", "footer"]);
+  assert.equal((rows.at(-1) as any).footer.ms, 12000);
 });

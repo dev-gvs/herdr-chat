@@ -186,7 +186,7 @@ function splitTrailingUnsettled(rows, from) {
 
 // state: ChatState. Returns rows: {id, kind: "item"|"group"|"footer"|"fold"|"activity", ...},
 // with `rows.children` (childrenOf) for the agent cards. `isOpen(id)`: a fold the person opened.
-export function buildRows(items, state, isOpen = () => false) {
+export function buildRows(items, state, isOpen = (_id) => false) {
   const rows = [];
   rows.children = childrenOf(items);
   let group = null;
@@ -217,6 +217,11 @@ export function buildRows(items, state, isOpen = () => false) {
       if (end?.kind === "item" && end.item.kind === "assistant") end.changed = ch;
       else rows.push({ id: ch.id, kind: "changed", changed: ch });
     }
+    if (r.stopped) {
+      const closed = rows.slice(r.from).some((row) => row.kind === "fold" && !row.open);
+      if (!closed) rows.push({ id: `interrupt-${r.user}`, kind: "interrupt" });
+      if (foot && ms != null) foot.ms = ms;
+    }
     if (!foot) return;
     const last = rows[rows.length - 1];
     if (last?.kind === "item" && last.item.kind === "assistant") last.footer = foot;
@@ -226,7 +231,7 @@ export function buildRows(items, state, isOpen = () => false) {
     if (it.kind === "user") {
       flush();
       endRun(true, false);
-      run = { assistants: [], from: rows.length, stopped: it.stopped, user: it.id, start: it.ts, end: it.ts };
+      run = { assistants: [], from: rows.length, stopped: it.stopped, user: it.id, start: it.ts, end: it.ts + (it.durationMs ?? 0) };
     }
     if (run && it.kind === "tool") (run.tools ??= []).push(it);
     if (run && typeof it.ts === "number") run.end = Math.max(run.end ?? it.ts, it.ts + (it.kind === "tool" || it.kind === "thinking" ? it.durationMs ?? 0 : 0));
