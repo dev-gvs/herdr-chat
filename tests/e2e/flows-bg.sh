@@ -27,12 +27,19 @@ if want bg; then
   expect '[ "$(d "\"bdev\" in ((d[\"background\"] or {}).get(\"outputs\") or [])")" = true ]' "the dev server's output was read" 6
   expect 'agent_log claude | grep -q "\"get_task_output\""' "get_task_output reached Claude" 5
   shot bg-2-details 1.2
+  subagent=$(d "next(i for i in d['background']['ids'] if i!='bdev')")
+  cmd "click:bg:open:$subagent"
+  expect '[ "$(d "not d[\"background\"][\"open\"] and any(k.startswith(\"kids:\") for k in d[\"expanded\"])")" = true ]' "Open subagent expands the inline steps" 5
+  shot bg-inline 0.4
+  cmd click:bg:details
 
   step "bg: Stop on one task ends only that one"
   cmd click:bg:stop:bdev
   expect 'agent_log claude | grep -q "\"stop_task\""' "stop_task reached Claude" 5
   expect '[ "$(d "len((d[\"background\"] or {}).get(\"ids\") or [])")" = 1 ]' "only the subagent is left" 6
   shot bg-3-one-left 0.6
+  keys 53
+  expect '[ "$(d "d[\"background\"][\"open\"]")" = false ] && [ "$(d "d[\"composer\"][\"focused\"]")" = true ]' "Escape closes Details and focuses the composer" 5
   cmd click:bg:stop
   expect '[ "$(d "d[\"background\"]")" = null ]' "Stop ends the rest; the strip goes" 6
 

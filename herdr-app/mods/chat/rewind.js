@@ -1,9 +1,3 @@
-// "Rewind to here" on a message (T3 Code's "Edit from here?", ChatOverlayHosts.tsx RevertConfirmHost):
-// a confirmation over the composer that names what happens. The conversation goes back to before the
-// message and its text returns to the composer; "Revert files too" also puts the chat folder's files back
-// as that message found them, and the card lists them, the person's own edits among them called out.
-// The host's preview (rewind_preview, protocol.md v3.15) says all of it.
-
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { alpha, icon, plural, spinner } from "./util.js";
@@ -14,15 +8,14 @@ const LISTED = 6;
 
 const VERB = { modified: "reverted", added: "restored", deleted: "removed" };
 
-// ask: {item, preview, busy}; act(kind, cx): "cancel" | "files" | "chat".
-export function rewindCard(ask, t, c, act) {
+export function rewindCard(ask, t, c, act, height) {
   const p = ask.preview;
   const f = p.files ?? { restorable: false, reason: null };
   const busy = Boolean(ask.busy);
   const btn = (id, label, kind, style, { disabled = false, tip = null } = {}) => {
     const primary = style === "primary", destructive = style === "destructive";
-    return h_flex().id(id).h(30).px(12).items_center().rounded(10).text_size(12.5).font_medium()
-      .border_1().border_color(primary ? t.solid : destructive ? alpha(t.ansi1, 0.45) : t.input)
+    return h_flex().id(id).h(32).px(12).items_center().rounded(8).text_size(13).font_medium()
+      .border_1().border_color(ask.selected === kind ? t.accent : primary ? t.solid : destructive ? alpha(t.ansi1, 0.45) : t.input)
       .bg(primary ? t.solid : destructive ? alpha(t.ansi1, 0.08) : t.raised)
       .text_color(primary ? t.solid_foreground : destructive ? t.ansi1 : t.foreground)
       .when(Boolean(tip), (e) => e.tooltip(tip))
@@ -32,9 +25,10 @@ export function rewindCard(ask, t, c, act) {
   };
   const muted = (text) => div().text_size(12.5).line_height("19px").text_color(t.muted).child(text);
 
-  const lines = [muted("Rewind chat to before this message. Your prompt returns to the composer.")];
+  const restore = ask.attachments.length ? "Your prompt and attachments return" : "Your prompt returns";
+  const lines = [muted(`Rewind chat to before this message. ${restore} to the composer.`)];
   if (p.conversation === "handoff") {
-    lines.push(muted(`${p.agent} can't rewind its own session: it starts a new one that carries the conversation before this message.`));
+    lines.push(muted(`${p.agent} will start a new session with the messages before this one.`));
   }
   if (!f.restorable) {
     lines.push(h_flex().gap(6).items_center().text_size(12).text_color(t.dim)
@@ -48,7 +42,7 @@ export function rewindCard(ask, t, c, act) {
       .when(ch.added != null, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${ch.added}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${ch.removed}`)))
       .child(div().w(54).text_size(11).text_color(t.dim).child(VERB[ch.status] ?? ch.status)));
     const more = f.count - Math.min(f.count, LISTED);
-    lines.push(v_flex().id("rewind-files").py(4).rounded(8).bg(t.background).border_1().border_color(alpha(t.border, 0.7))
+    lines.push(v_flex().id("rewind-file-list").py(4).rounded(8).bg(t.background).border_1().border_color(alpha(t.border, 0.7))
       .children(rows)
       .when(more > 0, (e) => e.child(div().px(8).h(20).text_size(11).text_color(t.dim).child(`and ${more} more`))));
     if (f.outsideCount) {
@@ -61,14 +55,11 @@ export function rewindCard(ask, t, c, act) {
   }
 
   const filesTip = !f.restorable ? `No checkpoints here${f.reason ? `: ${f.reason}` : ""}` : !f.count ? "Nothing to put back" : null;
-  return v_flex().id("rewind-card").gap(SPACE.block).p(12).rounded(14).border_1().border_color(t.border).bg(t.popover).shadow_md()
-    .child(h_flex().gap(8).items_center()
-      .child(icon("undo-2", 14).text_color(t.muted))
-      .child(div().flex_1().min_w(0).text_size(13).font_semibold().text_color(t.foreground).child("Rewind to here?"))
-      .child(div().id("rewind-esc").cursor_pointer().text_size(11).text_color(t.dim).hover((s) => s.text_color(t.foreground))
-        .on_click((_e, cx) => act("cancel", cx)).child("Esc")))
-    .children(lines)
-    .child(h_flex().gap(8).justify_end().items_center().flex_wrap()
+  return v_flex().id("rewind-card").w_full().max_w(530).max_h(Math.max(100, height - 32))
+    .gap(SPACE.block).p(20).rounded(14).border_1().border_color(t.border).bg(t.popover).shadow_md()
+    .child(div().flex_none().text_size(16).font_semibold().text_color(t.foreground).child("Edit from here?"))
+    .child(v_flex().id("rewind-content").min_h(0).overflow_y_scroll().gap(8).children(lines))
+    .child(h_flex().gap(8).justify_end().items_center().flex_none().flex_wrap()
       .when(busy, (e) => e.child(h_flex().gap(6).items_center().mr_auto().text_size(12).text_color(t.dim).child(spinner(12)).child("Rewinding…")))
       .child(btn("rewind-cancel", "Cancel", "cancel", "outline"))
       .child(btn("rewind-files", "Revert files too", "files", "destructive", { disabled: Boolean(filesTip), tip: filesTip }))

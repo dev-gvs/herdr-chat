@@ -120,6 +120,9 @@ export default class HerdrChat extends View {
     this.quotes = new Quotes();
     this.media = new MediaMenu({ say: (text, cx) => this.flash(text, cx), retry: (id, cx) => this.retryMedia(id, cx) });
     this.expanded = new Set();
+    this.modalFocus = cx.focus_handle();
+    this.workFocus = new Map();
+    this.workOrder = [];
     this.full = new Map();
     this.dialog = new DialogCard((cx) => { this.debug?.mark(); cx?.notify(); }, () => this.composer.focus());
     this.planCards = new PlanCards(this);
@@ -377,10 +380,15 @@ export default class HerdrChat extends View {
     cx.timer.after(500, () => this.focusInput());
   }
 
+  modalOpen() {
+    return Boolean(this.rewindAsk || this.bgWork?.open);
+  }
+
   focusInput() {
     const me = this.myPane();
     if (me && focused()?.tab !== me.tab) return; // never take the keyboard from another tab
-    if (this.picker) this.picker.focus();
+    if (this.modalOpen()) this.modalFocus.focus();
+    else if (this.picker) this.picker.focus();
     else if (this.store.state.dialog && this.dialog.field && ["input", "editor"].includes(this.store.state.dialog.method)) this.dialog.field.focus();
     else this.composer.focus();
   }
@@ -1289,6 +1297,7 @@ export default class HerdrChat extends View {
   // The chat-scoped shortcuts (shortcuts.js, KEYS.md). The same actions for
   // every agent; one it can't do says so.
   shortcut(a, cx) {
+    if (this.modalOpen()) return;
     this.lastShortcut = { action: a, at: Date.now() };
     this.log(`shortcut ${a}`);
     const caps = this.caps();
@@ -1798,6 +1807,14 @@ export default class HerdrChat extends View {
   // ---- keys ---------------------------------------------------------------------
 
   action(a, cx) {
+    if (this.bgWork.open) {
+      if (a === "herdrchat_escape") this.bgWork.close(cx);
+      return;
+    }
+    if (this.rewindAsk) {
+      if (a === "herdrchat_escape") this.rewindAct("cancel", cx);
+      return;
+    }
     this.log(`action ${a}`);
     const pk = this.picker;
     const m = this.composer.menu?.items?.length ? this.composer.menu : null;
@@ -1832,7 +1849,6 @@ export default class HerdrChat extends View {
     else if (a === "herdrchat_stop") this.abort(cx);
     else if (a === "herdrchat_escape") {
       if (m) this.composer.menu = null;
-      else if (this.rewindAsk) this.rewindAsk = null;
       else if (this.store.state.dialog) this.answer("cancel", null, cx);
       else if (this.store.working()) this.abort(cx);
       else if (this.peekMode) return this.closePeek();
@@ -2050,13 +2066,16 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
-  // "Rewind to here": the host's preview, then the confirmation card over the composer (rewind.js).
   askRewind(it, cx) {
     if (this.store.working()) return this.flash(`Wait until ${this.providerName()} is done, or press Esc, before rewinding`, cx);
     cx.spawn(async (cx) => {
       try {
         const preview = await this.req("rewind_preview", { item: it.id }, cx);
-        this.rewindAsk = { item: it.id, preview, busy: false };
+        if (this.store.working() || !this.store.get(it.id) || this.modalOpen()) return;
+        const attachments = (it.imagePaths ?? []).map((path, i) => ({ path, size: it.imageSizes?.[i] }));
+        for (const file of it.files ?? []) if (file.bytes != null) attachments.push({ path: file.path, bytes: file.bytes });
+        this.rewindAsk = { item: it.id, preview, attachments, busy: false, selected: "cancel" };
+        this.focusInput();
       } catch (e) {
         this.flash(`Rewind: ${message(e)}`, cx);
       }
@@ -2065,22 +2084,37 @@ export default class HerdrChat extends View {
     });
   }
 
+  moveRewind(step, cx) {
+    const ask = this.rewindAsk;
+    if (!ask || ask.busy) return;
+    const files = ask.preview.files;
+    const choices = files?.restorable && files.count ? ["cancel", "files", "chat"] : ["cancel", "chat"];
+    ask.selected = choices[(choices.indexOf(ask.selected) + step + choices.length) % choices.length];
+    this.debug.mark();
+    cx.notify();
+  }
+
   rewindAct(kind, cx) {
     const ask = this.rewindAsk;
     if (!ask || ask.busy) return;
-    if (kind === "cancel") this.rewindAsk = null;
-    else {
+    if (kind === "cancel") {
+      this.rewindAsk = null;
+      this.focusInput();
+    } else {
       ask.busy = true;
       const files = kind === "files";
       cx.spawn(async (cx) => {
         try {
           const r = await this.req("rewind", { item: ask.item, files, ...(files ? { token: ask.preview.files?.token } : {}) }, cx);
           this.composer.set(r?.text ?? "");
-          this.composer.focus();
+          for (const file of ask.attachments) {
+            if (!this.composer.chips.some((chip) => chip.path === file.path)) this.composer.addChip(file.path, file);
+          }
         } catch (e) {
           this.flash(`Rewind: ${message(e)}`, cx);
         }
         this.rewindAsk = null;
+        this.focusInput();
         this.debug.mark();
         cx.notify();
       });
@@ -2423,6 +2457,7 @@ export default class HerdrChat extends View {
     else if (c === "scroll:down") this.timeline.scrollBy(-600);
     else if (c.startsWith("key:")) this.action(`herdrchat_${c.slice(4)}`, cx);
     else if (c.startsWith("drop:")) this.drop(c.slice(5).split(","), cx);
+    else if (c.startsWith("focus-work:")) this.workFocus.get(c.slice(11))?.focus();
     else if (c.startsWith("hover:")) this.setHover(c.slice(6) || this.hover, Boolean(c.slice(6)), cx);
     else if (c.startsWith("svghover:")) this.setSvgHover(c.slice(9) || this.svgHover, Boolean(c.slice(9)), cx);
     else if (c === "clear") this.composer.clear();
@@ -2729,8 +2764,9 @@ export default class HerdrChat extends View {
       closedBy: this.closedBy ?? null, footerTier: this.footerTier ?? null, footerStatuses: this.footerStatuses ?? null, bottomH: this.bottomH ?? null, queueLabels: queueLabels(s).map((x) => x[0]), byeAt: this.byeAt ?? null,
       handoff: this.handoff, transcript: this.transcript, hostHandoff: s.handoff ?? null, conflict: s.conflict ?? null,
       media: this.media.dump(), find: this.find.dump(), reply: this.quotes.reply, quotes: this.quotes.chips(this.composer).map((x) => this.quotes.cited.get(x.token.id)),
+      focusedWork: this.workOrder.find((id) => this.workFocus.get(id)?.is_focused()) ?? null,
       confirmClose: Boolean(this.confirmClose), hover: this.hover ?? null,
-      rewindAsk: this.rewindAsk ? { item: this.rewindAsk.item, busy: this.rewindAsk.busy, conversation: this.rewindAsk.preview?.conversation, files: this.rewindAsk.preview?.files?.count ?? null } : null,
+      rewindAsk: this.rewindAsk ? { modal: this.modalFocus.is_focused(), selected: this.rewindAsk.selected, item: this.rewindAsk.item, busy: this.rewindAsk.busy, conversation: this.rewindAsk.preview?.conversation, files: this.rewindAsk.preview?.files?.count ?? null } : null,
       checkpoints: s.checkpoints ?? null,
       placeFrom: this.placeFrom, placeError: this.placeError ?? null, healed: this.healed ?? 0,
       hostHidden: this.hide?.hidden ?? null, hostNodePane: this.hide?.pane ?? null, hostNodeTab: this.hide?.tab ?? null, hideWrites: this.hide?.writes.length ?? 0, hideWaits: this.hide?.waits ?? 0, hidePhased: this.phased ?? 0, hideUnphased: this.unphased ?? 0,
@@ -2872,8 +2908,38 @@ export default class HerdrChat extends View {
     return Math.min(COL_MAX, this.width || COL_MAX) - 2 * this.pad();
   }
 
+  syncWorkFocus(order, cx) {
+    if (order.length === this.workOrder.length && order.every((id, i) => id === this.workOrder[i])) return;
+    this.workOrder = order;
+    // GPUI forbids allocating focus handles during render. Only retain the rows the timeline drew.
+    cx.spawn(async (cx) => {
+      await cx.sleep(1);
+      if (order !== this.workOrder) return;
+      const visible = new Set(order);
+      for (const [id, handle] of this.workFocus) {
+        if (visible.has(id)) continue;
+        handle.release();
+        this.workFocus.delete(id);
+      }
+      for (const id of order) if (!this.workFocus.has(id)) this.workFocus.set(id, cx.focus_handle());
+      cx.notify();
+    });
+  }
+
+  workKey(id, action, cx) {
+    if (this.modalOpen()) return;
+    if (action === "toggle") return this.toggle(id, cx);
+    const offset = action === "prev" ? -1 : 1;
+    const next = this.workOrder[this.workOrder.indexOf(id) + offset];
+    if (action === "leave" || !next) this.focusInput();
+    else this.workFocus.get(next)?.focus();
+    this.debug.mark();
+    cx.notify();
+  }
+
   ctx(t) {
     return {
+      workFocus: this.workFocus, workOrder: [], workKey: (id, action, cx) => this.workKey(id, action, cx),
       t, mono: monoFont(), expanded: this.expanded, full: this.full, cwd: this.cwd, colW: this.colW(), now: Date.now(),
       codeBg: t.background, line: alpha(t.border, 0.7), hover: this.hover, activity: this.activity(),
       codeView: (key) => this.codeViews.get(key)?.entity ?? null,
@@ -2915,6 +2981,22 @@ export default class HerdrChat extends View {
     let el;
     try {
       el = this.renderChat(cx);
+      if (this.modalOpen()) {
+        const t = theme(), c = this.ctx(t), height = this.heightPt / uiScale();
+        const content = this.rewindAsk
+          ? rewindCard(this.rewindAsk, t, c, (kind, cx) => this.rewindAct(kind, cx), height)
+          : this.bgWork.details(t, c, height);
+        const modal = div().id("chat-backdrop").absolute().top(0).bottom(0).left(0).right(0).p(16)
+          .flex().items_center().justify_center().bg("#00000080").track_focus(this.modalFocus)
+          .key_context(this.rewindAsk ? "HerdrChatRewind" : "HerdrChatBackground")
+          .on_action("herdrchat_modal_close", (_e, cx) => this.rewindAsk ? this.rewindAct("cancel", cx) : this.bgWork.close(cx))
+          .when(Boolean(this.rewindAsk), (e) => e
+            .on_action("herdrchat_rewind_accept", (_e, cx) => this.rewindAct(this.rewindAsk?.selected ?? "cancel", cx))
+            .on_action("herdrchat_rewind_next", (_e, cx) => this.moveRewind(1, cx))
+            .on_action("herdrchat_rewind_prev", (_e, cx) => this.moveRewind(-1, cx)))
+          .child(content);
+        el = div().relative().size_full().child(el).child(blocking(modal));
+      }
     } catch (e) {
       // A render that throws keeps the last frame: say why in the dump (and on screen).
       this.renderError = `${message(e)} ${String(e?.stack ?? "").split("\n").slice(0, 4).join(" | ")}`;
@@ -2972,7 +3054,6 @@ export default class HerdrChat extends View {
     const bottom = v_flex().id("chat-bottom").w_full().gap(8).pb(4)
       .on_size_change((sz, cx) => { if (sz.height !== this.bottomH) { this.bottomH = sz.height; this.debug.mark(); cx.notify(); } })
       .children([this.childApprovals.view(t, c)].filter(Boolean))
-      .when(Boolean(this.rewindAsk) && !working, (e) => e.child(rewindCard(this.rewindAsk, t, c, (k, cx) => this.rewindAct(k, cx))))
       .when(Boolean(s.dialog), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), { ...c, room: this.dialogRoom() })))
       .children([solid(recoveryBanner(this, t), 10, t), solid(widgetTray(this, above, t), 10, t), solid(queueChips(this, s, t), 10, t), planStrip(this, s, t), this.bgWork.view(t, c)].filter(Boolean))
       .children([this.quotes.banner(t, { go: (id, cx) => this.find.bring(id, cx), cancel: (cx) => { this.quotes.reply = null; this.debug.mark(); cx.notify(); } })].filter(Boolean))
@@ -2988,7 +3069,7 @@ export default class HerdrChat extends View {
         if (Math.abs(sz.height - this.heightPt) > 0.5) { this.heightPt = sz.height; cx.notify(); }
         if (Math.abs(sz.width - this.widthPt) > 0.5) { this.widthPt = sz.width; this.sized(this.width); cx.notify(); }
       })
-      .on_drop((e, cx) => this.drop(e.paths ?? [], cx))
+      .on_drop((e, cx) => { if (!this.modalOpen()) this.drop(e.paths ?? [], cx); })
       .children(this.sub ? [this.subBar(t)] : []);
     for (const a of Object.keys(SHORTCUTS)) root = root.on_action(actionName(a), (_e, cx) => this.shortcut(a, cx));
 
@@ -3011,6 +3092,7 @@ export default class HerdrChat extends View {
       thumb: alpha(t.muted, 0.35),
       pad: overlayH + CLEAR,
     });
+    this.syncWorkFocus(c.workOrder, cx);
     const queued = (s.queue?.steering?.length ?? 0) + (s.queue?.followUp?.length ?? 0);
     return this.hud(root
       .child(div().relative().flex_1().min_h(0).flex().flex_col()

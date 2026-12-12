@@ -189,9 +189,10 @@ if want v3 || want claude; then
   fi
   shot v3-6-empty-claude 0.5
   cmd click:chip:thinking
-  expect '[ "$(d "d[\"picker\"][\"items\"] == d[\"capabilities\"][\"thinkingLevels\"] and \"off\" not in d[\"picker\"][\"items\"]")" = true ]' "the effort picker lists Claude's levels ($(d 'd["capabilities"]["thinkingLevels"]'))" 5
+  expect '[ "$(d "d[\"picker\"][\"area\"] == \"effort\" and d[\"picker\"][\"effort\"] == d[\"capabilities\"][\"thinkingLevels\"] and \"off\" not in d[\"picker\"][\"effort\"]")" = true ]' "the effort picker lists Claude's levels ($(d 'd["capabilities"]["thinkingLevels"]'))" 5
   cmd focus; sleep 0.3
-  keys_or "down enter" '[ "$(d "d[\"picker\"]")" = null ]' "key:down;key:enter" "↓ Enter picks the next level (the picker closes)"
+  keys_or "down enter" '[ "$(d "d[\"thinking\"] == d[\"picker\"][\"effort\"][1]")" = true ]' "key:down;key:enter" "↓ Enter applies the next effort level"
+  keys_or esc '[ "$(d "d[\"picker\"]")" = null ]' "key:escape" "Escape closes the model picker"
   expect 'agent_log claude | grep -q "\"apply_flag_settings\""' "apply_flag_settings reached Claude" 8
   cmd click:chip:model
   expect '[ "$(d "d[\"picker\"][\"kind\"]")" = model ] && [ "$(d "len(d[\"picker\"][\"items\"])")" -ge 2 ]' "the model picker lists Claude's models" 10
@@ -199,6 +200,8 @@ if want v3 || want claude; then
   WANT=$(d "d['picker']['items'][1]")
   cmd click:picker:1
   expect 'agent_log claude | grep -q "\"set_model\""' "set_model reached Claude ($WANT)" 8
+  expect '[ "$(d "d[\"model\"]")" = "$WANT" ]' "the selected model is active"
+  keys_or esc '[ "$(d "d[\"picker\"]")" = null ]' "key:escape" "Escape returns to the composer"
 
   step "claude: the prompt shows before the answer starts (the CLI echoes it only then)"
   send_text "slow start please"

@@ -278,6 +278,7 @@ fi
 . "$E2E/flows-onehost.sh"
 . "$E2E/flows-zoom.sh"
 . "$E2E/flows-t3fixes.sh"
+. "$E2E/flows-parity.sh"
 . "$E2E/flows-mdimages.sh"
 . "$E2E/flows-composer.sh"
 . "$E2E/flows-folders.sh"

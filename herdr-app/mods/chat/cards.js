@@ -267,13 +267,32 @@ function workIcon(name, c, color) {
 function shine(el, on) {
   return on ? el.loop("opacity", { from: 0.45, to: 1, period: 1100 }) : el;
 }
-// After the label, its seconds; at the row's end, the chevron, only while
-// pointed at or open (t3code keeps rows to icon and label).
-function chevron(open, c, key) {
-  const shown = open || (key != null && c.hover === key);
-  return h_flex().flex_1().justify_end().child(icon(open ? "chevron-down" : "chevron-right", 12).text_color(c.t.dim).opacity(shown ? 0.7 : 0));
+function workButton(el, id, c) {
+  c.workOrder.push(id);
+  const handle = c.workFocus.get(id);
+  el = el.rounded(6).on_hover((h, cx) => c.setHover(`w:${id}`, h, cx))
+    .on_click((_e, cx) => { handle?.focus(); c.toggle(id, cx); });
+  if (!handle) return el;
+  el = el.track_focus(handle).tab_stop(true).key_context("HerdrChatWork")
+    .focus((s) => s.bg(c.t.hover));
+  for (const action of ["toggle", "leave", "prev", "next"]) {
+    el = el.on_action(`herdrchat_work_${action}`, (_e, cx) => c.workKey(id, action, cx));
+  }
+  return el;
 }
-const hoverRow = (el, key, c) => el.on_hover((h, cx) => c.setHover(key, h, cx));
+
+function workTail(id, ts, c, open) {
+  const active = c.hover === `w:${id}` || c.workFocus.get(id)?.is_focused();
+  let tail = h_flex().flex_1().gap(6).items_center().justify_end();
+  if (active && ts) {
+    const full = absTime(ts);
+    const short = full.slice(0, 10) === absTime(c.now).slice(0, 10) ? full.slice(11, 16) : full.slice(0, 16);
+    tail = tail.child(div().id(`when-${id}`).flex_none().text_size(12).text_color(c.t.dim).tooltip(full).child(short));
+  }
+  if (open != null) tail = tail.child(icon(open ? "chevron-down" : "chevron-right", 12).text_color(c.t.dim).opacity(active || open ? 0.7 : 0));
+  return tail;
+}
+
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 
 // The latest paragraph of a streaming thought as plain text, at most about 4
@@ -286,23 +305,32 @@ function thoughtPreview(text, c) {
   return last.length > max ? last.slice(0, max - 1).replace(/\s+\S*$/, "") + "…" : last;
 }
 
-// A finished run's work, folded into one line (rows.js): "Worked for 22s", or "You stopped after 4s".
+function workTime(total) {
+  if (total < 60) return `${total}s`;
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  const seconds = total % 60;
+  if (!hours) return `${minutes}m ${seconds}s`;
+  if (minutes) return `${hours}h ${minutes}m ${seconds}s`;
+  return seconds ? `${hours}h ${seconds}s` : `${hours}h`;
+}
+
 function fold(r, c) {
   const t = c.t;
-  const time = r.ms != null && r.ms >= 1000 ? duration(r.ms).replace(/\.\d+s$/, "s") : null;
+  const time = r.ms != null && r.ms >= 1000 ? workTime(Math.round(r.ms / 1000)) : null;
   const label = r.stopped ? (time ? `You stopped after ${time}` : "You stopped this response") : time ? `Worked for ${time}` : "Worked";
   // t3code: the divider, then 6 px before what follows (MessagesTimeline.tsx pb-1.5).
   return div().pb(6).child(div().pt(4).pb(8).border_b_1().border_color(alpha(t.border, 0.6))
-    .child(h_flex().id(r.id).h(WORK_H).px(4).gap(4).items_center().cursor_pointer().text_size(14).text_color(t.muted)
-      .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => c.toggle(r.id, cx))
+    .child(workButton(h_flex().id(r.id).h(WORK_H).px(4).gap(4).items_center().cursor_pointer().text_size(14).text_color(t.muted)
+      .hover((s) => s.text_color(t.foreground))
       .child(div().flex_none().child(label))
-      .child(icon(r.open ? "chevron-down" : "chevron-right", 14).flex_none())));
+      .child(icon(r.open ? "chevron-down" : "chevron-right", 14).flex_none()), r.id, c)));
 }
 
 // The active turn's timer, under its message (t3code): no icon, no animation.
 function workingRow(r, c) {
   const t = c.t;
-  const text = r.compacting ? "Compacting…" : r.since != null ? `Working for ${secsSince(r.since, c)}s` : "Working…";
+  const text = r.compacting ? "Compacting…" : r.since != null ? `Working for ${workTime(secsSince(r.since, c))}` : "Working…";
   // t3code: the divider, then 6 px before what follows (MessagesTimeline.tsx pb-1.5).
   return div().pb(6).child(div().pt(4).pb(8).border_b_1().border_color(alpha(t.border, 0.6))
     .child(h_flex().h(WORK_H).px(4).items_center().text_size(14).text_color(t.muted).child(text)));
@@ -325,12 +353,11 @@ export function thinking(it, c) {
         .child(shine(div().flex_none().text_color(t.muted).child("Thinking"), true)));
   }
   return v_flex()
-    .child(hoverRow(h_flex().id(`think-${it.id}`).min_h(ROW_H).gap(6).items_center().cursor_pointer().text_size(14)
-      .on_click((_e, cx) => c.toggle(it.id, cx))
+    .child(workButton(h_flex().id(`think-${it.id}`).min_h(ROW_H).gap(6).items_center().cursor_pointer().text_size(14)
       .child(workIcon("sparkles", c))
       .child(shine(div().min_w(0).truncate().text_color(t.muted).child(label), it.streaming))
       .when(Boolean(it.interrupted && text), (e) => e.child(div().flex_none().text_size(11.5).text_color(t.dim).child("Stopped")))
-      .child(chevron(open, c, Boolean(text) ? `w:${it.id}` : null)), `w:${it.id}`, c))
+      .child(workTail(it.id, it.ts, c, text ? open : null)), it.id, c))
     .when(open && Boolean(text), (e) => e.child(div().ml(30).mb(6).text_size(13).line_height("20px")
       .text_color(t.muted).child(prose(`th-${it.id}`, it.text || " "))));
 }
@@ -390,8 +417,7 @@ export function tool(it, c) {
   const label = running && d.type === "bash" && program(d.command) ? `Running ${program(d.command)}`
     : d.type === "bash" ? oneLine(d.command ?? String(it.title ?? "").replace(/^\$\s*/, "")) || it.name
     : VERB[d.type] && d.path ? `${VERB[d.type]} ${shortPath(d.path, c.cwd)}` : oneLine(it.title) || it.name;
-  const head = hoverRow(h_flex().id(`tool-${it.id}`).min_h(ROW_H).gap(6).items_center().cursor_pointer().text_size(14), `w:${it.id}`, c)
-    .on_click((_e, cx) => c.toggle(it.id, cx))
+  const head = workButton(h_flex().id(`tool-${it.id}`).min_h(ROW_H).gap(6).items_center().cursor_pointer().text_size(14), it.id, c)
     .child(workIcon(TOOL_ICON[d.type] ?? "wrench", c, failed ? alpha(t.ansi1, 0.6) : it.status === "declined" ? alpha(t.blocked, 0.7) : null))
     .child(shine(div().min_w(0).truncate().text_color(failed ? t.ansi1 : t.muted)
       .when(d.type === "bash" && !running, (e) => e.font_family(c.mono).text_size(13)).child(label), running))
@@ -399,7 +425,7 @@ export function tool(it, c) {
       .child(div().text_color(t.ansi2).child(`+${added ?? 0}`)).child(div().text_color(t.ansi1).child(`−${removed ?? 0}`))))
     .when(d.type === "bash" && d.exitCode != null && d.exitCode !== 0, (e) => e.child(div().flex_none().text_size(12).text_color(t.ansi1).child(`exit ${d.exitCode}`)))
     .when(it.status === "declined", (e) => e.child(div().flex_none().text_size(12).text_color(t.blocked).child("Declined")))
-    .child(chevron(open, c, `w:${it.id}`));
+    .child(workTail(it.id, it.ts, c, open));
   let body = null;
   if (open) body = toolBody(it, d, c);
   return v_flex()
@@ -456,11 +482,11 @@ function group(r, c) {
   // step at work (shown while closed) shimmers on its own row.
   const kinds = new Set(r.items.map((x) => (x.kind === "thinking" ? "thinking" : x.detail?.type ?? "generic")));
   const kindIcon = kinds.size === 1 ? ([...kinds][0] === "thinking" ? "sparkles" : TOOL_ICON[[...kinds][0]] ?? "wrench") : "wrench";
-  const head = h_flex().id(`grp-${r.id}`).h(ROW_H).gap(6).items_center().cursor_pointer()
-    .text_size(14).text_color(t.muted).hover((x) => x.text_color(t.foreground))
-    .on_click((_e, cx) => c.toggle(r.id, cx))
+  const head = workButton(h_flex().id(`grp-${r.id}`).h(ROW_H).gap(6).items_center().cursor_pointer()
+    .text_size(14).text_color(t.muted).hover((x) => x.text_color(t.foreground)), r.id, c)
     .child(workIcon(kindIcon, c, s.failed ? alpha(t.ansi1, 0.6) : null))
-    .child(div().flex_1().min_w(0).truncate().child(s.text));
+    .child(div().min_w(0).truncate().child(s.text))
+    .child(workTail(r.id, r.items[0]?.ts, c));
   // Opening and closing animate the cards' height (main.js `groupAnim`):
   // an explicit height that changes once, with a native transition.
   const anim = c.groupAnim(r.id);
@@ -509,36 +535,34 @@ function custom(it, c) {
       .child(div().text_size(13.5).child(TextView.markdown(`cu-${it.id}`, it.text || " ").selectable(true))));
 }
 
-// A subagent (ToolDetail "agent"): its description, then the steps its run
-// produced (items with `parent` = this card), folded to "N steps" until opened.
 function agentCard(it, d, c) {
   const t = c.t;
   const kids = (c.children?.get(it.id) ?? []).filter((k) => k.kind !== "assistant" || k.text?.trim());
   const open = c.expanded.has(`kids:${it.id}`);
   const live = open ? [] : cardLive(it, c.children);
-  const head = h_flex().id(`agent-${it.id}`).h(34).px(10).gap(8).items_center().cursor_pointer()
-    .hover((s) => s.bg(t.hover)).on_click((_e, cx) => c.toggle(`kids:${it.id}`, cx))
-    .child(icon("bot", 13).text_color(t.dim))
-    .child(div().flex_none().text_size(12.5).text_color(t.muted).child("Agent"))
-    .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(plainLine(d.description) || it.title || it.name))
+  const head = workButton(h_flex().id(`agent-${it.id}`).min_h(ROW_H).gap(6).items_center().cursor_pointer()
+    .text_size(14).text_color(t.muted).hover((s) => s.text_color(t.foreground)), `kids:${it.id}`, c)
+    .child(workIcon("bot", c))
+    .child(div().flex_none().child("Agent"))
+    .child(div().min_w(0).truncate().child(plainLine(d.description) || it.title || it.name))
     .when(Boolean(d.agentType), (e) => e.child(chip(d.agentType, t.muted, t)))
     .child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.dim)
-      .child(plural(kids.length, "step")).child(icon(open ? "chevron-down" : "chevron-right", 11)))
+      .child(plural(kids.length, "step")))
     .when(it.durationMs != null && it.durationMs >= 100, (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(it.durationMs))))
-    .child(statusIcon(it.status, t));
+    .child(statusIcon(it.status, t))
+    .child(workTail(`kids:${it.id}`, it.ts, c, open));
   let body = null;
   if (open && kids.length) {
-    body = v_flex().border_t_1().border_color(c.line).pl(12).pr(8).py(8).gap(6)
+    body = v_flex().ml(12).border_l_1().border_color(c.line).pl(12).py(4).gap(6)
       .children(kids.map((k) => (k.kind === "tool" ? tool(k, c) : k.kind === "thinking" ? thinking(k, c)
         : k.kind === "assistant" ? div().px(2).text_size(13.5).line_height("20px").child(blocks(k, c)) : item(k, c))));
   } else if (live.length) {
-    body = v_flex().border_t_1().border_color(c.line).px(10).py(6).gap(4).children(live.map((k) => liveRow(k, c)));
+    body = v_flex().ml(12).border_l_1().border_color(c.line).pl(12).py(4).gap(4).children(live.map((k) => liveRow(k, c)));
   }
-  return v_flex().rounded(10).overflow_hidden().border_1().border_color(it.status === "error" ? alpha(t.ansi1, 0.45) : t.border).bg(t.surface)
+  return v_flex()
     .child(head).children(body ? [body] : []);
 }
 
-// A step at work inside a folded agent card: a tool's title, or a thinking's seconds.
 function liveRow(k, c) {
   const t = c.t;
   const row = h_flex().gap(8).items_center().text_size(12).text_color(t.dim).loop("opacity", { from: 0.45, to: 1, period: 1100 });

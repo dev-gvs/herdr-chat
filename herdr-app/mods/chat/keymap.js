@@ -36,6 +36,11 @@ function install(cx) {
   bindCodeKeys(cx);
   bindFindKeys(cx);
   cx.bind_keys(modelPickerBindings());
+  cx.bind_keys(Object.entries({ enter: "toggle", space: "toggle", escape: "leave", up: "prev", down: "next", tab: "next", "shift-tab": "prev" })
+    .map(([keystroke, action]) => ({ keystroke, action: `herdrchat_work_${action}`, context: "HerdrChatWork" })));
+  cx.bind_keys(["HerdrChatBackground", "HerdrChatRewind"].map((context) => ({ keystroke: "escape", action: "herdrchat_modal_close", context })));
+  cx.bind_keys(Object.entries({ enter: "accept", tab: "next", "shift-tab": "prev", left: "prev", right: "next" })
+    .map(([keystroke, action]) => ({ keystroke, action: `herdrchat_rewind_${action}`, context: "HerdrChatRewind" })));
 }
 
 // Each watching chat sees the write; the installs are no chat's, so one that

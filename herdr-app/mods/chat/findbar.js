@@ -153,7 +153,7 @@ export class FindBar {
   // The find shortcut: opens the bar, or refocuses it; its text is selected so typing replaces it.
   show(cx) {
     if (!this.input) {
-      this.input = InputState.new({ placeholder: "Find in chat" });
+      this.input = InputState.new({ placeholder: "Find in thread" });
       this.input.on("change", (_e, cx) => {
         const v = this.input.value();
         if (v.length > MAX_QUERY) return this.input.set_value(v.slice(0, MAX_QUERY));
