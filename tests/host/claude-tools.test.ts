@@ -66,7 +66,9 @@ test("claude: bash (exit codes, live output), read, edit, write, web, MCP and su
     assert.equal(edit.detail.type, "edit");
     assert.match(edit.detail.diff, /^@@ -1,1 \+1,1 @@$/m, "the real hunk from structuredPatch");
     assert.ok(edit.detail.diffLines.some((l: any) => l.kind === "del") && edit.detail.diffLines.some((l: any) => l.kind === "add"), "a rendered diff");
-    assert.deepEqual(by(/^Write/).detail, { type: "write", path: "/w/NOTES.md", bytes: 8 });
+    const write = by(/^Write/).detail;
+    assert.deepEqual({ type: write.type, path: write.path, bytes: write.bytes, added: write.added }, { type: "write", path: "/w/NOTES.md", bytes: 8, added: 1 });
+    assert.match(write.diff, /^\+# Notes$/m);
     assert.deepEqual(by(/Search the web/).detail, { type: "web", tool: "search", query: "pelican pouch volume" });
     assert.deepEqual(by(/^Fetch/).detail, { type: "web", tool: "fetch", url: "https://en.wikipedia.org/wiki/Pelican" });
     assert.deepEqual(by(/^mcp/).detail, { type: "generic", server: "figma", tool: "get_file" });

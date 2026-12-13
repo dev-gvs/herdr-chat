@@ -211,6 +211,9 @@ test("empty-state starting banner renders as an absolute overlay so the centered
     widthPt: 1000,
     heightPt: 800,
     chipPopover: { view: () => null },
+    fileMenu: { view: () => null },
+    announcer: { detailText: "", statusText: "" },
+    timeline: { viewH: 800 },
     selection: { root: null },
     expanded: new Set(),
     full: new Map(),
@@ -242,9 +245,10 @@ test("empty-state starting banner renders as an absolute overlay so the centered
   });
 
   const tree = chat.renderChat({});
-  // Root has only the relative empty wrapper (no in-flow banner sibling before it).
-  assert.equal(tree._children.length, 1, "no in-flow banner pushing the centered empty wrapper down");
-  const wrapper = tree._children[0];
+  // Root has only the relative empty wrapper in flow (no banner sibling before it).
+  const inFlow = tree._children.filter((n) => !n._absolute);
+  assert.equal(inFlow.length, 1, "no in-flow banner pushing the centered empty wrapper down");
+  const wrapper = inFlow[0];
   assert.equal(wrapper._children.length, 2, "empty wrapper holds centered content + absolute banner overlay");
   assert.equal(wrapper._children[0]._absolute, false, "centered empty content is in-flow");
   assert.equal(wrapper._children[1]._absolute, true, "starting banner overlays the top of the empty pane");

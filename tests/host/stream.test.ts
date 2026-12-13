@@ -36,7 +36,9 @@ test("multi-tool turn: every tool kind, in order, with the details a user sees",
     assert.deepEqual(byId.call_read.detail, { type: "read", path: "README.md", offset: 10, limit: 31 });
     assert.equal(byId.call_edit.title, "Edit README.md");
     assert.match(byId.call_edit.detail.diff, /^-Line eleven\n\+Line 11$/m);
-    assert.deepEqual(byId.call_write.detail, { type: "write", path: "NOTES.md", bytes: 17 });
+    const write = byId.call_write.detail;
+    assert.deepEqual({ type: write.type, path: write.path, bytes: write.bytes, added: write.added }, { type: "write", path: "NOTES.md", bytes: 17, added: 2 });
+    assert.match(write.diff, /^\+more notes$/m);
     assert.equal(byId.call_grep.title, "Grep TODO in src");
     assert.equal(byId.call_mcp.title, "mcp figma · get_file");
     assert.deepEqual(byId.call_mcp.detail, { type: "generic", server: "figma", tool: "get_file" });

@@ -3897,8 +3897,8 @@ export default class HerdrChat extends View {
     const fmenu = this.fileMenu.view(theme());
     if (fmenu) el = el.relative().child(fmenu);
     // Two polite live regions (detail + status), avoiding role="status" per Orca compatibility.
-    const a11yDetail = withA11y(div().id("a11y-live-detail").w(0).h(0).overflow_hidden(), { role: "region", live: "polite", label: this.announcer.detailText });
-    const a11yStatus = withA11y(div().id("a11y-live-status").w(0).h(0).overflow_hidden(), { role: "region", live: "polite", label: this.announcer.statusText });
+    const a11yDetail = withA11y(div().id("a11y-live-detail").absolute().w(0).h(0).overflow_hidden(), { role: "region", live: "polite", label: this.announcer.detailText });
+    const a11yStatus = withA11y(div().id("a11y-live-status").absolute().w(0).h(0).overflow_hidden(), { role: "region", live: "polite", label: this.announcer.statusText });
     el = el.child(a11yDetail).child(a11yStatus);
     return this.debug?.fps ? el.relative().child(fps_monitor()) : el;
   }

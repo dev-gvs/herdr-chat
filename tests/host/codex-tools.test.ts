@@ -65,7 +65,7 @@ test("codex: every tool kind in one turn, with the details a user sees", async (
     assert.equal(image.images.length, 1);
     assert.ok(existsSync(image.images[0]));
     // The subagent: its card, its own items nested under it, the wait card's answer.
-    assert.deepEqual(spawn.detail, { type: "agent", description: "Reply with the digit 4 only." });
+    assert.deepEqual(spawn.detail, { type: "agent", description: "Reply with the digit 4 only.", model: "gpt-5.6-luna" });
     const nested = c.items.filter((i) => i.parent === spawn.id);
     assert.deepEqual(nested.map((i) => i.kind), ["user", "thinking", "tool", "assistant"]);
     assert.equal(nested[0].text, "Reply with the digit 4 only.");
