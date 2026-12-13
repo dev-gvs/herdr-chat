@@ -616,11 +616,14 @@ EOF
   type_text "nope a slow rejection"; BYCMD_NEXT=
   press enter '[ "$(d "d[\"composer\"][\"text\"]")" = "" ]'
   expect '[ "$(d "[i[\"text\"] for i in d[\"items\"] if i[\"kind\"]==\"user\"]")" = "[\"nope a slow rejection\"]" ]' "it is on the timeline while Pi decides" 5
-  type_text "half typed"; BYCMD_NEXT=
+  cmd "type:half typed"; cmd click:send
+  expect '[ "$(d "d[\"sendNotice\"][\"title\"]")" = "Still sending your previous message." ]' "second send waits without clearing the new draft" 3
+  shot reject-busy 0.1
   BOTH=$(printf 'half typed\n\nnope a slow rejection')
   expect '[ "$(d "d[\"composer\"][\"text\"]")" = "$BOTH" ]' "the rejected text comes back after what was typed, not over it" 10
   expect '[ "$(host | python3 -c "import json,sys; print(json.load(sys.stdin)[\"state\"][\"editorText\"])")" = None ]' "and acknowledged (the host cleared editorText)" 10
   [ "$(d "[i['text'] for i in d['items'] if i['kind']=='user']")" = "[]" ] && ok "no user message on the timeline" || fail "user items: $(d "[i['text'] for i in d['items'] if i['kind']=='user']")"
+  expect '[ "$(d "d[\"sendNotice\"][\"title\"]")" = "Draft changed while preparing this message. Review it and send again." ]' "review both drafts before sending" 3
   shot reject-2-late 0.3
 fi
 

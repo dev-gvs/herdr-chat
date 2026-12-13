@@ -155,6 +155,8 @@ export default class HerdrChat extends View {
     this.handoff = null;
     this.transcript = false;
     this.flashText = null;
+    this.sending = false;
+    this.sendNotice = null;
     this.ops = [];
     this.logLines = [];
     this.loadingOlder = false;
@@ -535,6 +537,7 @@ export default class HerdrChat extends View {
       changed = true;
       if (k.startsWith("code:")) this.setCodeProps(k.slice(5), null, cx);
     }
+    if (this.sendNotice && Date.now() - this.sendNotice.at > 6000) { this.sendNotice = null; this.debug.mark(); changed = true; }
     if (this.flashText && Date.now() - this.flashText.at > 6000) { this.flashText = null; changed = true; }
     if (this.confirmClose && Date.now() - this.confirmClose > 10000) { this.confirmClose = null; changed = true; }
     if (this.store.state.dialog?.timeoutAt) changed = true;
@@ -970,6 +973,7 @@ export default class HerdrChat extends View {
       // The host piles up text until it is acknowledged: only what this view hasn't added yet goes in.
       const added = this.editorAcked && s.editorText.startsWith(`${this.editorAcked}\n\n`) ? s.editorText.slice(this.editorAcked.length + 2) : s.editorText;
       this.editorAcked = s.editorText;
+      if (this.composer.value.trim() || this.composer.chips.length) this.reviewDraft(cx);
       this.toComposer(added);
       this.req("ack_editor_text", {}, cx);
     } else if (s.editorText == null) this.editorAcked = null;
@@ -1024,9 +1028,20 @@ export default class HerdrChat extends View {
   // never over it.
   toComposer(text, images = []) {
     const now = this.composer.value.replace(/\s+$/, "");
-    if (text) this.composer.set(now.trim() ? `${now}\n\n${text}` : text);
+    if (text && (this.composer.tokens().length || /<herdr_context\b|<assistant_citations\b/.test(text))) this.quotes.append(this.composer, text);
+    else if (text) this.composer.set(now.trim() ? `${now}\n\n${text}` : text);
     for (const im of images) this.composer.addChip(im.path, { size: im.size ?? null });
     this.composer.focus();
+  }
+
+  sendWarning(title, detail, cx) {
+    this.sendNotice = { title, detail, at: Date.now() };
+    this.debug.mark();
+    cx.notify();
+  }
+
+  reviewDraft(cx) {
+    this.sendWarning("Draft changed while preparing this message. Review it and send again.", "", cx);
   }
 
   // `mode`: "auto" (Enter: steers while the agent works) or "followUp" (Alt+Enter: after this run).
@@ -1039,6 +1054,7 @@ export default class HerdrChat extends View {
     const text = this.composer.message().replace(/\s+$/, "");
     const images = draft.images.map((c) => c.path);
     if (!text.trim() && !images.length) return;
+    if (this.sending) return this.sendWarning("Still sending your previous message.", "Send again once it goes through or fails.", cx);
     if (editing?.id && this.composer.chips.some(ch => ch.pending)) return this.flash("Wait for the attachment to finish", cx);
     if (editing?.id) return this.finishRevision(cx, "save", this.quotes.wrap(text, this.composer), images);
     this.editingQueued = null;
@@ -1079,6 +1095,13 @@ export default class HerdrChat extends View {
         return;
       }
     }
+    if (this.conn.status !== "connected") {
+      this.editingQueued = editing;
+      return this.sendWarning("Not connected: message not sent", "Reconnecting to the environment. Try again once it is connected.", cx);
+    }
+    this.sendNotice = null;
+    this.sending = true;
+    const recovery = this.quotes.wrap(draft.text, this.composer);
     const sent = this.quotes.wrap(text, this.composer);
     this.quotes.clear();
     this.composer.clear();
@@ -1093,9 +1116,15 @@ export default class HerdrChat extends View {
       try {
         await this.req("send", { text: sent, ...(images.length ? { images } : {}), mode, ...(decline ? { decline: true } : {}) }, cx, { timeout: sendTimeout });
       } catch (e) {
-        this.toComposer(draft.text, draft.images);
+        const changed = Boolean(this.composer.value.trim() || this.composer.chips.length);
+        this.toComposer(recovery, draft.images);
         this.editingQueued ??= editing;
-        this.flash(`send: ${message(e)}${e instanceof NotTaken ? "" : " (it may have been sent)"}`, cx);
+        const error = `send: ${message(e)}${e instanceof NotTaken ? "" : " (it may have been sent)"}`;
+        if (changed) this.sendWarning("Draft changed while preparing this message. Review it and send again.", error, cx);
+        else this.flash(error, cx);
+      } finally {
+        this.sending = false;
+        this.debug.mark();
       }
       cx.notify();
     });
@@ -3113,6 +3142,7 @@ export default class HerdrChat extends View {
       hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
       expanded: [...this.expanded], full: [...this.full.keys()], folds: rows.filter((r) => r.kind === "fold").map((r) => ({ id: r.id, ms: r.ms, stopped: r.stopped === true })),
       sticky: this.timeline.sticky, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, visibleH: Math.round(this.timeline.viewH - (this.timeline.pad ?? 0)), pad: Math.round(this.timeline.pad ?? 0), scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
+      sending: this.sending, sendNotice: this.sendNotice,
       composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null },
       menu: m ? { kind: m.kind, query: m.query, start: m.start ?? null, sel: m.sel, top: m.top ?? 0, count: m.items.length,
         items: m.items.slice(0, 12).map((x) => (typeof x === "string" ? x : x.name ?? x.label)) } : null,
@@ -3441,6 +3471,9 @@ export default class HerdrChat extends View {
       .when(Boolean(s.dialog), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), { ...c, room: this.dialogRoom() })))
       .children([solid(recoveryBanner(this, t), 10, t), solid(widgetTray(this, above, t), 10, t), solid(queueChips(this, s, t), 10, t), planStrip(this, s, t), this.bgWork.view(t, c)].filter(Boolean))
       .children([this.quotes.banner(t, { go: (id, cx) => this.find.bring(id, cx), cancel: (cx) => { this.quotes.reply = null; this.debug.mark(); cx.notify(); } })].filter(Boolean))
+      .when(Boolean(this.sendNotice), e => e.child(v_flex().w_full().rounded(10).p(12).gap(4).bg(t.raised).text_size(13)
+        .child(div().font_medium().child(this.sendNotice.title))
+        .when(Boolean(this.sendNotice.detail), b => b.child(div().text_color(t.muted).child(this.sendNotice.detail)))))
       .child(composer)
       .children([solid(widgetTray(this, below, t), 10, t)].filter(Boolean))
       // A flash message and the branch, under the card. It has the page's color when there's
