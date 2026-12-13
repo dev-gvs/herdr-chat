@@ -30,7 +30,7 @@ export type ToolDetail =
   | { type: "write"; path: string; bytes?: number }
   | { type: "search"; tool: string; query?: string; path?: string }
   | { type: "web"; tool: "fetch" | "search"; url?: string; query?: string }
-  | { type: "agent"; description: string; agentType?: string }
+  | { type: "agent"; description: string; agentType?: string; model?: string }
   | { type: "generic"; server?: string; tool: string };
 
 /** Every item may carry `parent`: the id of the tool item (a subagent) whose run produced it. */

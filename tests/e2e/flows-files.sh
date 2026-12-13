@@ -93,3 +93,22 @@ if want anchor; then
   expect '[ "$(d "d[\"sticky\"]")" = true ]' "Scroll to end re-sticks" 5
   expect no_mod_errors "no mod errors" 3
 fi
+
+if want related; then
+  step "related: subagent preview row and Related threads popover"
+  CHAT=$(open_chat_p related claude files)
+  ready
+  send_text "delegate audit"
+  expect '[ "$(phase)" = idle ] && [ "$(d "len(d[\"related\"][\"agents\"])")" = 1 ]' "subagent tracked in related model" 15
+  expect '[ "$(d "d[\"related\"][\"agents\"][0][\"model\"]")" = haiku ] && [ "$(d "\"OAuth\" in d[\"related\"][\"agents\"][0][\"preview\"]")" = true ]' "subagent model and result preview captured" 5
+  for f in $(d "' '.join(r['id'] for r in d['rows'] if r['kind'] in ('fold','group'))"); do cmd "toggle:$f"; done
+  sleep 0.3
+  for g in $(d "' '.join(r['id'] for r in d['rows'] if r['kind']=='group')"); do cmd "toggle:$g"; done
+  shot related-1-subagent-row 0.5
+  cmd click:related
+  expect '[ "$(d "d[\"related\"][\"open\"]")" = true ]' "Related threads popover opens" 5
+  shot related-2-popover 0.5
+  cmd click:related
+  expect '[ "$(d "d[\"related\"][\"open\"]")" = false ]' "Related threads popover closes" 5
+  expect no_mod_errors "no mod errors" 3
+fi

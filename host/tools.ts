@@ -176,7 +176,11 @@ export function presentTool(map: ToolMap, name: string, args: unknown, cwd: stri
     case "agent": {
       const description = str(a.description) ?? str(a.prompt) ?? "";
       const agentType = str(a.subagent_type) ?? str(a.agentType);
-      return { title: `Agent ${firstLine(description, 80)}`.trim(), detail: { type: "agent", description, ...(agentType ? { agentType } : {}) } };
+      const model = str(a.model);
+      return {
+        title: `Agent ${firstLine(description, 80)}`.trim(),
+        detail: { type: "agent", description, ...(agentType ? { agentType } : {}), ...(model ? { model } : {}) },
+      };
     }
     case "mcp":
       break;

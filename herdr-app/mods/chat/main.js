@@ -71,6 +71,7 @@ import { Quotes, citationOf, parseSent, partText, sideDraft } from "./quote.js";
 import { SelectionBar, canSelect } from "./selection.js";
 import { Minimap } from "./minimap.js";
 import { detailsChip, detailsModel, rememberSideChat, toggleSection } from "./details.js";
+import { relatedChip, relatedModel } from "./related.js";
 import { Stash, typedChar } from "./stash.js";
 import { BackgroundWork, presentBackground } from "./background.js";
 import { shellChip, shellCommandOf } from "./shell.js";
@@ -2484,7 +2485,7 @@ export default class HerdrChat extends View {
     if (what.startsWith("agent:")) {
       close();
       const id = what.slice(6);
-      this.timeline.reveal(id);
+      this.find.reveal(id, 0);
       this.debug.mark();
       return cx.notify();
     }
@@ -2713,6 +2714,7 @@ export default class HerdrChat extends View {
         return this.flash(`Copied ${what}`, cx);
       }
       case "details": return this.setDetailsOpen(!this.detailsOpen, cx);
+      case "related": return this.setRelatedOpen(!this.relatedOpen, cx);
       case "status:toggle-hidden": this.showHidden = !this.showHidden; break;
       case "plan": this.planOpen = !this.planOpen; break;
       case "bg:details": case "bg:stop": return this.bgWork.control(what, cx);
@@ -3193,21 +3195,35 @@ export default class HerdrChat extends View {
   }
 
   // The bar on top of a sub-agent's chat, as the peek mod draws it: who, how it's doing, from whom.
+  setRelatedOpen(on, cx) {
+    this.relatedOpen = Boolean(on);
+    if (this.relatedOpen) this.detailsOpen = false;
+    this.debug.mark();
+    cx.notify();
+  }
+
   subBar(t) {
     const k = this.subTerm();
     const st = this.subStatus();
+    const s = this.store.state;
     const parent = k?.parent ? terminals().find((p) => p.address === k.parent) : null;
-    const words = { working: "working", blocked: "needs you", done: "finished", idle: "idle", error: "error" };
+    const parentChat = parent?.labels?.["herdr-chat.chat"] ?? null;
+    const words = { working: "Working", blocked: "Needs input", done: "Finished", idle: "Idle", error: "Failed" };
     const color = st === "error" ? t.ansi1 : t[st] ?? t.dim;
     const button = (id, label, what) => div().id(id).flex_none().px(8).py(2).rounded(5).text_color(t.muted).cursor_pointer()
       .hover((x) => x.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.control(what, cx)).child(label);
     const ended = k?.state !== "live";
+    const modelLabel = s.model?.name || s.model?.id || null;
+    const effort = s.thinking && s.thinking !== "off" ? s.thinking[0].toUpperCase() + s.thinking.slice(1) : null;
+    const provider = s.provider ?? this.provider ?? null;
     return h_flex().id("sub-bar").flex_none().h(34).w_full().px(12).gap(8).items_center().bg(t.surface).border_b_1().border_color(t.border).text_size(12)
-      .child(st === "working" && !ended ? spinner(11) : div().w(12).flex_none().text_color(color).child(ended ? "·" : st === "idle" ? "○" : "●"))
+      .child(provider ? providerIcon(provider, 15) : (st === "working" && !ended ? spinner(11) : div().w(12).flex_none().text_color(color).child(ended ? "·" : "●")))
       .child(div().truncate().font_semibold().text_color(t.foreground).child(k?.name || k?.template || this.displayName()))
-      .child(div().flex_none().text_color(ended ? t.dim : color).child(ended ? "ended" : words[st] ?? st ?? ""))
-      .when(Boolean(parent), (e) => e.child(div().truncate().text_color(t.dim).child(`from ${parent.name || parent.address}`)))
+      .when(Boolean(modelLabel), (e) => e.child(div().flex_none().text_size(11.5).text_color(t.muted).child(effort ? `${modelLabel} · ${effort}` : modelLabel)))
+      .child(div().flex_none().text_color(ended ? t.dim : color).child(ended ? "Ended" : words[st] ?? st ?? ""))
       .child(div().flex_1())
+      .child(div().flex_none().text_size(11.5).text_color(t.dim).child("Runs on its own"))
+      .when(Boolean(parentChat), (e) => e.child(button("sub-parent", "↖ Open parent", "details:parent")))
       .when(this.peekMode && !ended, (e) => e.child(button("sub-tab", "↗ Open as tab", "peek:tab")))
       .when(this.peekMode, (e) => e.child(button("sub-close", "✕", "peek:close")));
   }
@@ -3268,7 +3284,7 @@ export default class HerdrChat extends View {
       picker: this.picker ? pickerDump(this.picker) : null,
       closedBy: this.closedBy ?? null, footerTier: this.footerTier ?? null, footerStatuses: this.footerStatuses ?? null, bottomH: this.bottomH ?? null, queueLabels: queueLabels(s).map((x) => x[0]), byeAt: this.byeAt ?? null,
       handoff: this.handoff, transcript: this.transcript, hostHandoff: s.handoff ?? null, conflict: s.conflict ?? null,
-      media: this.media.dump(), fileMenu: this.fileMenu.dump(), lastLink: this.lastLink ?? null, find: this.find.dump(), reply: this.quotes.reply, htmlPreview: this.lastPreview ?? null, details: this.detailsOpen ? { open: true, choosing: Boolean(this.detailsChoosing), shown: this.detailsShown ?? null } : { open: false, model: detailsModel(this) }, selection: this.selection.dump(), stash: this.stash.dump(), minimap: this.minimap.dump(), sideChat: this.lastSideChat ?? null,
+      media: this.media.dump(), fileMenu: this.fileMenu.dump(), lastLink: this.lastLink ?? null, find: this.find.dump(), reply: this.quotes.reply, htmlPreview: this.lastPreview ?? null, details: this.detailsOpen ? { open: true, choosing: Boolean(this.detailsChoosing), shown: this.detailsShown ?? null } : { open: false, model: detailsModel(this) }, related: { open: Boolean(this.relatedOpen), ...relatedModel(this) }, selection: this.selection.dump(), stash: this.stash.dump(), minimap: this.minimap.dump(), sideChat: this.lastSideChat ?? null,
       // Where rows are (layout px from the timeline's top) and the chat is (window px): the e2e's pointer drags.
       layoutAt: { root: this.selection.root, scale: uiScale(), colLeft: this.colLeft(), top: this.timeline.top, viewH: this.timeline.viewH, total: this.timeline.total,
         rows: (this.timeline.laid?.items ?? []).map((r, i) => ({ id: r.id, y: this.timeline.laid.offs[i], h: this.timeline.h(r) })).slice(-30) }, quotes: this.quotes.chips(this.composer).map((x) => this.quotes.cited.get(x.token.id)),
@@ -3475,7 +3491,8 @@ export default class HerdrChat extends View {
       setSvgHover: (key, on, cx) => this.setSvgHover(key, on, cx), groupOpen: (id) => this.groups.get(id),
       groupAnim: (id) => this.groupAnims.get(id) ?? null, groupMeasured: (id, h, cx) => this.groupMeasured(id, h, cx),
       modelName: (m) => this.modelName(m), showCost: this.caps()?.cost !== false, planCards: this.planCards,
-      mcpCards: this.mcpCards, mcpSignIn: this.caps()?.mcpSignIn === true, agentName: this.providerName(),
+      mcpCards: this.mcpCards, mcpSignIn: this.caps()?.mcpSignIn === true, agentName: this.providerName(), provider: this.store.state.provider ?? this.provider ?? null,
+      childNeedsApproval: (it) => this.childApprovals?.pending?.some?.((p) => p.title && it.title?.includes(p.title)),
       children: this.children, color: (fg) => (fg?.startsWith("#") ? fg : theme()[fg] ?? null),
       find: (id) => this.find.marker(id), goTo: (id, cx) => this.find.bring(id, cx),
       promptLink: this.sub ? null : (it, cx) => this.copyPromptLink(it, cx),
@@ -3606,7 +3623,7 @@ export default class HerdrChat extends View {
           .tooltip("Attach this conversation to the parent’s next message")
           .on_click((_e, cx) => this.returnToParent(cx))
           .child(icon(props().fork ? "git-branch" : "plus", 12)).child(props().fork ? "Merge back" : "Add to chat")))
-        .children([this.sub ? null : detailsChip(this, t), branchChip(this, t, { width: this.colW() })].filter(Boolean)));
+        .children([this.sub ? null : relatedChip(this, t), this.sub ? null : detailsChip(this, t), branchChip(this, t, { width: this.colW() })].filter(Boolean)));
     let root = this.corners(v_flex().id("herdr-chat").key_context("HerdrChat").size_full().min_h(0).bg(t.background)).text_color(t.foreground).text_size(13)
       .on_size_change((sz, cx) => {
         if (Math.abs(sz.height - this.heightPt) > 0.5) { this.heightPt = sz.height; cx.notify(); }

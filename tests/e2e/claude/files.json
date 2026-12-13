@@ -11,6 +11,14 @@
     { "tool": "Edit", "ask": false, "input": { "file_path": "README.md", "old_string": "# Fake project", "new_string": "# Fake project\n\nNow changed." }, "result": { "content": "The file has been updated." } },
     { "text": "Changed four files." }
    ]
+  },
+  {
+   "match": "delegate",
+   "once": false,
+   "steps": [
+    { "tool": "Task", "ask": false, "input": { "description": "Audit authentication flow", "subagent_type": "Explore", "model": "haiku" }, "result": { "content": "Found 3 OAuth entry points in src/auth.ts and verified PKCE handling." } },
+    { "text": "Audit complete." }
+   ]
   }
  ]
 }
