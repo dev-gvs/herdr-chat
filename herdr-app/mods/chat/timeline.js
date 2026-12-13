@@ -22,6 +22,7 @@ import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 
 const OVERSCAN = 400;
+export const TURN_ANCHOR_OFFSET = 24; // T3 Code's CHAT_TIMELINE_ANCHOR_OFFSET
 const EST = { user: 80, assistant: 120, thinking: 34, tool: 44, notice: 32, custom: 56, group: 40, footer: 32, activity: 38, switch: 34, proposed_plan: 200, mcp_sign_in: 120 };
 
 export class Timeline {
@@ -34,15 +35,22 @@ export class Timeline {
     this.sticky = true;
     this.top = 0;
     this.total = 0;
+    this.contentTotal = 0; // real height without new-turn spacer
+    this.extraPad = 0;
     this.shown = [];
     this.viewPt = 0; // the viewport's height as reported (window pt)
     this.anchor = null; // history went in front: {rows: [{id, dy}] on screen then, laid: `laid` then}
+    this.turnAnchor = null; // newly sent user row pinned at TURN_ANCHOR_OFFSET from top
     this.laid = null; // the last view()'s layout: {items, offs (layout px)}
     this.heightsSeen = null; // debug only (trace()): row id → [[ms, height]…], the heights it was measured at
   }
 
   get viewH() {
     return this.viewPt / this.scale();
+  }
+
+  get atEnd() {
+    return this.sticky || this.top >= Math.max(0, this.contentTotal - this.viewH) - 2;
   }
 
   h(r) {
@@ -58,6 +66,12 @@ export class Timeline {
 
   scrollBy(dy) {
     this.want = null;
+    if (this.turnAnchor) {
+      this.turnAnchor = null;
+      this.extraPad = 0;
+      this.total = this.contentTotal;
+      this.top = Math.min(this.top, Math.max(0, this.total - this.viewH));
+    }
     if (this.total <= this.viewH) {
       this.sticky = true;
       this.top = 0;
@@ -85,6 +99,41 @@ export class Timeline {
   toBottom() {
     this.sticky = true;
     this.want = null;
+    this.turnAnchor = null;
+    this.extraPad = 0;
+  }
+
+  // Pin a newly sent user row near the top (24px) so reading space opens below as the answer streams.
+  anchorTurn(id) {
+    if (!id) return;
+    this.turnAnchor = { id };
+    this.sticky = false;
+    this.want = null;
+  }
+
+  // Capture current reading position for cross-session restoration.
+  snapshotPosition() {
+    const id = this.firstShown();
+    const off = id != null ? this.offsets.get(id) : undefined;
+    return {
+      rowId: id,
+      offsetWithinRow: off !== undefined ? Math.max(0, this.top - off) : 0,
+      scrollOffset: this.top,
+      atEnd: this.atEnd,
+    };
+  }
+
+  // Restore a previously remembered reading position.
+  restorePosition(pos) {
+    if (!pos || pos.atEnd) return this.toBottom();
+    this.sticky = false;
+    this.turnAnchor = null;
+    this.extraPad = 0;
+    if (pos.rowId) {
+      this.want = { id: pos.rowId, frac: 0, at: -(pos.offsetWithinRow ?? 0), frames: 0, fallbackTop: pos.scrollOffset ?? 0 };
+    } else {
+      this.top = Math.max(0, pos.scrollOffset ?? 0);
+    }
   }
 
   // Scrolls row `id` on screen, `frac` of the way down it `at` px from the top, else a third of the way
@@ -138,6 +187,26 @@ export class Timeline {
       total += this.h(items[i]);
     }
     total += pad;
+    this.contentTotal = total;
+    let extraPad = 0;
+    if (this.turnAnchor) {
+      const ai = items.findIndex((r) => r.id === this.turnAnchor.id);
+      if (ai >= 0) {
+        const anchorOff = offs[ai];
+        const afterH = total - anchorOff;
+        if (anchorOff > TURN_ANCHOR_OFFSET) {
+          extraPad = Math.max(0, (this.viewH - TURN_ANCHOR_OFFSET) - afterH);
+        }
+        const effectiveTotal = total + extraPad;
+        const target = Math.max(0, anchorOff - TURN_ANCHOR_OFFSET);
+        this.top = Math.min(target, Math.max(0, effectiveTotal - this.viewH));
+        this.sticky = false;
+      } else {
+        this.turnAnchor = null;
+      }
+    }
+    this.extraPad = extraPad;
+    total += extraPad;
     this.total = total;
     if (this.anchor) {
       const top = this.sticky ? null : this.anchored(items, offs);
@@ -146,8 +215,15 @@ export class Timeline {
     }
     if (this.want) {
       const i = items.findIndex((r) => r.id === this.want.id);
-      if (i < 0 || this.want.frames++ > 4) this.want = null;
-      else if (total > this.viewH) {
+      if (i < 0) {
+        if (this.want.fallbackTop != null && total > this.viewH) {
+          this.top = Math.max(0, Math.min(this.want.fallbackTop, total - this.viewH));
+          this.sticky = this.top >= total - this.viewH - 2;
+        }
+        this.want = null;
+      } else if (this.want.frames++ > 4) {
+        this.want = null;
+      } else if (total > this.viewH) {
         const y = offs[i] + this.want.frac * this.h(items[i]) - (this.want.at ?? this.viewH / 3);
         this.top = Math.max(0, Math.min(y, total - this.viewH));
         this.sticky = this.top >= total - this.viewH - 2;
@@ -223,7 +299,7 @@ export class Timeline {
       })
       .on_scroll_wheel((e, cx) => this.wheel(e, cx))
       .child(place(v_flex().absolute().left(0).right(0)).children(children))
-      .when(!this.sticky && total > this.viewH && Boolean(thumb), (e) => {
+      .when(!this.atEnd && total > this.viewH && Boolean(thumb), (e) => {
         const h = Math.max(28, (this.viewH * this.viewH) / total);
         const y = ((this.viewH - h) * this.top) / Math.max(1, total - this.viewH);
         return e.child(div().absolute().right(3).top(y).w(5).h(h).rounded(3).bg(thumb));

@@ -40,6 +40,7 @@ import { installedAgents, probingNow, readCatalog, refreshCatalog, resolveCatalo
 import { ModelPicker } from "./modelpicker.js";
 import { Store } from "./store.js";
 import { Timeline } from "./timeline.js";
+import { readTimelinePosition, rememberTimelinePosition } from "./scrollmem.js";
 import { lineOf, planProgress, row, samePlan } from "./cards.js";
 import { buildRows, cardLive, groupCards } from "./rows.js";
 import { isAgentSwitch, switchLabel } from "./switchrow.js";
@@ -939,10 +940,23 @@ export default class HerdrChat extends View {
         cx.notify();
       });
     } else if (rec.t === "snapshot") {
+      if (this.lastSessionKey && this.store.items.length) this.saveReadingPosition();
       this.store.snapshot(rec);
       this.loadedAt = Date.now();
       if (!this.cwd) this.cwd = this.store.state.cwd;
       this.full.clear();
+      const nextKey = this.sessionKey();
+      if (nextKey && nextKey !== this.lastSessionKey) {
+        this.lastSessionKey = nextKey;
+        const saved = readTimelinePosition(nextKey);
+        if (saved) {
+          this.expanded = new Set(saved.expanded ?? []);
+          this.groups = new Map(saved.groups ?? []);
+          this.timeline.restorePosition(saved);
+        } else {
+          this.timeline.toBottom();
+        }
+      }
       this.afterState(cx);
       this.syncCode(cx);
     } else if (rec.t === "patch") {
@@ -950,6 +964,13 @@ export default class HerdrChat extends View {
         this.log(`seq gap at ${rec.seq} (had ${this.store.seq}): resync`);
         this.conn.resync();
         return;
+      }
+      if (this.pendingAnchor && rec.upsert?.length) {
+        const sent = rec.upsert.find((it) => it.kind === "user" && !it.parent);
+        if (sent) {
+          this.pendingAnchor = false;
+          this.timeline.anchorTurn(sent.id);
+        }
       }
       if (rec.state) this.afterState(cx);
       if (rec.upsert?.some((it) => it.kind === "assistant" && it.blocks)) this.syncCode(cx);
@@ -1086,7 +1107,12 @@ export default class HerdrChat extends View {
     const sent = this.quotes.wrap(text, this.composer);
     this.quotes.clear();
     this.composer.clear();
-    this.timeline.toBottom();
+    if (!this.store.working() && mode !== "followUp") {
+      this.pendingAnchor = true;
+    } else {
+      this.pendingAnchor = false;
+      this.timeline.toBottom();
+    }
     // As T3 Code: sending while an approval waits declines it, and the message redirects the agent.
     const decline = this.store.state.dialog?.method === "permission";
     // A failed send's draft goes back to the composer (a rejection after the host answered `pending`
@@ -3235,7 +3261,7 @@ export default class HerdrChat extends View {
         ...(it.kind === "notice" ? { level: it.level, text: (it.text ?? "").slice(0, 200), source: it.source ?? null } : {}) })),
       hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
       expanded: [...this.expanded], full: [...this.full.keys()], folds: rows.filter((r) => r.kind === "fold").map((r) => ({ id: r.id, ms: r.ms, stopped: r.stopped === true })),
-      sticky: this.timeline.sticky, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, visibleH: Math.round(this.timeline.viewH - (this.timeline.pad ?? 0)), pad: Math.round(this.timeline.pad ?? 0), scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
+      sticky: this.timeline.sticky, atEnd: this.timeline.atEnd, turnAnchor: this.timeline.turnAnchor?.id ?? null, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, visibleH: Math.round(this.timeline.viewH - (this.timeline.pad ?? 0)), pad: Math.round(this.timeline.pad ?? 0), scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
       composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null },
       menu: m ? { kind: m.kind, query: m.query, start: m.start ?? null, sel: m.sel, top: m.top ?? 0, count: m.items.length,
         items: m.items.slice(0, 12).map((x) => (typeof x === "string" ? x : x.path ?? x.name ?? x.label)) } : null,
@@ -3623,7 +3649,7 @@ export default class HerdrChat extends View {
         .children([this.minimap.view(t, { gutter: this.colLeft(), viewH: this.timeline.viewH })].filter(Boolean))
         .children([this.selection.view(t, { left: this.colLeft(), bottom: overlayH, sideChat: this.caps()?.sideChat === true && !this.sub && !this.peekMode })].filter(Boolean))
         // T3's ScrollToEndButton: just above the overlay, whatever it holds.
-        .when(!this.timeline.sticky && !this.find.open, (e) => e.child(div().absolute().left(0).right(0).bottom(overlayH + 4).py(6).flex().justify_center()
+        .when(!this.timeline.atEnd && !this.find.open, (e) => e.child(div().absolute().left(0).right(0).bottom(overlayH + 4).py(6).flex().justify_center()
           .child(h_flex().id("latest").h(24).px(7).gap(6).items_center()
             .rounded(12).bg(alpha(t.background, 0.92)).border_1().border_color(alpha(t.border, 0.6)).shadow_sm()
             .text_size(12).font_medium().text_color(t.foreground).cursor_pointer()
@@ -3648,8 +3674,24 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
+  sessionKey() {
+    return this.store.state.sessionFile || this.store.state.session || this.chat || null;
+  }
+
+  saveReadingPosition() {
+    const key = this.lastSessionKey || this.sessionKey();
+    if (!key || !this.store.items.length) return;
+    this.lastSessionKey = key;
+    rememberTimelinePosition(key, {
+      ...this.timeline.snapshotPosition(),
+      expanded: [...this.expanded],
+      groups: [...this.groups.entries()],
+    });
+  }
+
   wheelTimeline(e, cx) {
     this.timeline.wheel(e, cx);
+    this.saveReadingPosition();
   }
 
   // The floating overlay's height, layout px, as last drawn.

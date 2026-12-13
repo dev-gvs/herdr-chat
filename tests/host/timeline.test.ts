@@ -142,3 +142,71 @@ test("timeline: tiny scroll up unsticks without re-sticking, and scrolling down 
   tl.scrollBy(-1);
   assert.equal(tl.sticky, true);
 });
+
+test("timeline: anchorTurn pins newly sent message at 24px with reading space below, and releases on manual scroll", async () => {
+  const { TURN_ANCHOR_OFFSET } = await import("../../herdr-app/mods/chat/timeline.js");
+  const tl = new Timeline("tl", () => 1);
+  tl.viewPt = 800;
+
+  const items: any[] = [
+    { id: "u1", kind: "item", item: { kind: "user" } },
+    { id: "a1", kind: "item", item: { kind: "assistant" } },
+    { id: "u2", kind: "item", item: { kind: "user" } },
+  ];
+  tl.heights.set("u1", 80);
+  tl.heights.set("a1", 1200);
+  tl.heights.set("u2", 80);
+
+  // Anchor u2 (offset 1280): should land at y = 24px from top, with atEnd true while content fits below.
+  tl.anchorTurn("u2");
+  tl.view(items, () => ({}), { pad: 150 });
+  assert.equal(tl.rowsAt().find((r: any) => r.id === "u2")?.y, TURN_ANCHOR_OFFSET);
+  assert.equal(tl.atEnd, true, "no scroll-to-end pill while reading space is open below");
+
+  // Assistant streams below u2 and overflows the viewport: u2 stays pinned at 24px, atEnd becomes false.
+  items.push({ id: "a2", kind: "item", item: { kind: "assistant" } });
+  tl.heights.set("a2", 900);
+  tl.view(items, () => ({}), { pad: 150 });
+  assert.equal(tl.rowsAt().find((r: any) => r.id === "u2")?.y, TURN_ANCHOR_OFFSET);
+  assert.equal(tl.atEnd, false, "scroll-to-end pill shows once answer extends below viewport");
+
+  // Manual scroll clears turnAnchor.
+  tl.scrollBy(50);
+  assert.equal(tl.turnAnchor, null);
+});
+
+test("timeline: snapshotPosition and restorePosition round-trip reading position and scrollmem LRU", async () => {
+  const { clearTimelineMemory, readTimelinePosition, rememberTimelinePosition } = await import("../../herdr-app/mods/chat/scrollmem.js");
+  clearTimelineMemory();
+  const tl = new Timeline("tl", () => 1);
+  tl.viewPt = 800;
+  const items = [
+    { id: "u1", kind: "item", item: { kind: "user" } },
+    { id: "a1", kind: "item", item: { kind: "assistant" } },
+    { id: "u2", kind: "item", item: { kind: "user" } },
+    { id: "a2", kind: "item", item: { kind: "assistant" } },
+  ];
+  tl.heights.set("u1", 80);
+  tl.heights.set("a1", 900);
+  tl.heights.set("u2", 80);
+  tl.heights.set("a2", 900);
+  tl.view(items, () => ({}), { pad: 100 });
+  tl.scrollBy(600);
+  tl.view(items, () => ({}), { pad: 100 });
+  const snap = tl.snapshotPosition();
+  assert.equal(snap.atEnd, false);
+  assert.equal(snap.rowId, "a1");
+  rememberTimelinePosition("sess-a", { ...snap, expanded: ["fold-1"], groups: [["g1", true]] });
+
+  const tl2 = new Timeline("tl2", () => 1);
+  tl2.viewPt = 800;
+  tl2.heights.set("u1", 80);
+  tl2.heights.set("a1", 900);
+  tl2.heights.set("u2", 80);
+  tl2.heights.set("a2", 900);
+  const restored = readTimelinePosition("sess-a");
+  assert.deepEqual(restored?.expanded, ["fold-1"]);
+  tl2.restorePosition(restored);
+  tl2.view(items, () => ({}), { pad: 100 });
+  assert.equal(Math.round(tl2.top), Math.round(tl.top));
+});

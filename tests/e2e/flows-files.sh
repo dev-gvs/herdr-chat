@@ -75,3 +75,21 @@ if want tools; then
   shot tools-2-expanded-top 0.5
   expect no_mod_errors "no mod errors" 3
 fi
+
+if want anchor; then
+  step "anchor: newly sent turn pins at 24px from top with reading space below"
+  CHAT=$(open_chat anchor find)
+  ready
+  send_text "show deep"
+  expect '[ "$(d "bool(d[\"turnAnchor\"])")" = true ]' "new turn activates turnAnchor" 8
+  ANCHOR=$(d 'd["turnAnchor"]')
+  expect '[ "$(phase)" = idle ]' "anchored turn settles" 10
+  expect '[ "$(d "next((r[\"y\"] for r in d[\"rowsAt\"] if r[\"id\"] == \"$ANCHOR\"), -1)")" = 24 ]' "anchored user message sits 24px from top" 5
+  shot anchor-1-new-turn 0.5
+  cmd scroll:up; cmd scroll:up
+  expect '[ "$(d "d[\"turnAnchor\"]")" = null ] && [ "$(d "d[\"sticky\"]")" = false ]' "manual scroll clears turnAnchor and unsticks" 5
+  shot anchor-2-scrolled 0.5
+  cmd click:latest
+  expect '[ "$(d "d[\"sticky\"]")" = true ]' "Scroll to end re-sticks" 5
+  expect no_mod_errors "no mod errors" 3
+fi
