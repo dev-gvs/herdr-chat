@@ -509,24 +509,16 @@ function group(r, c) {
     .child(workIcon(kindIcon, c, s.failed ? alpha(t.ansi1, 0.6) : null))
     .child(div().min_w(0).truncate().child(s.text))
     .child(workTail(r.id, r.items[0]?.ts, c));
-  // Opening and closing animate the cards' height (main.js `groupAnim`):
-  // an explicit height that changes once, with a native transition.
-  const anim = c.groupAnim(r.id);
-  const shownMembers = anim?.target === "close" ? r.items : members;
-  let body = shownMembers.length
-    ? v_flex().id(`grp-cards-${r.id}`).flex_none().pl(30).gap(6).on_size_change((sz, cx) => c.groupMeasured(r.id, sz.height, cx))
-      .children(shownMembers.map((m) => (m.kind === "thinking" ? thinking(m, c) : tool(m, c))))
-    : null;
-  if (body && anim) {
-    const h = anim.step === 0 ? (anim.target === "open" ? 0 : anim.h ?? 0) : anim.target === "open" ? anim.h ?? 0 : 0;
-    body = div().id(`grp-body-${r.id}`).overflow_hidden().h(h).opacity(anim.target === "close" && anim.step === 1 ? 0 : 1)
-      .transition("height", { duration: 160, easing: "ease-out" }).transition("opacity", { duration: 160, easing: "ease-out" }).child(body);
-  }
+  const body = !members.length ? null
+    : open && c.workScroll
+      ? c.workScroll.render(r.id, members, (m) => (m.kind === "thinking" ? thinking(m, c) : tool(m, c)), c)
+      : v_flex().id(`grp-cards-${r.id}`).flex_none().pl(16)
+          .children(members.map((m) => (m.kind === "thinking" ? thinking(m, c) : tool(m, c))));
   const collapsedImgs = !open ? r.items.flatMap((m) => (m.images ?? []).map((p, idx) => ({ p, sz: m.imageSizes?.[idx] ?? null }))) : [];
   return v_flex()
     .child(head)
     .children(body ? [body] : [])
-    .when(collapsedImgs.length > 0, (e) => e.child(div().ml(30).pb(6).child(images(collapsedImgs.map((x) => x.p), collapsedImgs.map((x) => x.sz), `grp-${r.id}`, c))));
+    .when(collapsedImgs.length > 0, (e) => e.child(div().ml(16).pb(6).child(images(collapsedImgs.map((x) => x.p), collapsedImgs.map((x) => x.sz), `grp-${r.id}`, c))));
 }
 
 // While Pi works: what it's doing now, at the bottom of the timeline.

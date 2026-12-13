@@ -1,0 +1,77 @@
+{
+  "description": "Long work group: 28 sequential read tool calls folded into one work group to test capped height, virtualization, fades, and remembered scroll position.",
+  "prompts": [
+    {
+      "match": ".",
+      "steps": [
+        {
+          "assistant": {
+            "tools": [
+              { "id": "r01", "name": "read", "args": { "path": "src/m01.ts" } },
+              { "id": "r02", "name": "read", "args": { "path": "src/m02.ts" } },
+              { "id": "r03", "name": "read", "args": { "path": "src/m03.ts" } },
+              { "id": "r04", "name": "read", "args": { "path": "src/m04.ts" } },
+              { "id": "r05", "name": "read", "args": { "path": "src/m05.ts" } },
+              { "id": "r06", "name": "read", "args": { "path": "src/m06.ts" } },
+              { "id": "r07", "name": "read", "args": { "path": "src/m07.ts" } },
+              { "id": "r08", "name": "read", "args": { "path": "src/m08.ts" } },
+              { "id": "r09", "name": "read", "args": { "path": "src/m09.ts" } },
+              { "id": "r10", "name": "read", "args": { "path": "src/m10.ts" } },
+              { "id": "r11", "name": "read", "args": { "path": "src/m11.ts" } },
+              { "id": "r12", "name": "read", "args": { "path": "src/m12.ts" } },
+              { "id": "r13", "name": "read", "args": { "path": "src/m13.ts" } },
+              { "id": "r14", "name": "read", "args": { "path": "src/m14.ts" } },
+              { "id": "r15", "name": "read", "args": { "path": "src/m15.ts" } },
+              { "id": "r16", "name": "read", "args": { "path": "src/m16.ts" } },
+              { "id": "r17", "name": "read", "args": { "path": "src/m17.ts" } },
+              { "id": "r18", "name": "read", "args": { "path": "src/m18.ts" } },
+              { "id": "r19", "name": "read", "args": { "path": "src/m19.ts" } },
+              { "id": "r20", "name": "read", "args": { "path": "src/m20.ts" } },
+              { "id": "r21", "name": "read", "args": { "path": "src/m21.ts" } },
+              { "id": "r22", "name": "read", "args": { "path": "src/m22.ts" } },
+              { "id": "r23", "name": "read", "args": { "path": "src/m23.ts" } },
+              { "id": "r24", "name": "read", "args": { "path": "src/m24.ts" } },
+              { "id": "r25", "name": "read", "args": { "path": "src/m25.ts" } },
+              { "id": "r26", "name": "read", "args": { "path": "src/m26.ts" } },
+              { "id": "r27", "name": "read", "args": { "path": "src/m27.ts" } },
+              { "id": "r28", "name": "read", "args": { "path": "src/m28.ts" } }
+            ]
+          }
+        },
+        { "tool": { "name": "read", "output": "export const m = 1;" } },
+        { "tool": { "name": "read", "output": "export const m = 2;" } },
+        { "tool": { "name": "read", "output": "export const m = 3;" } },
+        { "tool": { "name": "read", "output": "export const m = 4;" } },
+        { "tool": { "name": "read", "output": "export const m = 5;" } },
+        { "tool": { "name": "read", "output": "export const m = 6;" } },
+        { "tool": { "name": "read", "output": "export const m = 7;" } },
+        { "tool": { "name": "read", "output": "export const m = 8;" } },
+        { "tool": { "name": "read", "output": "export const m = 9;" } },
+        { "tool": { "name": "read", "output": "export const m = 10;" } },
+        { "tool": { "name": "read", "output": "export const m = 11;" } },
+        { "tool": { "name": "read", "output": "export const m = 12;" } },
+        { "tool": { "name": "read", "output": "export const m = 13;" } },
+        { "tool": { "name": "read", "output": "export const m = 14;" } },
+        { "tool": { "name": "read", "output": "export const m = 15;" } },
+        { "tool": { "name": "read", "output": "export const m = 16;" } },
+        { "tool": { "name": "read", "output": "export const m = 17;" } },
+        { "tool": { "name": "read", "output": "export const m = 18;" } },
+        { "tool": { "name": "read", "output": "export const m = 19;" } },
+        { "tool": { "name": "read", "output": "export const m = 20;" } },
+        { "tool": { "name": "read", "output": "export const m = 21;" } },
+        { "tool": { "name": "read", "output": "export const m = 22;" } },
+        { "tool": { "name": "read", "output": "export const m = 23;" } },
+        { "tool": { "name": "read", "output": "export const m = 24;" } },
+        { "tool": { "name": "read", "output": "export const m = 25;" } },
+        { "tool": { "name": "read", "output": "export const m = 26;" } },
+        { "tool": { "name": "read", "output": "export const m = 27;" } },
+        { "tool": { "name": "read", "output": "export const m = 28;" } },
+        {
+          "assistant": {
+            "text": "Read all 28 modules."
+          }
+        }
+      ]
+    }
+  ]
+}

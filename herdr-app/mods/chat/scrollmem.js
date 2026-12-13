@@ -47,6 +47,7 @@ export function rememberTimelinePosition(key, pos) {
     atEnd: Boolean(pos.atEnd),
     expanded: Array.isArray(pos.expanded) ? pos.expanded.slice(0, 200) : [],
     groups: Array.isArray(pos.groups) ? pos.groups.slice(0, 200) : [],
+    groupScrolls: Array.isArray(pos.groupScrolls) ? pos.groupScrolls.slice(0, 100) : [],
   };
   mem.delete(key);
   mem.set(key, entry);

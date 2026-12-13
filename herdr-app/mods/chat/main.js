@@ -41,6 +41,7 @@ import { ModelPicker } from "./modelpicker.js";
 import { Store } from "./store.js";
 import { Timeline } from "./timeline.js";
 import { readTimelinePosition, rememberTimelinePosition } from "./scrollmem.js";
+import { WorkGroupScroller } from "./workscroll.js";
 import { lineOf, planProgress, row, samePlan } from "./cards.js";
 import { buildRows, cardLive, groupCards } from "./rows.js";
 import { isAgentSwitch, switchLabel } from "./switchrow.js";
@@ -148,6 +149,7 @@ export default class HerdrChat extends View {
     this.fileMenu = new FileLinkMenu({ openFile: (p, l, cx) => this.openFile(p, l, cx), say: (text, cx) => this.flash(text, cx) });
     this.expanded = new Set();
     this.userBodyHeights = new Map();
+    this.workScroll = new WorkGroupScroller();
     this.modalFocus = cx.focus_handle();
     this.workFocus = new Map();
     this.workOrder = [];
@@ -954,8 +956,10 @@ export default class HerdrChat extends View {
         if (saved) {
           this.expanded = new Set(saved.expanded ?? []);
           this.groups = new Map(saved.groups ?? []);
+          this.workScroll.restore(saved.groupScrolls ?? []);
           this.timeline.restorePosition(saved);
         } else {
+          this.workScroll.restore([]);
           this.timeline.toBottom();
         }
       }
@@ -2970,6 +2974,14 @@ export default class HerdrChat extends View {
       else if (act === "run") this.fileMenu.run(rest.join(":"), cx);
       else if (act === "close") this.fileMenu.close(cx);
     }
+    else if (c.startsWith("groupscroll:")) {
+      const [, gid, dy] = c.split(":");
+      const grp = (this.rows ?? []).find((r) => r.kind === "group" && r.id === gid);
+      if (grp) {
+        this.workScroll.scrollBy(gid, Number(dy) || 0, this.timeline.viewH || 800, grp.items, this.expanded);
+        this.saveReadingPosition();
+      }
+    }
     else if (c.startsWith("type:")) { this.composer.set(this.composer.value + c.slice(5)); this.updateMenu(cx); } // E2E: when the window drops keys
   }
 
@@ -3285,7 +3297,7 @@ export default class HerdrChat extends View {
       picker: this.picker ? pickerDump(this.picker) : null,
       closedBy: this.closedBy ?? null, footerTier: this.footerTier ?? null, footerStatuses: this.footerStatuses ?? null, bottomH: this.bottomH ?? null, queueLabels: queueLabels(s).map((x) => x[0]), byeAt: this.byeAt ?? null,
       handoff: this.handoff, transcript: this.transcript, hostHandoff: s.handoff ?? null, conflict: s.conflict ?? null,
-      media: this.media.dump(), fileMenu: this.fileMenu.dump(), lastLink: this.lastLink ?? null, find: this.find.dump(), reply: this.quotes.reply, htmlPreview: this.lastPreview ?? null, details: this.detailsOpen ? { open: true, choosing: Boolean(this.detailsChoosing), shown: this.detailsShown ?? null } : { open: false, model: detailsModel(this) }, related: { open: Boolean(this.relatedOpen), ...relatedModel(this) }, selection: this.selection.dump(), stash: this.stash.dump(), minimap: this.minimap.dump(), sideChat: this.lastSideChat ?? null,
+      media: this.media.dump(), fileMenu: this.fileMenu.dump(), lastLink: this.lastLink ?? null, find: this.find.dump(), workScroll: this.workScroll.dump(), reply: this.quotes.reply, htmlPreview: this.lastPreview ?? null, details: this.detailsOpen ? { open: true, choosing: Boolean(this.detailsChoosing), shown: this.detailsShown ?? null } : { open: false, model: detailsModel(this) }, related: { open: Boolean(this.relatedOpen), ...relatedModel(this) }, selection: this.selection.dump(), stash: this.stash.dump(), minimap: this.minimap.dump(), sideChat: this.lastSideChat ?? null,
       // Where rows are (layout px from the timeline's top) and the chat is (window px): the e2e's pointer drags.
       layoutAt: { root: this.selection.root, scale: uiScale(), colLeft: this.colLeft(), top: this.timeline.top, viewH: this.timeline.viewH, total: this.timeline.total,
         rows: (this.timeline.laid?.items ?? []).map((r, i) => ({ id: r.id, y: this.timeline.laid.offs[i], h: this.timeline.h(r) })).slice(-30) }, quotes: this.quotes.chips(this.composer).map((x) => this.quotes.cited.get(x.token.id)),
@@ -3477,7 +3489,8 @@ export default class HerdrChat extends View {
       owner: this.uid,
       tokenClick: (e, cx) => this.chipPopover.tokenClick(e, cx),
       workFocus: this.workFocus, workOrder: [], workKey: (id, action, cx) => this.workKey(id, action, cx),
-      t, mono: monoFont(), expanded: this.expanded, full: this.full, cwd: this.cwd, colW: this.colW(), now: Date.now(),
+      t, mono: monoFont(), expanded: this.expanded, full: this.full, cwd: this.cwd, colW: this.colW(), viewH: this.timeline.viewH || 800, now: Date.now(),
+      workScroll: this.workScroll, onGroupScroll: () => { this.saveReadingPosition(); this.debug.mark(); },
       codeBg: t.background, line: alpha(t.border, 0.7), hover: this.hover, activity: this.activity(),
       codeView: (key) => this.codeViews.get(key)?.entity ?? null,
       toggle: (id, cx) => this.toggle(id, cx), more: (id, cx) => this.more(id, cx),
@@ -3712,6 +3725,7 @@ export default class HerdrChat extends View {
       ...this.timeline.snapshotPosition(),
       expanded: [...this.expanded],
       groups: [...this.groups.entries()],
+      groupScrolls: this.workScroll.snapshot(),
     });
   }
 

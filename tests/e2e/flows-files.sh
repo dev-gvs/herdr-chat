@@ -149,3 +149,26 @@ if want userfold; then
   cmd find:close
   expect no_mod_errors "no mod errors" 3
 fi
+
+if want workscroll; then
+  step "workscroll: long work group caps height, scrolls, and remembers position across close/reopen"
+  CHAT=$(open_chat workscroll long-work)
+  ready
+  send_text "read all modules"
+  expect '[ "$(phase)" = idle ] && [ "$(count_kind tool)" = 28 ]' "28 read tools settled" 15
+  for f in $(d "' '.join(r['id'] for r in d['rows'] if r['kind']=='fold')"); do cmd "toggle:$f"; done
+  sleep 0.3
+  G=$(d "[r['id'] for r in d['rows'] if r['kind']=='group'][0]")
+  cmd "toggle:$G"
+  expect '[ "$(d "next((r[\"open\"] for r in d[\"rows\"] if r[\"id\"]==\"$G\"), False)")" = true ]' "28-tool work group opened" 5
+  shot workscroll-1-top 0.4
+  GH=$(d "next((r['h'] for r in d['layoutAt']['rows'] if r['id']=='$G'), 0)")
+  [ "$(python3 -c "print('yes' if 200 <= $GH <= 400 else 'no')")" = yes ] && ok "28-tool group height capped cleanly ($GH px)" || fail "group height not capped: $GH"
+  cmd "groupscroll:$G:-180"
+  expect '[ "$(d "(d[\"workScroll\"].get(\"$G\") or {}).get(\"top\", 0) >= 150")" = true ]' "inner work group scrolled down (top=$(d "(d[\"workScroll\"].get(\"$G\") or {}).get(\"top\")"))" 5
+  shot workscroll-2-scrolled 0.4
+  # Close and reopen: scroll position must be remembered!
+  cmd "toggle:$G"; sleep 0.2; cmd "toggle:$G"
+  expect '[ "$(d "(d[\"workScroll\"].get(\"$G\") or {}).get(\"top\", 0) >= 150")" = true ]' "reopening group restores its inner scroll position" 5
+  expect no_mod_errors "no mod errors" 3
+fi
