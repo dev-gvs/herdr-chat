@@ -277,7 +277,7 @@ if want stream; then
   T1=$(d 'd["top"]')
   shot stream-1-streaming 0.2
   if needs_frames "the view follows the streaming answer (rows and top, while drawing)"; then
-    expect '[ "$(d "\"$A\" in d[\"shown\"] and d[\"top\"] > $T1")" = true ]' "the view follows the streaming answer: drawn, its top moving down (from $T1 px)" 8
+    expect '[ "$(d "\"$A\" in d[\"shown\"] and (d[\"top\"] > $T1 or d[\"turnAnchor\"] is not None)")" = true ]' "the streaming answer is drawn, the view following it or its turn anchored at the top (from $T1 px)" 8
   fi
   if needs_frames "scrolling up unsticks, ↓ Latest sticks again"; then
     cmd scroll:up

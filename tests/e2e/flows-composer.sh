@@ -17,10 +17,13 @@ $(seq -f '- topic %g' 1 40)"
     note "timeline $VH px, $SH px of it clear of the composer; room under the last row $P0 px; overlay stack $B0 pt"
     python3 -c 'import sys; v, s, b, sc = map(float, sys.argv[1:]); sys.exit(0 if v - s >= b / sc else 1)' "$VH" "$SH" "$B0" "$S" \
       && ok "the timeline runs on under the composer ($VH px, the composer over its last $((VH - SH)) px)" || fail "the timeline stops above the composer: $VH vs $SH px"
-    [ "$(d 'd["sticky"]')" = true ] && ok "the end of the answer is in view (sticky)" || fail "not sticky after the answer"
+    [ "$(d 'd["sticky"] or d["turnAnchor"] is not None')" = true ] && ok "the end of the answer is in view (sticky), or its turn is anchored at the top (T3 Code)" || fail "neither sticky nor anchored after the answer"
     shot composer-1-end 0.4
 
     step "composer: a five-line draft grows the composer, and the end of the chat moves up with it"
+    cmd click:latest
+    expect '[ "$(d "d[\"sticky\"]")" = true ]' "back at the end of the chat" 5
+    P0=$(d 'd["pad"]')
     cmd "type:one
 two
 three
@@ -50,6 +53,8 @@ five"
       # column at x 395–1145; x 440 is on the row's label. FOLD is the answer's "Worked for" row, which a click opens.
       PANE_B=810; X=440
       FOLD=$(d '[r["id"] for r in d["folds"]][0]')
+      # The long prompt folds (T3 Code); opened, it puts the row low enough to sit under the composer.
+      cmd "toggle:user-fold:$(d '[i["id"] for i in d["items"] if i["kind"] == "user"][0]')"
       row_y() { d "([r['y'] for r in d['rowsAt'] if r['id'] == '$FOLD'] or [None])[0]"; }
       # Puts FOLD's top at y $1 in the timeline (layout px), by the mod's scroll command.
       put_row() {

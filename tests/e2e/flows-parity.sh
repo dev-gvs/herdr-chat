@@ -101,7 +101,7 @@ if want minimap; then
     send_text "turn $i: what does the parser do"
     need '[ "$(phase)" = idle ] && [ "$(count_kind assistant)" -ge '"$i"' ]' "turn $i answered" 15
   done
-  expect '[ "$(d "d[\"minimap\"][\"count\"]")" = 6 ] && [ "$(d "d[\"minimap\"][\"current\"]")" = 4 ] && [ "$(d "d[\"minimap\"][\"atEnd\"]")" = true ]' "six strips; current: the first user message in view (the fifth)" 5
+  expect '[ "$(d "d[\"minimap\"][\"count\"]")" = 6 ] && [ "$(d "d[\"minimap\"][\"current\"]")" = 5 ] && [ "$(d "d[\"minimap\"][\"atEnd\"]")" = true ]' "six strips; current: the last turn, anchored at the top (the sixth)" 5
   shot minimap-rail 0.4
   hover 400 300
   sleep 0.3

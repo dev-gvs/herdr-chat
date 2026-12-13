@@ -194,6 +194,7 @@ function user(it, c) {
   else content = [pills(), ...skillBody, body("-s")];
   const foldKey = `user-fold:${it.id}`;
   const maxBubbleW = Math.round(c.colW * 0.85);
+  // Until it folds, the estimate decides: the bubble's own height counts its images, which never fold.
   const measured = c.userBodyH?.(it.id) ?? 0;
   const est = content.length ? estimateUserHeight(text, maxBubbleW - 2 * b.x) : 0;
   const canFold = content.length > 0 && (measured > 0 ? measured : est) >= USER_FOLD_AT;
@@ -215,7 +216,6 @@ function user(it, c) {
     : null;
   const bubble = v_flex().max_w(maxBubbleW).when(canFold, (e) => e.w(maxBubbleW)).gap(6).px(b.x).py(b.y).rounded(b.r).bg(t.raised)
     .when(tags.length > 0, (e) => e.child(h_flex().gap(8).text_size(11).text_color(t.dim).children(tags)))
-    .when(!canFold && content.length > 0 && Boolean(c.measureUserBody), (e) => e.on_size_change((sz, cx) => c.measureUserBody(it.id, sz.height, cx)))
     .children(bodyWrap ? [bodyWrap] : content)
     .children(foldBtn ? [foldBtn] : [])
     .children([images(it.imagePaths, it.imageSizes, it.id, c)].filter(Boolean))
