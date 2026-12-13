@@ -51,7 +51,7 @@ import { branchChip, emptyState, folderChip, footerControls, planStrip, queueChi
 import { openFile } from "./files.js";
 import { isPdf, openWithSystem, pickFiles } from "./attach.js";
 import { TurnDiff } from "./turndiff.js";
-import { Composer, rank, richText, setRichText } from "./composer.js";
+import { Composer, rank, stopButton, richText, setRichText } from "./composer.js";
 import { Picker, menuView, slashItems, wheel as wheelMenu } from "./menus.js";
 import { DialogCard } from "./dialogs.js";
 import { rewindCard } from "./rewind.js";
@@ -159,6 +159,9 @@ export default class HerdrChat extends View {
     this.workFocus = new Map();
     this.workOrder = [];
     this.full = new Map();
+    this.typingUntil = 0;
+    this.seenRequests = new Set();
+    this.heldRequest = null;
     this.dialog = new DialogCard((cx) => { this.debug?.mark(); cx?.notify(); }, () => this.composer.focus());
     this.planCards = new PlanCards(this);
     this.mcpCards = new McpCards(this);
@@ -169,6 +172,9 @@ export default class HerdrChat extends View {
     this.handoff = null;
     this.transcript = false;
     this.flashText = null;
+    this.sending = false;
+    this.stopRequested = false;
+    this.sendNotice = null;
     this.ops = [];
     this.logLines = [];
     this.loadingOlder = false;
@@ -209,7 +215,13 @@ export default class HerdrChat extends View {
     });
     this.composer = new Composer(cx, {
       placeholder: "Ask anything. @ files, / commands",
-      onChange: (cx) => { this.updateMenu(cx); this.debug.mark(); cx.notify(); },
+      onBlur: cx => this.finishTyping(cx),
+      onChange: (cx) => {
+        this.typingUntil = Date.now() + 1500;
+        this.updateMenu(cx);
+        this.debug.mark();
+        cx.notify();
+      },
       onPasteOther: (cx) => this.pasteImage(cx),
       // req logs a failure. An older host has no detach_image: its chips aren't the chat's copies.
       onRemoveChip: (ch) => this.req("detach_image", { path: ch.path }).catch(() => {}),
@@ -549,6 +561,7 @@ export default class HerdrChat extends View {
       changed = true;
       if (k.startsWith("code:")) this.setCodeProps(k.slice(5), null, cx);
     }
+    if (this.sendNotice && Date.now() - this.sendNotice.at > 6000) { this.sendNotice = null; this.debug.mark(); changed = true; }
     if (this.flashText && Date.now() - this.flashText.at > 6000) { this.flashText = null; changed = true; }
     if (this.confirmClose && Date.now() - this.confirmClose > 10000) { this.confirmClose = null; changed = true; }
     if (this.store.state.dialog?.timeoutAt) changed = true;
@@ -1003,17 +1016,50 @@ export default class HerdrChat extends View {
     }
   }
 
+  visibleDialog() {
+    return this.heldRequest ? null : this.store.state.dialog;
+  }
+
+  finishTyping(cx) {
+    this.typingUntil = 0;
+    if (!this.heldRequest) return;
+    this.heldRequest = null;
+    this.syncRequest(cx);
+    this.debug.mark();
+    cx.notify();
+  }
+
+  syncRequest(cx) {
+    const d = this.store.state.dialog;
+    if (this.heldRequest !== d?.id) this.heldRequest = null;
+    if (d && (d.method === "permission" || d.method === "questions") && !this.seenRequests.has(d.id)) {
+      this.seenRequests.add(d.id);
+      if (this.composer.focused && Date.now() < this.typingUntil) {
+        this.heldRequest = d.id;
+        const release = cx => {
+          if (this.heldRequest !== d.id) return;
+          const remaining = this.typingUntil - Date.now();
+          if (remaining > 0) cx.timer.after(remaining, release);
+          else this.finishTyping(cx);
+        };
+        release(cx);
+      }
+    }
+    const shown = this.visibleDialog();
+    this.dialog.sync(shown);
+    this.composer.dialogKeys = shown?.method === "select" || shown?.method === "confirm";
+    this.composer.askCard = shown?.method === "permission" || shown?.method === "questions" ? shown.method : null;
+  }
+
   afterState(cx) {
     const s = this.store.state;
-    // A permission or questions card leaves the keyboard in the composer
-    // (number keys, Enter and Esc answer while it's empty).
-    this.dialog.sync(s.dialog);
-    this.composer.dialogKeys = s.dialog?.method === "select" || s.dialog?.method === "confirm";
-    this.composer.askCard = s.dialog?.method === "permission" || s.dialog?.method === "questions" ? s.dialog.method : null;
+    if (!this.store.working()) this.stopRequested = false;
+    this.syncRequest(cx);
     if (s.editorText != null && s.editorText !== this.editorAcked) {
       // The host piles up text until it is acknowledged: only what this view hasn't added yet goes in.
       const added = this.editorAcked && s.editorText.startsWith(`${this.editorAcked}\n\n`) ? s.editorText.slice(this.editorAcked.length + 2) : s.editorText;
       this.editorAcked = s.editorText;
+      if (this.composer.value.trim() || this.composer.chips.length) this.reviewDraft(cx);
       this.toComposer(added);
       this.req("ack_editor_text", {}, cx);
     } else if (s.editorText == null) this.editorAcked = null;
@@ -1068,14 +1114,26 @@ export default class HerdrChat extends View {
   // never over it.
   toComposer(text, images = []) {
     const now = this.composer.value.replace(/\s+$/, "");
-    if (text) this.composer.set(now.trim() ? `${now}\n\n${text}` : text);
+    if (text && (this.composer.tokens().length || /<herdr_context\b|<assistant_citations\b/.test(text))) this.quotes.append(this.composer, text);
+    else if (text) this.composer.set(now.trim() ? `${now}\n\n${text}` : text);
     for (const im of images) this.composer.addChip(im.path, { size: im.size ?? null });
     this.composer.focus();
+  }
+
+  sendWarning(title, detail, cx) {
+    this.sendNotice = { title, detail, at: Date.now() };
+    this.debug.mark();
+    cx.notify();
+  }
+
+  reviewDraft(cx) {
+    this.sendWarning("Draft changed while preparing this message. Review it and send again.", "", cx);
   }
 
   // `mode`: "auto" (Enter: steers while the agent works) or "followUp" (Alt+Enter: after this run).
   // A follow-up taken out of its lane for editing goes back to it on Enter (its lane never changes implicitly).
   send(cx, mode = "auto") {
+    const redirect = this.visibleDialog()?.method === "permission";
     const editing = this.editingQueued;
     if (mode === "auto" && editing?.lane === "followUp") mode = "followUp";
     // The draft as typed (its skill pills as `/skill:…`, its chips), for when the send fails.
@@ -1083,6 +1141,27 @@ export default class HerdrChat extends View {
     const text = this.composer.message().replace(/\s+$/, "");
     const images = draft.images.map((c) => c.path);
     if (!text.trim() && !images.length) return;
+    this.finishTyping(cx);
+    if (this.sending) return this.sendWarning("Still sending your previous message.", "Send again once it goes through or fails.", cx);
+    const failed = this.composer.chips.filter(ch => ch.error);
+    if (failed.length) {
+      const chips = [...this.composer.chips];
+      const wire = this.quotes.wrap(text, this.composer);
+      this.sending = true;
+      cx.spawn(async cx => {
+        await Promise.all(failed.map(ch => this.copyAttachment(ch, cx)));
+        this.sending = false;
+        this.debug.mark();
+        cx.notify();
+        if (failed.some(ch => ch.error)) return;
+        if (chips.length !== this.composer.chips.length || chips.some((ch, i) => ch !== this.composer.chips[i])
+          || wire !== this.quotes.wrap(this.composer.message().trimEnd(), this.composer) || editing !== this.editingQueued) {
+          return this.reviewDraft(cx);
+        }
+        this.send(cx, mode);
+      });
+      return;
+    }
     if (editing?.id && this.composer.chips.some(ch => ch.pending)) return this.flash("Wait for the attachment to finish", cx);
     if (editing?.id) return this.finishRevision(cx, "save", this.quotes.wrap(text, this.composer), images);
     this.editingQueued = null;
@@ -1123,6 +1202,13 @@ export default class HerdrChat extends View {
         return;
       }
     }
+    if (this.conn.status !== "connected") {
+      this.editingQueued = editing;
+      return this.sendWarning("Not connected: message not sent", "Reconnecting to the environment. Try again once it is connected.", cx);
+    }
+    this.sendNotice = null;
+    this.sending = true;
+    const recovery = this.quotes.wrap(draft.text, this.composer);
     const sent = this.quotes.wrap(text, this.composer);
     this.quotes.clear();
     this.composer.clear();
@@ -1133,7 +1219,7 @@ export default class HerdrChat extends View {
       this.timeline.toBottom();
     }
     // As T3 Code: sending while an approval waits declines it, and the message redirects the agent.
-    const decline = this.store.state.dialog?.method === "permission";
+    const decline = redirect;
     // A failed send's draft goes back to the composer (a rejection after the host answered `pending`
     // comes back as `editorText` instead). A send that timed out or lost the link may have gone through
     // all the same: the draft comes back, with a warning.
@@ -1142,15 +1228,23 @@ export default class HerdrChat extends View {
       try {
         await this.req("send", { text: sent, ...(images.length ? { images } : {}), mode, ...(decline ? { decline: true } : {}) }, cx, { timeout: sendTimeout });
       } catch (e) {
-        this.toComposer(draft.text, draft.images);
+        const changed = Boolean(this.composer.value.trim() || this.composer.chips.length);
+        this.toComposer(recovery, draft.images);
         this.editingQueued ??= editing;
-        this.flash(`send: ${message(e)}${e instanceof NotTaken ? "" : " (it may have been sent)"}`, cx);
+        const error = `send: ${message(e)}${e instanceof NotTaken ? "" : " (it may have been sent)"}`;
+        if (changed) this.sendWarning("Draft changed while preparing this message. Review it and send again.", error, cx);
+        else this.flash(error, cx);
+      } finally {
+        this.sending = false;
+        this.debug.mark();
       }
       cx.notify();
     });
   }
 
   abort(cx) {
+    this.stopRequested = this.store.working();
+    cx.notify();
     this.fire("abort", {}, cx, (d, cx) => {
       const restored = (d?.restored ?? []).filter(Boolean);
       if (restored.length) {
@@ -1246,27 +1340,35 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
-  // A dropped image's chip holds the dropped file until the host has made the chat's copy
-  // (attach_image), which the chip can show: a send in between carries the file itself, and a copy
-  // the chip no longer holds goes again. A file the host refuses leaves with its reason. An older
-  // host has no attach_image: the chip keeps the file.
   attachImage(chip, cx) {
-    cx.spawn(async (cx) => {
-      try {
-        const { path, size, bytes } = await this.req(chip.pdf ? "attach_file" : "attach_image", { path: chip.path }, cx);
-        if (this.composer.chips.includes(chip)) Object.assign(chip, chip.pdf ? { path, bytes } : { path, size: size ?? null });
-        else this.req("detach_image", { path }).catch(() => {});
-      } catch (e) {
-        const i = this.composer.chips.indexOf(chip);
-        if (i >= 0 && !/^Unknown op/.test(message(e))) {
-          this.composer.removeChip(i);
-          this.flash(message(e), cx);
-        }
+    cx.spawn(cx => this.copyAttachment(chip, cx));
+  }
+
+  retryAttachment(chip, cx) {
+    if (!chip?.error || chip.pending || this.conn.status !== "connected") return;
+    this.attachImage(chip, cx);
+  }
+
+  async copyAttachment(chip, cx) {
+    chip.pending = true;
+    chip.error = null;
+    this.debug.mark();
+    cx.notify();
+    try {
+      const { path, size, bytes } = await this.req(chip.pdf ? "attach_file" : "attach_image", { path: chip.path }, cx);
+      if (this.composer.chips.includes(chip)) Object.assign(chip, chip.pdf ? { path, bytes } : { path, size: size ?? null });
+      else this.req("detach_image", { path }).catch(() => {});
+    } catch (e) {
+      // Older hosts accept the original path at send time.
+      if (this.composer.chips.includes(chip) && !/^Unknown op/.test(message(e))) {
+        chip.error = message(e);
+        this.flash(chip.error, cx);
       }
+    } finally {
       chip.pending = false;
       this.debug.mark();
       cx.notify();
-    });
+    }
   }
 
   // The paperclip: the system's file dialog; what it picks goes in as a drop does.
@@ -2064,7 +2166,7 @@ export default class HerdrChat extends View {
     this.log(`action ${a}`);
     const pk = this.picker;
     const m = this.composer.menu?.items?.length ? this.composer.menu : null;
-    const dlg = this.store.state.dialog;
+    const dlg = this.visibleDialog();
     // A permission or questions card, the composer empty: 1–9, ↑↓, Space, Enter, Esc answer it.
     if (!pk && !m && dlg && this.composer.askCard && !this.composer.value.trim() && this.askAction(a, dlg, cx)) {
       this.debug.mark();
@@ -2096,7 +2198,7 @@ export default class HerdrChat extends View {
     else if (a === "herdrchat_escape") {
       if (m) this.composer.menu = null;
       else if (this.editingQueued?.id) this.finishRevision(cx, "cancel");
-      else if (this.store.state.dialog) this.answer("cancel", null, cx);
+      else if (this.visibleDialog()) this.answer("cancel", null, cx);
       else if (this.store.working()) this.abort(cx);
       else if (this.peekMode) return this.closePeek();
     }
@@ -2131,7 +2233,7 @@ export default class HerdrChat extends View {
   }
 
   answer(kind, value, cx) {
-    const d = this.store.state.dialog;
+    const d = this.visibleDialog();
     if (!d) return;
     let args;
     if (kind === "cancel") args = { dialog: d.id, cancelled: true };
@@ -2842,6 +2944,7 @@ export default class HerdrChat extends View {
           if (ch) this.enlarge(ch.path, ch.size, cx);
           break;
         }
+        if (what.startsWith("retry-chip:")) return this.retryAttachment(this.composer.chips[Number(what.slice(11))], cx);
         if (what.startsWith("chip-x:")) {
           this.composer.removeChip(Number(what.slice(7)));
           break;
@@ -3288,7 +3391,8 @@ export default class HerdrChat extends View {
       plan: s.plan?.steps?.length ? { ...planProgress(s.plan), steps: s.plan.steps.map((x) => [x.text, x.status]), open: Boolean(this.planOpen) } : null,
       background: s.background?.length ? { title: presentBackground(s.background)?.title, ids: s.background.map((x) => x.id), open: Boolean(this.bgWork?.open), outputs: [...(this.bgWork?.outputs.keys() ?? [])] } : null,
       shellMode: Boolean(this.shellMode),
-      dialog: s.dialog ? { id: s.dialog.id, method: s.dialog.method, title: s.dialog.title, value: this.dialog.field ? this.dialog.value() : null, commandShown: this.dialog.commandShown ?? null,
+      heldRequest: this.heldRequest,
+      dialog: this.visibleDialog() ? { id: s.dialog.id, method: s.dialog.method, title: s.dialog.title, value: this.dialog.field ? this.dialog.value() : null, commandShown: this.dialog.commandShown ?? null,
         ...this.dialog.form?.debugState() } : null,
       childApprovals: this.childApprovals.debugState(),
       statuses: s.statuses.map((x) => ({ key: x.key, text: x.spans.map((y) => y.text).join("") })),
@@ -3304,7 +3408,9 @@ export default class HerdrChat extends View {
       hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
       expanded: [...this.expanded], full: [...this.full.keys()], folds: rows.filter((r) => r.kind === "fold").map((r) => ({ id: r.id, ms: r.ms, stopped: r.stopped === true })),
       sticky: this.timeline.sticky, atEnd: this.timeline.atEnd, turnAnchor: this.timeline.turnAnchor?.id ?? null, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, visibleH: Math.round(this.timeline.viewH - (this.timeline.pad ?? 0)), pad: Math.round(this.timeline.pad ?? 0), scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
-      composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null },
+      questionStop: this.store.working() && this.visibleDialog()?.method === "questions",
+      sending: this.sending, sendNotice: this.sendNotice,
+      composer: { failed: this.composer.chips.filter(c => c.error).length, text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null },
       menu: m ? { kind: m.kind, query: m.query, start: m.start ?? null, sel: m.sel, top: m.top ?? 0, count: m.items.length,
         items: m.items.slice(0, 12).map((x) => (typeof x === "string" ? x : x.path ?? x.name ?? x.label)) } : null,
       picker: this.picker ? pickerDump(this.picker) : null,
@@ -3419,7 +3525,7 @@ export default class HerdrChat extends View {
   // What the activity line says while Pi works or waits.
   activity() {
     const s = this.store.state;
-    if (s.dialog) return { text: "Waiting for you", waiting: true, since: null };
+    if (this.visibleDialog()) return { text: "Waiting for you", waiting: true, since: null };
     if (s.phase === "compacting") return null; // the timer row says it
     if (s.phase !== "working") return null;
     // As t3code: one live line at the tail, only while nothing above shows the
@@ -3624,12 +3730,16 @@ export default class HerdrChat extends View {
       : menuView(this.composer.menu, t, { onPick: (i, cx) => this.pickMenu(i, cx), onWheel: (dy, cx) => this.wheel(dy, cx),
         onOutside: (cx) => this.outside(cx), keys: (name) => this.slashKey(name) });
     const working = this.store.working();
+    const question = working && this.visibleDialog()?.method === "questions";
+    const abort = cx => this.abort(cx);
     const shell = shellCommandOf(this.composer.value, s) !== null;
     this.shellMode = shell;
     const footer = shell ? h_flex().min_w(0).gap(2).items_center().child(shellChip(this, t)).child(footerControls(this, t, { width: this.colW() - 170 }))
       : footerControls(this, t, { width: this.colW() - 50 });
     const hintText = this.flashText?.text ?? null;
-    const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, shell, action: (a, cx) => this.action(a, cx), attach: (cx) => this.pickAttachments(cx) }))
+    const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, shell, question, abort,
+      retryAttachment: this.conn.status === "connected" ? (ch, cx) => this.retryAttachment(ch, cx) : null,
+      stopping: this.stopRequested, editing: Boolean(this.editingQueued), action: (a, cx) => this.action(a, cx), attach: (cx) => this.pickAttachments(cx) }))
       .anchor("bottom_left").w_full()
       .when(Boolean(menu), (e) => e.content(div().w(this.colW()).pb(8).child(menu)));
     // Its height is in the dump: an open menu must not change it (an overlay, not the flow).
@@ -3644,9 +3754,12 @@ export default class HerdrChat extends View {
       })].filter(Boolean))
       .on_size_change((sz, cx) => { if (sz.height !== this.bottomH) { this.bottomH = sz.height; this.debug.mark(); cx.notify(); } })
       .children([this.childApprovals.view(t, c)].filter(Boolean))
-      .when(Boolean(s.dialog), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), { ...c, room: this.dialogRoom() })))
+      .when(Boolean(this.visibleDialog()), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), { ...c, room: this.dialogRoom(), stop: question ? stopButton(t, abort, this.colW() < 640 ? 32 : 28) : null })))
       .children([solid(recoveryBanner(this, t), 10, t), solid(widgetTray(this, above, t), 10, t), solid(queueChips(this, s, t), 10, t), planStrip(this, s, t), this.bgWork.view(t, c)].filter(Boolean))
       .children([this.quotes.banner(t, { go: (id, cx) => this.find.bring(id, cx), cancel: (cx) => { this.quotes.reply = null; this.debug.mark(); cx.notify(); } })].filter(Boolean))
+      .when(Boolean(this.sendNotice), e => e.child(v_flex().w_full().rounded(10).p(12).gap(4).bg(t.raised).text_size(13)
+        .child(div().font_medium().child(this.sendNotice.title))
+        .when(Boolean(this.sendNotice.detail), b => b.child(div().text_color(t.muted).child(this.sendNotice.detail)))))
       .child(composer)
       .children([solid(widgetTray(this, below, t), 10, t)].filter(Boolean))
       // A flash message and the branch, under the card. It has the page's color when there's

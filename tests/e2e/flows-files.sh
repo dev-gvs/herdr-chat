@@ -6,6 +6,9 @@ if want pdf; then
   step "pdf: a dropped PDF is a file row in the composer, and goes to Claude as a document"
   CHAT=$(open_chat_p pdf claude files)
   ready
+  cmd "drop:$PROJ/spec.pdf"
+  expect '[ "$(d "d[\"composer\"][\"failed\"]")" = 1 ]' "a missing PDF stays in the composer" 5
+  shot pdf-failed 0.2
   python3 - "$PROJ/spec.pdf" <<'EOF'
 import sys
 pages = [f"{i + 3} 0 obj << /Type /Page /Parent 2 0 R >> endobj" for i in range(3)]
@@ -13,8 +16,9 @@ kids = " ".join(f"{i + 3} 0 R" for i in range(3))
 open(sys.argv[1], "w").write("\n".join(["%PDF-1.4", "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
   f"2 0 obj << /Type /Pages /Kids [{kids}] /Count 3 >> endobj", *pages, "trailer << /Root 1 0 R >>", "%%EOF"]))
 EOF
-  cmd "drop:$PROJ/spec.pdf"
+  cmd click:retry-chip:0
   expect '[ "$(d "len(d[\"composer\"][\"chips\"])")" = 1 ] && [ "$(d "d[\"composer\"].get(\"pending\", 0)")" = 0 ]' "the drop made one chip, copied" 5
+  expect '[ "$(d "d[\"composer\"][\"failed\"]")" = 0 ]' "PDF retry succeeded" 5
   ATT=$(d 'd["composer"]["chips"][0]')
   [[ "$ATT" == "$STATE/attachments/$CHAT/"*-spec.pdf ]] && ok "the chip holds the chat's copy ($ATT)" || fail "chip path $ATT"
   shot pdf-1-chip 1

@@ -215,7 +215,7 @@ export class QuestionsForm {
 
   // room: the most height the question list may take (layout px); past it the list scrolls and
   // keeps the current question in view, so Submit stays on screen however many questions come.
-  view(t, answer, room) {
+  view(t, answer, room, stop) {
     const qs = this.questions;
     if (this.cur.q !== this.shownQ) {
       this.shownQ = this.cur.q;
@@ -269,7 +269,8 @@ export class QuestionsForm {
           .bg(ready ? t.solid : t.raised).text_color(ready ? t.solid_foreground : t.dim).text_size(12.5).font_medium()
           .hover((s) => s.opacity(0.88)).on_click((_e, cx) => { const a = this.answers(); if (a) answer("answers", a, cx); })
           .child("Submit"))
-        .child(div().text_size(11).text_color(t.dim).child(this.hint())),
+        .children(stop ? [stop] : [])
+        .child(div().flex_1().min_w(0).text_size(11).text_color(t.dim).child(this.hint())),
     ];
   }
 }

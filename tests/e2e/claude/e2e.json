@@ -1,6 +1,13 @@
 {
  "turns": [
   {
+   "match": "delayed permission",
+   "steps": [
+    { "sleep": 2000 },
+    { "tool": "Bash", "input": { "command": "npm test" }, "result": { "content": "passed" } }
+   ]
+  },
+  {
    "match": "slow start",
    "once": false,
    "startMs": 6000,
