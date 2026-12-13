@@ -81,7 +81,7 @@ import { recoveryBanner } from "./limits.js";
 import { blocking, solid, topFade } from "./overlay.js";
 import { PlanCards } from "./plancard.js";
 import { McpCards } from "./mcpcard.js";
-import { MOD, PROVIDERS, PROVIDER_NAMES, alpha, baseName, count, hexId, homeRel, icon, message, monoFont, plural, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
+import { MOD, PROVIDERS, PROVIDER_NAMES, alpha, baseName, count, hexId, homeRel, icon, message, monoFont, plural, providerIcon, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
 
 const COL_MAX = 800;
 // The composer floats over the timeline (T3 Code's composer overlay): OVERLAY_TOP is the
