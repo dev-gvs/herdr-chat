@@ -31,6 +31,7 @@ import { attachButton, composerFileRows, fileName, isPdf } from "./attach.js";
 import { follow } from "./menus.js";
 import { keyHint } from "./shortcuts.js";
 import { quoteChip } from "./quote.js";
+import { grouped } from "./changedtree.js";
 import { PLATFORM } from "./platform.js";
 import { codeIndentEdit, filterCodeLanguages, inCodeBlock, innerRange, isListLine, languageEdit, languageQueryAt, listIndent, listOutdent,
   markdownSpans, newlineEdit, spanEndingAt, toggleWrap } from "./composer-markdown.js";
@@ -44,6 +45,18 @@ export const setRichText = (on) => setShared(RICH_TEXT_KEY, Boolean(on));
 
 const MOD = PLATFORM.mac ? "cmd" : "ctrl";
 const WRAPS = { bold: "**", italic: "*", code: "`", strike: "~~" };
+
+// The character cap a provider send takes (t3code's PROVIDER_SEND_TURN_MAX_INPUT_CHARS).
+export const PROMPT_MAX_CHARS = 120_000;
+
+// The warning an oversized send gets (t3code's composerSubmission.ts): the larger of the trimmed
+// prompt and its citation-expanded form, so it counts what the provider would receive.
+export function promptLengthMessage(text, expanded) {
+  const excess = Math.max(text.trim().length, expanded.length) - PROMPT_MAX_CHARS;
+  if (excess <= 0) return null;
+  const n = grouped(excess);
+  return `Prompt is ${n} character${excess === 1 ? "" : "s"} over the ${grouped(PROMPT_MAX_CHARS)}-character limit. Shorten or split it before sending.`;
+}
 const MD_ACTIONS = ["herdrchat_md_newline", "herdrchat_md_indent", "herdrchat_md_outdent", ...Object.keys(WRAPS).map((k) => `herdrchat_md_${k}`)];
 const MD_KIND = /^md:(\w+):/;
 const CARET_KEYS = new Set(["up", "down", "left", "right", "home", "end", "pageup", "pagedown"]);
@@ -527,6 +540,7 @@ export class Composer {
       .child(wrap)
       .when(files.length > 0, (e) => e.child(composerFileRows(files, t, { open: (p, cx) => c.openAttachment?.(p, cx), remove: (i, cx) => { this.removeChip(i); cx.notify(); } })))
       .when(chips.length > 0, (e) => e.child(h_flex().px(12).pb(6).gap(6).flex_wrap().children(chips)))
+      .when(Boolean(c.promptLengthError), (e) => e.child(div().id("prompt-length-warning").w_full().px(12).pb(8).text_size(12).text_color(t.blocked).child(c.promptLengthError)))
       .child(h_flex().h(44).pl(8).pr(8).gap(4).items_center()
         .children(c.attach ? [attachButton(t, c.attach)] : [])
         .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden().child(c.footer ?? div())) // clips, never under the button

@@ -47,7 +47,7 @@ import { branchChip, emptyState, folderChip, footerControls, planStrip, queueChi
 import { openFile } from "./files.js";
 import { isPdf, openWithSystem, pickFiles } from "./attach.js";
 import { TurnDiff } from "./turndiff.js";
-import { Composer, richText, setRichText } from "./composer.js";
+import { Composer, promptLengthMessage, richText, setRichText } from "./composer.js";
 import { Picker, menuView, slashItems, wheel as wheelMenu } from "./menus.js";
 import { DialogCard } from "./dialogs.js";
 import { rewindCard } from "./rewind.js";
@@ -155,6 +155,7 @@ export default class HerdrChat extends View {
     this.handoff = null;
     this.transcript = false;
     this.flashText = null;
+    this.promptTooLong = null; // the oversized-send warning (composer.js), while it stands
     this.ops = [];
     this.logLines = [];
     this.loadingOlder = false;
@@ -1039,6 +1040,9 @@ export default class HerdrChat extends View {
     const text = this.composer.message().replace(/\s+$/, "");
     const images = draft.images.map((c) => c.path);
     if (!text.trim() && !images.length) return;
+    // As T3 Code: an oversized prompt is caught before the send, and the warning stands until it fits.
+    const tooLong = promptLengthMessage(text, this.quotes.wrap(text, this.composer));
+    if (tooLong) { this.promptTooLong = tooLong; cx.notify(); return; }
     if (editing?.id && this.composer.chips.some(ch => ch.pending)) return this.flash("Wait for the attachment to finish", cx);
     if (editing?.id) return this.finishRevision(cx, "save", this.quotes.wrap(text, this.composer), images);
     this.editingQueued = null;
@@ -3113,7 +3117,7 @@ export default class HerdrChat extends View {
       hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
       expanded: [...this.expanded], full: [...this.full.keys()], folds: rows.filter((r) => r.kind === "fold").map((r) => ({ id: r.id, ms: r.ms, stopped: r.stopped === true })),
       sticky: this.timeline.sticky, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, visibleH: Math.round(this.timeline.viewH - (this.timeline.pad ?? 0)), pad: Math.round(this.timeline.pad ?? 0), scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
-      composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null },
+      composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null, promptTooLong: this.promptTooLong },
       menu: m ? { kind: m.kind, query: m.query, start: m.start ?? null, sel: m.sel, top: m.top ?? 0, count: m.items.length,
         items: m.items.slice(0, 12).map((x) => (typeof x === "string" ? x : x.name ?? x.label)) } : null,
       picker: this.picker ? pickerDump(this.picker) : null,
@@ -3418,12 +3422,17 @@ export default class HerdrChat extends View {
       : menuView(this.composer.menu, t, { onPick: (i, cx) => this.pickMenu(i, cx), onWheel: (dy, cx) => this.wheel(dy, cx),
         onOutside: (cx) => this.outside(cx), keys: (name) => this.slashKey(name) });
     const working = this.store.working();
+    // The oversized warning lifts once the prompt fits, as T3 Code recomputes it on every change.
+    if (this.promptTooLong) {
+      const text = this.composer.message().replace(/\s+$/, "");
+      this.promptTooLong = promptLengthMessage(text, this.quotes.wrap(text, this.composer));
+    }
     const shell = shellCommandOf(this.composer.value, s) !== null;
     this.shellMode = shell;
     const footer = shell ? h_flex().min_w(0).gap(2).items_center().child(shellChip(this, t)).child(footerControls(this, t, { width: this.colW() - 170 }))
       : footerControls(this, t, { width: this.colW() - 50 });
     const hintText = this.flashText?.text ?? null;
-    const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, shell, action: (a, cx) => this.action(a, cx), attach: (cx) => this.pickAttachments(cx) }))
+    const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, shell, promptLengthError: this.promptTooLong, action: (a, cx) => this.action(a, cx), attach: (cx) => this.pickAttachments(cx) }))
       .anchor("bottom_left").w_full()
       .when(Boolean(menu), (e) => e.content(div().w(this.colW()).pb(8).child(menu)));
     // Its height is in the dump: an open menu must not change it (an overlay, not the flow).

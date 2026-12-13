@@ -33,6 +33,17 @@ five"
     cmd clear
     expect '[ "$(d "d[\"pad\"]")" = "$P0" ] && [ "$(d "d[\"sticky\"]")" = true ]' "cleared: the room is $P0 px again, still at the end" 5
 
+    step "composer: an oversized prompt is caught before the send (the 120,000-character cap)"
+    SENDS=$(d "sum(1 for o in d['ops'] if o['op']=='send')")
+    cmd "type:$(python3 -c 'import sys; sys.stdout.write("x" * 120_001)')"
+    expect '[ "$(d "len(d[\"composer\"][\"text\"])")" = 120001 ]' "the oversized draft is in the composer" 5
+    cmd click:send
+    expect '[ "$(d "d[\"composer\"][\"promptTooLong\"]")" = "Prompt is 1 character over the 120,000-character limit. Shorten or split it before sending." ]' "the send is caught: the warning stands over the editor" 5
+    expect '[ "$(d "len(d[\"composer\"][\"text\"])")" = 120001 ] && [ "$(d "sum(1 for o in d[\"ops\"] if o[\"op\"]==\"send\")")" = "$SENDS" ]' "the draft stays, nothing was sent" 3
+    shot composer-prompt-length 0.4
+    cmd clear
+    expect '[ "$(d "d[\"composer\"][\"promptTooLong\"]")" = null ]' "the warning lifts once the draft is gone" 5
+
     step "composer: a click over the composer stays in it; the same row above it opens"
     if [ "$(uname -s)" = Linux ]; then
       # Window pt in the run's 1280×820 window: the chat pane's bottom edge is at about y 810, the
