@@ -27,7 +27,7 @@ import { div } from "gpui-kit";
 import { shared, setShared } from "herdr";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
 import { alpha, baseName, fileChip, icon, thumbnail } from "./util.js";
-import { attachButton, composerFileRows, fileName, isPdf } from "./attach.js";
+import { retryButton, attachButton, composerFileRows, fileName, isPdf } from "./attach.js";
 import { follow } from "./menus.js";
 import { keyHint } from "./shortcuts.js";
 import { quoteChip } from "./quote.js";
@@ -484,12 +484,16 @@ export class Composer {
       if (ch.pdf) return null;
       const x = div().id(`chip-x-${i}`).cursor_pointer().rounded(4).hover((s) => s.text_color(t.foreground).bg(t.hover))
         .on_click((_e, cx) => { cx.stop_propagation(); this.removeChip(i); cx.notify(); }).child(icon("x", 11));
-      const thumb = ch.pending
+      const thumb = ch.pending || ch.error
         ? h_flex().id(`chip-${i}`).flex_none().rounded(10).border_1().border_color(t.border)
           .child(h_flex().w(THUMB.w).h(THUMB.h).items_center().justify_center().text_color(t.muted).child(icon("image", 16)))
         : thumbnail(`chip-${i}`, ch, THUMB.w, THUMB.h, c);
       if (thumb) {
         return div().relative().flex_none().child(thumb.tooltip(ch.label))
+          .when(ch.pending, e => e.child(div().absolute().bottom(0).left(0).right(0).text_center().bg(alpha(t.background, 0.85)).text_size(10).child("Preparing")))
+          .when(Boolean(ch.error), e => e.child(div().absolute().left(4).top(4).text_color(t.blocked)
+            .tooltip("Draft attachment could not be saved locally and may be lost on navigation.").child(icon("alert", 12)))
+            .child(retryButton(ch, i, t, c.retryAttachment).absolute().left(4).bottom(4)))
           .child(x.absolute().top(4).right(4).p(1).bg(t.raised).border_1().border_color(t.border).text_color(t.muted));
       }
       return fileChip(`chip-${i}`, ch.label, t).pr(6).bg(t.raised).child(x);
@@ -524,7 +528,7 @@ export class Composer {
       // Any press on the card (its padding, the footer row) is a press on the field: only the text area itself took it.
       .on_mouse_down("left", (_e, cx) => { this.ta.focus(); cx.timer.after(0, () => this.ta.focus()); })
       .child(wrap)
-      .when(files.length > 0, (e) => e.child(composerFileRows(files, t, { open: (p, cx) => c.openAttachment?.(p, cx), remove: (i, cx) => { this.removeChip(i); cx.notify(); } })))
+      .when(files.length > 0, (e) => e.child(composerFileRows(files, t, { retry: c.retryAttachment, open: (p, cx) => c.openAttachment?.(p, cx), remove: (i, cx) => { this.removeChip(i); cx.notify(); } })))
       .when(chips.length > 0, (e) => e.child(h_flex().px(12).pb(6).gap(6).flex_wrap().children(chips)))
       .child(h_flex().h(44).pl(8).pr(8).gap(4).items_center()
         .children(c.attach ? [attachButton(t, c.attach)] : [])

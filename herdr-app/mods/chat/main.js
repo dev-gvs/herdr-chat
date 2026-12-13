@@ -1099,6 +1099,25 @@ export default class HerdrChat extends View {
     if (!text.trim() && !images.length) return;
     this.finishTyping(cx);
     if (this.sending) return this.sendWarning("Still sending your previous message.", "Send again once it goes through or fails.", cx);
+    const failed = this.composer.chips.filter(ch => ch.error);
+    if (failed.length) {
+      const chips = [...this.composer.chips];
+      const wire = this.quotes.wrap(text, this.composer);
+      this.sending = true;
+      cx.spawn(async cx => {
+        await Promise.all(failed.map(ch => this.copyAttachment(ch, cx)));
+        this.sending = false;
+        this.debug.mark();
+        cx.notify();
+        if (failed.some(ch => ch.error)) return;
+        if (chips.length !== this.composer.chips.length || chips.some((ch, i) => ch !== this.composer.chips[i])
+          || wire !== this.quotes.wrap(this.composer.message().trimEnd(), this.composer) || editing !== this.editingQueued) {
+          return this.reviewDraft(cx);
+        }
+        this.send(cx, mode);
+      });
+      return;
+    }
     if (editing?.id && this.composer.chips.some(ch => ch.pending)) return this.flash("Wait for the attachment to finish", cx);
     if (editing?.id) return this.finishRevision(cx, "save", this.quotes.wrap(text, this.composer), images);
     this.editingQueued = null;
@@ -1272,27 +1291,35 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
-  // A dropped image's chip holds the dropped file until the host has made the chat's copy
-  // (attach_image), which the chip can show: a send in between carries the file itself, and a copy
-  // the chip no longer holds goes again. A file the host refuses leaves with its reason. An older
-  // host has no attach_image: the chip keeps the file.
   attachImage(chip, cx) {
-    cx.spawn(async (cx) => {
-      try {
-        const { path, size, bytes } = await this.req(chip.pdf ? "attach_file" : "attach_image", { path: chip.path }, cx);
-        if (this.composer.chips.includes(chip)) Object.assign(chip, chip.pdf ? { path, bytes } : { path, size: size ?? null });
-        else this.req("detach_image", { path }).catch(() => {});
-      } catch (e) {
-        const i = this.composer.chips.indexOf(chip);
-        if (i >= 0 && !/^Unknown op/.test(message(e))) {
-          this.composer.removeChip(i);
-          this.flash(message(e), cx);
-        }
+    cx.spawn(cx => this.copyAttachment(chip, cx));
+  }
+
+  retryAttachment(chip, cx) {
+    if (!chip?.error || chip.pending || this.conn.status !== "connected") return;
+    this.attachImage(chip, cx);
+  }
+
+  async copyAttachment(chip, cx) {
+    chip.pending = true;
+    chip.error = null;
+    this.debug.mark();
+    cx.notify();
+    try {
+      const { path, size, bytes } = await this.req(chip.pdf ? "attach_file" : "attach_image", { path: chip.path }, cx);
+      if (this.composer.chips.includes(chip)) Object.assign(chip, chip.pdf ? { path, bytes } : { path, size: size ?? null });
+      else this.req("detach_image", { path }).catch(() => {});
+    } catch (e) {
+      // Older hosts accept the original path at send time.
+      if (this.composer.chips.includes(chip) && !/^Unknown op/.test(message(e))) {
+        chip.error = message(e);
+        this.flash(chip.error, cx);
       }
+    } finally {
       chip.pending = false;
       this.debug.mark();
       cx.notify();
-    });
+    }
   }
 
   // The paperclip: the system's file dialog; what it picks goes in as a drop does.
@@ -2763,6 +2790,7 @@ export default class HerdrChat extends View {
           if (ch) this.enlarge(ch.path, ch.size, cx);
           break;
         }
+        if (what.startsWith("retry-chip:")) return this.retryAttachment(this.composer.chips[Number(what.slice(11))], cx);
         if (what.startsWith("chip-x:")) {
           this.composer.removeChip(Number(what.slice(7)));
           break;
@@ -3191,7 +3219,7 @@ export default class HerdrChat extends View {
       sticky: this.timeline.sticky, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, visibleH: Math.round(this.timeline.viewH - (this.timeline.pad ?? 0)), pad: Math.round(this.timeline.pad ?? 0), scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
       questionStop: this.store.working() && this.visibleDialog()?.method === "questions",
       sending: this.sending, sendNotice: this.sendNotice,
-      composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null },
+      composer: { failed: this.composer.chips.filter(c => c.error).length, text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null },
       menu: m ? { kind: m.kind, query: m.query, start: m.start ?? null, sel: m.sel, top: m.top ?? 0, count: m.items.length,
         items: m.items.slice(0, 12).map((x) => (typeof x === "string" ? x : x.name ?? x.label)) } : null,
       picker: this.picker ? pickerDump(this.picker) : null,
@@ -3503,7 +3531,9 @@ export default class HerdrChat extends View {
     const footer = shell ? h_flex().min_w(0).gap(2).items_center().child(shellChip(this, t)).child(footerControls(this, t, { width: this.colW() - 170 }))
       : footerControls(this, t, { width: this.colW() - 50 });
     const hintText = this.flashText?.text ?? null;
-    const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, shell, question, abort, stopping: this.stopRequested, editing: Boolean(this.editingQueued), action: (a, cx) => this.action(a, cx), attach: (cx) => this.pickAttachments(cx) }))
+    const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, shell, question, abort,
+      retryAttachment: this.conn.status === "connected" ? (ch, cx) => this.retryAttachment(ch, cx) : null,
+      stopping: this.stopRequested, editing: Boolean(this.editingQueued), action: (a, cx) => this.action(a, cx), attach: (cx) => this.pickAttachments(cx) }))
       .anchor("bottom_left").w_full()
       .when(Boolean(menu), (e) => e.content(div().w(this.colW()).pb(8).child(menu)));
     // Its height is in the dump: an open menu must not change it (an overlay, not the flow).

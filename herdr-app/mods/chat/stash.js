@@ -54,6 +54,7 @@ export class Stash {
     const c = v.composer;
     const text = c.value.replace(/\s+$/, "");
     const images = c.chips.filter((x) => !x.pending).map((x) => ({ path: x.path, size: x.size ?? null }));
+    if (c.chips.some(x => x.error)) return v.flash("Retry or remove failed attachments before stashing", cx);
     if (c.chips.some((x) => x.pending)) return v.flash("An image is still being attached: stash again once it's in", cx);
     if (!text && !images.length) {
       const list = this.entries();

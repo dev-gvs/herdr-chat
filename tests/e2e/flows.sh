@@ -448,10 +448,16 @@ EOF
   expect '[ ! -e "$ATT" ]' "and its copy" 5
   [ -e "$PROJ/thumb.png" ] && ok "the dropped file is untouched" || fail "the dropped file is gone"
 
-  step "thumb: a file the host refuses says why when it's dropped, and makes no chip"
+  step "thumb: a file the host refuses says why when it's dropped, and can be retried"
   printf 'not a png' >"$PROJ/fake.png"
   cmd "drop:$PROJ/fake.png"
-  expect '[[ "$(d "d[\"flash\"]")" == *"Not a valid PNG"* ]] && [ "$(d "d[\"composer\"][\"chips\"]")" = "[]" ]' "the drop flashes the host's reason, no chip" 5
+  expect '[[ "$(d "d[\"flash\"]")" == *"Not a valid PNG"* ]] && [ "$(d "d[\"composer\"][\"failed\"]")" = 1 ]' "the rejected image stays with its error" 5
+  shot thumb-failed 0.2
+  cp "$PROJ/thumb.png" "$PROJ/fake.png"
+  cmd click:retry-chip:0
+  expect '[ "$(d "d[\"composer\"][\"chipImages\"][0]")" != null ] && [ "$(d "d[\"composer\"][\"failed\"]")" = 0 ]' "retry attaches the repaired file" 5
+  cmd click:chip-x:0
+  expect '[ "$(attachments)" = 0 ]' "retry copy removed" 5
 
   step "thumb: drop, then Enter before the copy is made: the message carries the image"
   N0=$(attachments)
