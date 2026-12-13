@@ -155,27 +155,29 @@ export class Timeline {
     }
     this.laid = { items, offs };
     const rows = [];
-    let place;
+    let first, place;
     if (this.sticky || total <= this.viewH) {
       let used = 0;
       let i = items.length - 1;
       while (i >= 0 && used < this.viewH + OVERSCAN) used += this.h(items[i--]);
-      for (let k = i + 1; k < items.length; k++) rows.push(k);
+      first = i + 1;
+      for (let k = first; k < items.length; k++) rows.push(k);
       this.top = Math.max(0, total - this.viewH);
       place = (e) => (total <= this.viewH ? e.top(0) : e.bottom(pad));
     } else {
       this.top = Math.max(0, Math.min(this.top, total - this.viewH));
       let i = 0;
       while (i < items.length && offs[i] + this.h(items[i]) < this.top - OVERSCAN) i++;
-      const first = i < items.length ? offs[i] : 0;
+      while (i < items.length && offs[i] + this.h(items[i]) <= this.top) rows.push(i++);
+      first = i;
       while (i < items.length && offs[i] < this.top + this.viewH + OVERSCAN) rows.push(i++);
-      place = (e) => e.top(first - this.top);
+      place = (e) => e.top((offs[first] ?? total - pad) - this.top);
     }
     this.offsets = new Map(rows.map((i) => [items[i].id, offs[i]]));
     this.shown = rows.map((i) => items[i].id);
     if (this.top < 300 && onNearTop && !this.sticky) onNearTop();
     else if (this.sticky && total < this.viewH && onNearTop) onNearTop();
-    const measured = (it) => div().id(`row-${it.id}`).w_full()
+    const measured = (it) => div().id(`row-${it.id}`).w_full().flex_none()
       .child(row(it)).on_size_change((s, cx) => {
       const h = s.height / this.scale();
       const old = this.heights.get(it.id);
@@ -202,11 +204,16 @@ export class Timeline {
       const crossed = off !== undefined && this.total - dh <= this.viewH && this.total > this.viewH;
       if (!this.sticky || old === undefined || crossed) cx.notify();
     });
-    const children = rows.map((i) => measured(items[i]));
-    // GPUI clears the native selection when its TextView misses a frame.
+    // Markdown can resize after a remount, before on_size_change can correct top.
+    // Above the view, measure at full height without pushing the visible rows.
+    const slot = (i) => v_flex().id(`slot-${items[i].id}`).w_full().flex_none()
+      .when(i < first, (e) => e.h(0).overflow_hidden())
+      .child(measured(items[i]));
+    const children = rows.map(slot);
+    // GPUI clears the native selection if its TextView disappears or changes ancestry.
     if (selected && !this.offsets.has(selected) && rows.length) {
       const i = items.findIndex((it) => it.id === selected);
-      if (i >= 0) children.push(measured(items[i]).absolute().left(0).top(offs[i] - offs[rows[0]]));
+      if (i >= 0) children.push(slot(i).absolute().left(0).top(offs[i] - (offs[first] ?? total - pad)));
     }
     return div().id(this.id).relative().flex_1().min_h(0).w_full().overflow_hidden()
       .on_size_change((s, cx) => {
