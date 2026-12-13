@@ -172,3 +172,15 @@ if want workscroll; then
   expect '[ "$(d "(d[\"workScroll\"].get(\"$G\") or {}).get(\"top\", 0) >= 150")" = true ]' "reopening group restores its inner scroll position" 5
   expect no_mod_errors "no mod errors" 3
 fi
+
+if want a11y; then
+  step "a11y: announcer emits status and completed speaker announcements without replaying history"
+  CHAT=$(open_chat a11y)
+  ready
+  expect '[ "$(d "len(d[\"announcer\"][\"history\"])")" = 0 ]' "no announcements before first turn" 5
+  send_text "hello"
+  expect '[ "$(phase)" = idle ]' "turn settled" 15
+  expect '[ "$(d "\"Pi said:\" in d[\"announcer\"][\"detail\"]")" = true ]' "completed response announced with speaker prefix" 5
+  expect '[ "$(d "any(h[\"channel\"] == \"status\" and h[\"text\"] == \"Working\" for h in d[\"announcer\"][\"history\"])")" = true ]' "Working status announced on polite status channel" 5
+  expect no_mod_errors "no mod errors" 3
+fi

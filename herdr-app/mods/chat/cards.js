@@ -23,6 +23,7 @@ import { plainLine } from "./plaintext.js";
 import { modelSwitchNote, switchRow } from "./switchrow.js";
 import { questionAnswerPreview, shellCommandBlock, toolBodyView } from "./toolresults.js";
 import { subagentPreview } from "./related.js";
+import { withA11y } from "./announcer.js";
 
 const MAX_LINES = 400;
 
@@ -219,7 +220,9 @@ function user(it, c) {
     .children(foldBtn ? [foldBtn] : [])
     .children([images(it.imagePaths, it.imageSizes, it.id, c)].filter(Boolean))
     .children(it.files?.length ? [userFileCards(it.files, it.id, t, c.openAttachment)] : []);
-  const bubbleRow = hoverable(h_flex().gap(6).items_end().justify_end(), it, c)
+  const speakerHeading = withA11y(div().id(`spk-u-${it.id}`).w(0).h(0).overflow_hidden(), { role: "heading", level: 3, label: "You" });
+  const bubbleRow = withA11y(hoverable(h_flex().gap(6).items_end().justify_end(), it, c), { role: "article", label: "You" })
+    .child(speakerHeading)
     .child(div().flex_none().pb(2).child(actions(it, null, c, { align: "end", text: typedText(it, text) })))
     .child(bubble);
   const note = modelSwitchNote(it.modelSwitch, c, `ms-${it.id}`);
@@ -294,7 +297,10 @@ function report(it, from, text, c) {
 function assistant(it, c, footer, slot, changed) {
   const t = c.t;
   const over = !slot && !it.streaming && c.hover === it.id;
-  return hoverable(v_flex().relative().gap(SPACE.slotGap), it, c)
+  const speaker = c.agentName || "Assistant";
+  const speakerHeading = withA11y(div().id(`spk-a-${it.id}`).w(0).h(0).overflow_hidden(), { role: "heading", level: 3, label: speaker });
+  return withA11y(hoverable(v_flex().relative().gap(SPACE.slotGap), it, c), { role: "article", label: speaker })
+    .child(speakerHeading)
     .when(Boolean(it.autonomous), (e) => e.child(h_flex().gap(5).items_center().text_size(11).text_color(t.dim).child(icon("rotate", 11)).child("on its own")))
     .when(Boolean(it.text), (e) => e.child(div().text_size(14).line_height(`${SPACE.lineH}px`).child(blocks(it, c))))
     .when(it.stopReason === "aborted", (e) => e.child(div().text_size(11.5).text_color(t.dim).child("Stopped")))

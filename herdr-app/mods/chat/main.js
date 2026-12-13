@@ -42,6 +42,7 @@ import { Store } from "./store.js";
 import { Timeline } from "./timeline.js";
 import { readTimelinePosition, rememberTimelinePosition } from "./scrollmem.js";
 import { WorkGroupScroller } from "./workscroll.js";
+import { ThreadAnnouncer, withA11y } from "./announcer.js";
 import { lineOf, planProgress, row, samePlan } from "./cards.js";
 import { buildRows, cardLive, groupCards } from "./rows.js";
 import { isAgentSwitch, switchLabel } from "./switchrow.js";
@@ -150,6 +151,10 @@ export default class HerdrChat extends View {
     this.expanded = new Set();
     this.userBodyHeights = new Map();
     this.workScroll = new WorkGroupScroller();
+    this.announcer = new ThreadAnnouncer({
+      schedule: (ms, fn) => cx.spawn(async (cx) => { await cx.sleep(ms); fn(); this.debug?.mark(); cx.notify(); }),
+      onUpdate: () => this.debug?.mark(),
+    });
     this.modalFocus = cx.focus_handle();
     this.workFocus = new Map();
     this.workOrder = [];
@@ -965,6 +970,7 @@ export default class HerdrChat extends View {
       }
       this.afterState(cx);
       this.syncCode(cx);
+      this.announcer.seed(this.sessionKey(), this.store.items, this.store.state);
     } else if (rec.t === "patch") {
       if (!this.store.patch(rec)) {
         this.log(`seq gap at ${rec.seq} (had ${this.store.seq}): resync`);
@@ -980,6 +986,13 @@ export default class HerdrChat extends View {
       }
       if (rec.state) this.afterState(cx);
       if (rec.upsert?.some((it) => it.kind === "assistant" && it.blocks)) this.syncCode(cx);
+      this.announcer.observe({
+        sessionKey: this.sessionKey(),
+        items: this.store.items,
+        state: this.store.state,
+        speaker: this.providerName(),
+        activityLabel: this.activity()?.text ?? null,
+      });
     } else if (rec.t === "toast") {
       notify({ title: this.providerName(), body: rec.text, level: rec.level === "warning" ? "warning" : rec.level === "error" ? "error" : "info" });
       this.log(`toast ${rec.level}: ${rec.text}`);
@@ -3297,7 +3310,7 @@ export default class HerdrChat extends View {
       picker: this.picker ? pickerDump(this.picker) : null,
       closedBy: this.closedBy ?? null, footerTier: this.footerTier ?? null, footerStatuses: this.footerStatuses ?? null, bottomH: this.bottomH ?? null, queueLabels: queueLabels(s).map((x) => x[0]), byeAt: this.byeAt ?? null,
       handoff: this.handoff, transcript: this.transcript, hostHandoff: s.handoff ?? null, conflict: s.conflict ?? null,
-      media: this.media.dump(), fileMenu: this.fileMenu.dump(), lastLink: this.lastLink ?? null, find: this.find.dump(), workScroll: this.workScroll.dump(), reply: this.quotes.reply, htmlPreview: this.lastPreview ?? null, details: this.detailsOpen ? { open: true, choosing: Boolean(this.detailsChoosing), shown: this.detailsShown ?? null } : { open: false, model: detailsModel(this) }, related: { open: Boolean(this.relatedOpen), ...relatedModel(this) }, selection: this.selection.dump(), stash: this.stash.dump(), minimap: this.minimap.dump(), sideChat: this.lastSideChat ?? null,
+      media: this.media.dump(), fileMenu: this.fileMenu.dump(), lastLink: this.lastLink ?? null, find: this.find.dump(), workScroll: this.workScroll.dump(), announcer: this.announcer.dump(), reply: this.quotes.reply, htmlPreview: this.lastPreview ?? null, details: this.detailsOpen ? { open: true, choosing: Boolean(this.detailsChoosing), shown: this.detailsShown ?? null } : { open: false, model: detailsModel(this) }, related: { open: Boolean(this.relatedOpen), ...relatedModel(this) }, selection: this.selection.dump(), stash: this.stash.dump(), minimap: this.minimap.dump(), sideChat: this.lastSideChat ?? null,
       // Where rows are (layout px from the timeline's top) and the chat is (window px): the e2e's pointer drags.
       layoutAt: { root: this.selection.root, scale: uiScale(), colLeft: this.colLeft(), top: this.timeline.top, viewH: this.timeline.viewH, total: this.timeline.total,
         rows: (this.timeline.laid?.items ?? []).map((r, i) => ({ id: r.id, y: this.timeline.laid.offs[i], h: this.timeline.h(r) })).slice(-30) }, quotes: this.quotes.chips(this.composer).map((x) => this.quotes.cited.get(x.token.id)),
@@ -3754,6 +3767,10 @@ export default class HerdrChat extends View {
     if (popup) el = el.relative().child(popup);
     const fmenu = this.fileMenu.view(theme());
     if (fmenu) el = el.relative().child(fmenu);
+    // Two polite live regions (detail + status), avoiding role="status" per Orca compatibility.
+    const a11yDetail = withA11y(div().id("a11y-live-detail").w(0).h(0).overflow_hidden(), { role: "region", live: "polite", label: this.announcer.detailText });
+    const a11yStatus = withA11y(div().id("a11y-live-status").w(0).h(0).overflow_hidden(), { role: "region", live: "polite", label: this.announcer.statusText });
+    el = el.child(a11yDetail).child(a11yStatus);
     return this.debug?.fps ? el.relative().child(fps_monitor()) : el;
   }
 

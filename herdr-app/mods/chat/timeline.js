@@ -20,6 +20,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
+import { withA11y } from "./announcer.js";
 
 const OVERSCAN = 400;
 export const TURN_ANCHOR_OFFSET = 24; // T3 Code's CHAT_TIMELINE_ANCHOR_OFFSET
@@ -291,7 +292,7 @@ export class Timeline {
       const i = items.findIndex((it) => it.id === selected);
       if (i >= 0) children.push(slot(i).absolute().left(0).top(offs[i] - (offs[first] ?? total - pad)));
     }
-    return div().id(this.id).relative().flex_1().min_h(0).w_full().overflow_hidden()
+    return withA11y(div().id(this.id).relative().flex_1().min_h(0).w_full().overflow_hidden(), { role: "log", label: "Conversation" })
       .on_size_change((s, cx) => {
         if (s.height === this.viewPt) return;
         this.viewPt = s.height;
