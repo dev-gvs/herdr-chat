@@ -39,8 +39,8 @@ if want changed; then
   CF=$(d '[r["changed"] for r in d["rows"] if r.get("changed")][0]["id"]')
   [ "$(d "[r['changed'] for r in d['rows'] if r.get('changed')][0]['files']")" = '["src/a.ts", "src/b.ts", "docs/notes.md", "README.md"]' ] \
     && ok "the four files, relative to the chat's folder" || fail "files $(d "[r['changed'] for r in d['rows'] if r.get('changed')][0]['files']")"
-  [ "$(d "[r['changed'] for r in d['rows'] if r.get('changed')][0]['totals']")" = '{"count": 4, "additions": 6, "deletions": 3}' ] \
-    && ok "totals: 4 files +6 -3" || fail "totals $(d "[r['changed'] for r in d['rows'] if r.get('changed')][0]['totals']")"
+  [ "$(d "[r['changed'] for r in d['rows'] if r.get('changed')][0]['totals']")" = '{"count": 4, "additions": 9, "deletions": 3}' ] \
+    && ok "totals: 4 files +9 -3 (includes Write docs/notes.md +3)" || fail "totals $(d "[r['changed'] for r in d['rows'] if r.get('changed')][0]['totals']")"
   [ "$(d "[r['kind'] for r in d['rows'] if r.get('changed')][0]")" = item ] && ok "the card is part of the answer's row" || fail "card row kind"
   shot changed-1-card 1
 
@@ -54,6 +54,15 @@ if want changed; then
   expect 'overlay_open chat && [[ "$(d "d[\"turnDiffOpen\"][\"focus\"]")" == */src/b.ts ]]' "the diff dialog opens at src/b.ts" 5
   expect '[ "$(dbg turndiff "len(d[\"turndiff\"][\"files\"])")" = 4 ]' "it shows the four files" 5
   shot changed-3-diff 1.2
+  cmd "turndiff:mode:split"
+  expect '[ "$(dbg turndiff "d[\"turndiff\"][\"mode\"]")" = split ]' "diff viewer switches to split mode" 5
+  shot changed-4-split 0.8
+  cmd "turndiff:wrap"
+  cmd "turndiff:ws"
+  cmd "turndiff:collapse:0"
+  cmd "turndiff:copy:1"
+  expect '[ "$(dbg turndiff "d[\"turndiff\"][\"wrap\"] and d[\"turndiff\"][\"ignoreWs\"] and len(d[\"turndiff\"][\"collapsed\"]) == 1 and d[\"turndiff\"][\"copied\"] == \"src/b.ts\"")" = true ]' "wrap, ignore-ws, per-file collapse, and copy relative path work" 5
+  shot changed-5-controls 0.6
   do_ overlay.close
 fi
 

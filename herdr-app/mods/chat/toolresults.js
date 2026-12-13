@@ -249,6 +249,18 @@ export function toolBodyView(it, d, c, lineOf) {
     if (view) return view;
   }
 
+  // Write tool: render real add-only diff when available, else byte summary
+  if (d.type === "write" && (d.diffLines?.length || d.diff)) {
+    const header = h_flex().w_full().px(10).py(6).gap(8).items_center().justify_between()
+      .border_b_1().border_color(alpha(t.border, 0.6))
+      .child(h_flex().min_w(0).gap(8).items_center()
+        .when(Boolean(d.path), (e) => e.child(clickablePath(`write-path-${it.id}`, d.path, 1, c)))
+        .when(d.added != null, (e) => div().flex_none().font_family(c.mono).text_size(11.5).text_color(t.ansi2).child(`+${d.added}`)))
+      .when(d.bytes != null, (e) => div().flex_none().text_size(11).text_color(t.dim).child(`${count(d.bytes)} bytes`));
+    return frame(t).child(header).child(div().px(6).py(6)
+      .child(d.diffLines?.length ? diffView(it.id, d.diffLines, c) : textDiff(it.id, d.diff, c)));
+  }
+
   // Write / generic / fallback
   const parts = [];
   if (d.type === "write" && d.bytes != null) {

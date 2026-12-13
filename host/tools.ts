@@ -80,7 +80,12 @@ export function diffFromEdits(path: string, args: Rec): string | null {
   return out.join("\n") + "\n";
 }
 
-/** `structuredPatch`-style hunks ({oldStart, oldLines, newStart, newLines, lines}) → a unified diff. */
+/** Synthesize a unified add-only diff for a newly written file (capped at 256 KB). */
+export function diffFromWrite(path: string, content: string): string | null {
+  if (!content || Buffer.byteLength(content) > 256 * 1024) return null;
+  const lines = content.replace(/\n$/, "").split("\n");
+  return [`--- /dev/null`, `+++ ${path}`, `@@ -0,0 +1,${lines.length} @@`, ...lines.map((l) => `+${l}`)].join("\n") + "\n";
+}
 export function diffFromHunks(path: string, hunks: unknown): string | null {
   if (!Array.isArray(hunks) || !hunks.length) return null;
   const out = [`--- ${path}`, `+++ ${path}`];
@@ -141,15 +146,17 @@ export function presentTool(map: ToolMap, name: string, args: unknown, cwd: stri
       return { title: `Edit ${rel(path)}`, detail: { type: "edit", path, diff: diffFromEdits(rel(path), a) } };
     case "write": {
       const content = str(a.content);
-      return { title: `Write ${rel(path)}`, detail: { type: "write", path, ...(content !== undefined ? { bytes: Buffer.byteLength(content) } : {}) } };
+      const diff = content !== undefined ? diffFromWrite(rel(path), content) : null;
+      return { title: `Write ${rel(path)}`, detail: { type: "write", path, ...(content !== undefined ? { bytes: Buffer.byteLength(content) } : {}), ...(diff ? { diff } : {}) } };
     }
     case "file_change": {
       const changes: Rec[] = Array.isArray(a.changes) ? a.changes : [];
       const p = str(changes[0]?.path) ?? "";
       const more = changes.length > 1 ? ` (+${changes.length - 1})` : "";
       if (changes.length === 1 && changes[0]!.kind?.type === "add") {
-        const diff = str(changes[0]!.diff);
-        return { title: `Write ${rel(p)}`, detail: { type: "write", path: p, ...(diff !== undefined ? { bytes: Buffer.byteLength(diff) } : {}) } };
+        const raw = str(changes[0]!.diff);
+        const diff = raw !== undefined ? diffFromWrite(rel(p), raw) : null;
+        return { title: `Write ${rel(p)}`, detail: { type: "write", path: p, ...(raw !== undefined ? { bytes: Buffer.byteLength(raw) } : {}), ...(diff ? { diff } : {}) } };
       }
       return { title: `Edit ${rel(p)}${more}`, detail: { type: "edit", path: p, diff: diffFromChanges(changes, rel) } };
     }

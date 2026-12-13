@@ -16,6 +16,7 @@ import { tableWithMenu } from "./tablemenu.js";
 import { isWrapped, runInTerminal, runnableCommand, sliceSpans, toggleWrap, wrapRows } from "./codeactions.js";
 import { owners } from "./codeview.js";
 import { linkifyMarkdownFiles } from "./mdlinks.js";
+import { applyIgnoreWhitespace, applyIntraLine, buildSplitRows } from "./diffmath.js";
 
 export const CODE_CAP = 30; // lines shown before "Show all N lines"
 const RENDER_MAX = 600; // lines ever built for one block (the rest: copy it)
@@ -283,12 +284,54 @@ export function outputBox(key, lines, c, { first = null, cap = 400, maxH = null,
     .children(rows);
 }
 
-// diffLines (protocol v2): gutter with old/new numbers, +/− tints, highlighted spans.
-export function diffView(key, lines, c, { cap = 600 } = {}) {
+// diffLines (protocol v2): gutter with old/new numbers, +/− tints, intra-line highlights,
+// unified or split view, optional line wrap and ignore-whitespace filtering.
+export function diffView(key, lines, c, { cap = 600, mode = "unified", wrap = false, ignoreWs = false, intra = true, cols = 88 } = {}) {
   const t = c.t;
-  const shown = lines.filter((l) => l.kind !== "meta").slice(0, cap); // the card's title names the file
+  let shown = lines.filter((l) => l.kind !== "meta").slice(0, cap);
+  if (ignoreWs) shown = applyIgnoreWhitespace(shown, true);
+  if (intra) shown = applyIntraLine(shown, alpha(t.ansi1, 0.34), alpha(t.ansi2, 0.34));
   const maxN = Math.max(...shown.map((l) => Math.max(l.old ?? 0, l.new ?? 0)), 9);
   const nw = String(maxN).length * 7.4 + 8;
+
+  const renderSpans = (spans, colCap) => {
+    if (!wrap) return codeLine(spans, t, t.foreground);
+    const text = (spans ?? []).map((s) => s.text ?? "").join("");
+    const wrapped = wrapRows([text], Math.max(16, colCap));
+    if (wrapped.length <= 1) return codeLine(spans, t, t.foreground);
+    return v_flex().min_w(0).children(wrapped.map((row) =>
+      codeLine(row.c0 === 0 && row.last ? spans : sliceSpans(spans, row.c0, row.c0 + row.len), t, t.foreground)));
+  };
+
+  if (mode === "split") {
+    const pairs = buildSplitRows(shown);
+    const halfCols = Math.max(18, Math.floor((cols - 8) / 2));
+    const cell = (l, side) => {
+      if (!l) return div().flex_1().min_w(0).bg(alpha(t.muted, 0.04));
+      const add = l.kind === "add", del = l.kind === "del";
+      const tint = add ? alpha(t.ansi2, 0.13) : del ? alpha(t.ansi1, 0.13) : null;
+      const num = side === "left" ? l.old : l.new;
+      return h_flex().flex_1().min_w(0).items_start().when(Boolean(tint), (e) => e.bg(tint))
+        .child(div().flex_none().w(nw).pr(6).flex().justify_end().text_color(t.dim).opacity(0.75).child(num != null ? String(num) : ""))
+        .child(div().flex_none().w(14).text_color(add ? t.ansi2 : del ? t.ansi1 : t.dim).child(add ? "+" : del ? "−" : " "))
+        .child(div().flex_1().min_w(0).overflow_hidden().child(renderSpans(l.spans, halfCols)));
+    };
+    const rows = pairs.map((p) => {
+      if (p.kind === "hunk") {
+        return h_flex().flex_none().h(LINE_H + 3).items_center().px(8).bg(alpha(t.ansi4, 0.07)).text_color(t.dim)
+          .child(codeLine(p.line.spans, t, t.dim));
+      }
+      return h_flex().flex_none().w_full().items_stretch()
+        .child(cell(p.left, "left"))
+        .child(div().flex_none().w(1).bg(alpha(t.border, 0.5)))
+        .child(cell(p.right, "right"));
+    });
+    return v_flex().id(`diff-${key}`).w_full().rounded(6).overflow_hidden().bg(c.codeBg).py(4)
+      .font_family(c.mono).text_size(12).line_height(`${LINE_H}px`)
+      .children(rows)
+      .when(lines.length > cap, (e) => e.child(div().px(8).text_size(11).text_color(t.dim).child(`… ${plural(lines.length - cap, "more line")}`)));
+  }
+
   const rows = shown.map((l) => {
     if (l.kind === "hunk" || l.kind === "meta") {
       return h_flex().flex_none().h(LINE_H + 3).items_center().px(8).bg(alpha(t.ansi4, 0.07)).text_color(t.dim)
@@ -296,23 +339,25 @@ export function diffView(key, lines, c, { cap = 600 } = {}) {
     }
     const add = l.kind === "add", del = l.kind === "del";
     const tint = add ? alpha(t.ansi2, 0.13) : del ? alpha(t.ansi1, 0.13) : null;
-    let row = h_flex().flex_none().min_w_full()
+    let row = h_flex().flex_none().min_w_full().items_start()
       .child(div().flex_none().w(nw).pr(6).flex().justify_end().text_color(t.dim).opacity(0.75).child(l.old != null && !add ? String(l.old) : ""))
       .child(div().flex_none().w(nw).pr(6).flex().justify_end().text_color(t.dim).opacity(0.75).child(l.new != null && !del ? String(l.new) : ""))
       .child(div().flex_none().w(16).text_color(add ? t.ansi2 : del ? t.ansi1 : t.dim).child(add ? "+" : del ? "−" : " "))
-      .child(codeLine(l.spans, t, t.foreground));
+      .child(wrap ? div().flex_1().min_w(0).child(renderSpans(l.spans, cols)) : codeLine(l.spans, t, t.foreground));
     if (tint) row = row.bg(tint);
     return row;
   });
-  return v_flex().id(`diff-${key}`).w_full().rounded(6).overflow_hidden().overflow_x_scroll().bg(c.codeBg).py(4)
-    .font_family(c.mono).text_size(12).line_height(`${LINE_H}px`)
+  let box = v_flex().id(`diff-${key}`).w_full().rounded(6).overflow_hidden().bg(c.codeBg).py(4)
+    .font_family(c.mono).text_size(12).line_height(`${LINE_H}px`);
+  if (!wrap) box = box.overflow_x_scroll();
+  return box
     .children(rows)
     .when(lines.length > cap, (e) => e.child(div().px(8).text_size(11).text_color(t.dim).child(`… ${plural(lines.length - cap, "more line")}`)));
 }
 
 // A unified diff as text (v1 hosts): +/− tints only.
-export function textDiff(key, text, c) {
-  const lines = (text ?? "").replace(/\n$/, "").split("\n").slice(0, 600);
+export function textDiff(key, text, c, opts = {}) {
+  const lines = (text ?? "").replace(/\n$/, "").split("\n").slice(0, opts.cap ?? 600);
   let o = null, n = null;
   const dl = lines.map((l) => {
     const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l);
@@ -323,5 +368,5 @@ export function textDiff(key, text, c) {
     const r = { kind: "ctx", old: o != null ? o++ : null, new: n != null ? n++ : null, spans: [{ text: l.replace(/^ /, "") }] };
     return r;
   });
-  return diffView(key, dl, c);
+  return diffView(key, dl, c, opts);
 }

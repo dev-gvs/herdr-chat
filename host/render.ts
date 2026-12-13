@@ -374,7 +374,7 @@ export class Renderer {
 
   private prepareTool(item: ToolItem): void {
     const d = item.detail;
-    const diff = d.type === "edit" ? d.diff : null;
+    const diff = d.type === "edit" || d.type === "write" ? (d.diff ?? null) : null;
     const s = this.seen.get(item);
     if (s && s.warm === warm && s.output === item.output && s.status === item.status && s.detail === d && s.diff === diff) return;
     this.seen.set(item, { warm, output: item.output, status: item.status, detail: d, diff });
@@ -388,7 +388,7 @@ export class Renderer {
     } else if (d.type === "read") {
       if (!item.output) delete item.outputLines;
       else item.outputLines = item.status === "error" ? plainLines(item.output) : readLines(item.output, d.path);
-    } else if (d.type === "edit") {
+    } else if (d.type === "edit" || d.type === "write") {
       if (!d.diff) {
         delete d.diffLines;
         delete d.added;

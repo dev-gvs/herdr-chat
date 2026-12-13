@@ -27,7 +27,7 @@ export type ToolDetail =
   | { type: "bash"; command: string; exitCode?: number | null }
   | { type: "read"; path: string; offset?: number; limit?: number }
   | { type: "edit"; path: string; diff: string | null; added?: number; removed?: number; diffLines?: DiffLine[] }
-  | { type: "write"; path: string; bytes?: number }
+  | { type: "write"; path: string; bytes?: number; diff?: string | null; added?: number; removed?: number; diffLines?: DiffLine[] }
   | { type: "search"; tool: string; query?: string; path?: string }
   | { type: "web"; tool: "fetch" | "search"; url?: string; query?: string }
   | { type: "agent"; description: string; agentType?: string; model?: string }

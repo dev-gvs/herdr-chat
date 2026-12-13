@@ -240,7 +240,7 @@ type ToolDetail =
   | { type: "edit"; path: string; diff: string | null;             // unified diff text when known
       added?: number; removed?: number;                             // v2: line counts
       diffLines?: { kind: "hunk" | "add" | "del" | "ctx" | "meta"; old?: number; new?: number; spans: Span[] }[] }  // v2: highlighted
-  | { type: "write"; path: string; bytes?: number }
+  | { type: "write"; path: string; bytes?: number; diff?: string | null; added?: number; removed?: number; diffLines?: DiffLine[] }
   | { type: "search"; tool: string; query?: string; path?: string } // grep, find, ls
   | { type: "generic"; server?: string; tool: string };             // MCP (mcp__server__tool) and anything else
 ```
