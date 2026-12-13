@@ -51,7 +51,7 @@ import { branchChip, emptyState, folderChip, footerControls, planStrip, queueChi
 import { openFile } from "./files.js";
 import { isPdf, openWithSystem, pickFiles } from "./attach.js";
 import { TurnDiff } from "./turndiff.js";
-import { Composer, rank, stopButton, richText, setRichText } from "./composer.js";
+import { Composer, promptLengthMessage, rank, stopButton, richText, setRichText } from "./composer.js";
 import { Picker, menuView, slashItems, wheel as wheelMenu } from "./menus.js";
 import { DialogCard } from "./dialogs.js";
 import { rewindCard } from "./rewind.js";
@@ -77,7 +77,7 @@ import { relatedChip, relatedModel } from "./related.js";
 import { Stash, typedChar } from "./stash.js";
 import { BackgroundWork, presentBackground } from "./background.js";
 import { shellChip, shellCommandOf } from "./shell.js";
-import { recoveryBanner } from "./limits.js";
+import { recoveryBanner, recoveryWords } from "./limits.js";
 import { blocking, solid, topFade } from "./overlay.js";
 import { PlanCards } from "./plancard.js";
 import { McpCards } from "./mcpcard.js";
@@ -175,6 +175,7 @@ export default class HerdrChat extends View {
     this.sending = false;
     this.stopRequested = false;
     this.sendNotice = null;
+    this.promptTooLong = null; // the oversized-send warning (composer.js), while it stands
     this.ops = [];
     this.logLines = [];
     this.loadingOlder = false;
@@ -459,6 +460,13 @@ export default class HerdrChat extends View {
         inbox().delete(key);
         if (transfer.expires > Date.now()) this.receiveTransfer(transfer, cx);
       }
+    }
+    // T3 Code's deadline hook: the banner's wording turns at the reset, so a
+    // render must happen then even when nothing else changes.
+    const resetAt = this.store.state.limitStop?.resetAt;
+    if (resetAt != null && resetAt > Date.now() && this.limitArmedAt !== resetAt) {
+      this.limitArmedAt = resetAt;
+      cx.timer.after(resetAt - Date.now() + 50, (cx) => { this.debug.mark(); cx.notify(); });
     }
     const me = this.myPane();
     let changed = false;
@@ -1143,6 +1151,9 @@ export default class HerdrChat extends View {
     if (!text.trim() && !images.length) return;
     this.finishTyping(cx);
     if (this.sending) return this.sendWarning("Still sending your previous message.", "Send again once it goes through or fails.", cx);
+    // As T3 Code: an oversized prompt is caught before the send, and the warning stands until it fits.
+    const tooLong = promptLengthMessage(text, this.quotes.wrap(text, this.composer));
+    if (tooLong) { this.promptTooLong = tooLong; cx.notify(); return; }
     const failed = this.composer.chips.filter(ch => ch.error);
     if (failed.length) {
       const chips = [...this.composer.chips];
@@ -3410,7 +3421,7 @@ export default class HerdrChat extends View {
       sticky: this.timeline.sticky, atEnd: this.timeline.atEnd, turnAnchor: this.timeline.turnAnchor?.id ?? null, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, visibleH: Math.round(this.timeline.viewH - (this.timeline.pad ?? 0)), pad: Math.round(this.timeline.pad ?? 0), scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
       questionStop: this.store.working() && this.visibleDialog()?.method === "questions",
       sending: this.sending, sendNotice: this.sendNotice,
-      composer: { failed: this.composer.chips.filter(c => c.error).length, text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null },
+      composer: { failed: this.composer.chips.filter(c => c.error).length, text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null, promptTooLong: this.promptTooLong },
       menu: m ? { kind: m.kind, query: m.query, start: m.start ?? null, sel: m.sel, top: m.top ?? 0, count: m.items.length,
         items: m.items.slice(0, 12).map((x) => (typeof x === "string" ? x : x.path ?? x.name ?? x.label)) } : null,
       picker: this.picker ? pickerDump(this.picker) : null,
@@ -3454,7 +3465,7 @@ export default class HerdrChat extends View {
       heightsSeen: this.timeline.heightsSeen?.dump() ?? null, thumbsSeen: this.thumbsSeen?.dump() ?? null,
       blocks: this.store.items.filter((it) => it.kind === "assistant" && it.blocks?.length).map((it) => ({ id: it.id, types: it.blocks.map((b) => b.type + (b.open ? "*" : "")) })),
       renderError: this.renderError ?? null,
-      limits: s.limits ?? null, limitStop: s.limitStop ?? null, limitsOpen: Boolean(this.limitsOpen), limitsLoading: Boolean(this.limitsLoading), limitsError: this.limitsError ?? null,
+      limits: s.limits ?? null, limitStop: s.limitStop ?? null, limitBanner: recoveryWords(this), limitsOpen: Boolean(this.limitsOpen), limitsLoading: Boolean(this.limitsLoading), limitsError: this.limitsError ?? null,
       planCards: this.planCards.dump(), mcpCards: this.mcpCards.dump(),
       switches: this.store.items.filter((it) => it.modelSwitch).map((it) => ({ id: it.id, ...it.modelSwitch })),
       switchNotes: this.store.items.filter((it) => it.modelSwitch && !isAgentSwitch(it.modelSwitch)).map((it) => ({ id: it.id, label: switchLabel(it.modelSwitch, (m) => this.modelName(m)) })),
@@ -3730,6 +3741,11 @@ export default class HerdrChat extends View {
       : menuView(this.composer.menu, t, { onPick: (i, cx) => this.pickMenu(i, cx), onWheel: (dy, cx) => this.wheel(dy, cx),
         onOutside: (cx) => this.outside(cx), keys: (name) => this.slashKey(name) });
     const working = this.store.working();
+    // The oversized warning lifts once the prompt fits, as T3 Code recomputes it on every change.
+    if (this.promptTooLong) {
+      const text = this.composer.message().replace(/\s+$/, "");
+      this.promptTooLong = promptLengthMessage(text, this.quotes.wrap(text, this.composer));
+    }
     const question = working && this.visibleDialog()?.method === "questions";
     const abort = cx => this.abort(cx);
     const shell = shellCommandOf(this.composer.value, s) !== null;
@@ -3739,7 +3755,7 @@ export default class HerdrChat extends View {
     const hintText = this.flashText?.text ?? null;
     const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, shell, question, abort,
       retryAttachment: this.conn.status === "connected" ? (ch, cx) => this.retryAttachment(ch, cx) : null,
-      stopping: this.stopRequested, editing: Boolean(this.editingQueued), action: (a, cx) => this.action(a, cx), attach: (cx) => this.pickAttachments(cx) }))
+      stopping: this.stopRequested, promptLengthError: this.promptTooLong, editing: Boolean(this.editingQueued), action: (a, cx) => this.action(a, cx), attach: (cx) => this.pickAttachments(cx) }))
       .anchor("bottom_left").w_full()
       .when(Boolean(menu), (e) => e.content(div().w(this.colW()).pb(8).child(menu)));
     // Its height is in the dump: an open menu must not change it (an overlay, not the flow).

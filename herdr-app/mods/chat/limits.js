@@ -135,8 +135,9 @@ function limitsPanel(v, t) {
     .when(Boolean(rows.length && error), (e) => e.child(div().id("limits-error").pt(2).text_size(11.5).text_color(t.blocked).child(error)));
 }
 
-// The banner when the last run stopped on a usage limit. Null otherwise.
-export function recoveryBanner(v, t) {
+// The banner's words and schedule state, as T3 Code's: which description the
+// deadline gets, and the resume and snooze labels. The dump reads it too.
+export function recoveryWords(v) {
   const s = v.store.state;
   const stop = s.limitStop;
   if (!stop) return null;
@@ -145,8 +146,21 @@ export function recoveryBanner(v, t) {
   const resumes = canSchedule && stop.autoResume;
   const resetPassed = stop.resetAt != null && stop.resetAt <= now;
   const snoozed = stop.snoozed && !resetPassed;
+  // T3 Code's three wordings: a scheduled resume not yet due says "Resumes",
+  // a deadline passed says "Reset", a future one "Resets".
   const description = stop.resetAt == null ? "Reset time unavailable; retry manually"
-    : `${resumes ? "Resumes" : "Resets"} ${upcoming(stop.resetAt, now)}`;
+    : `${resumes && !resetPassed ? "Resumes" : resetPassed ? "Reset" : "Resets"} ${upcoming(stop.resetAt, now)}`;
+  return {
+    canSchedule, resumes, resetPassed, snoozed, description,
+    resumeLabel: resumes ? "Cancel auto-resume" : resetPassed ? "Resume now" : "Resume at reset",
+    snoozeLabel: snoozed ? "Wake now" : "Snooze until reset",
+  };
+}
+
+// The banner when the last run stopped on a usage limit. Null otherwise.
+export function recoveryBanner(v, t) {
+  const words = recoveryWords(v);
+  if (!words) return null;
   const pending = Boolean(v.limitPending);
   const action = (id, label, disabled, what) => div().id(id).px(4).py(2).text_size(12).font_medium()
     .text_color(disabled ? t.dim : t.foreground)
@@ -158,8 +172,8 @@ export function recoveryBanner(v, t) {
     .child(icon("gauge", 14).text_color(color))
     .child(v_flex().flex_1().min_w(0)
       .child(div().font_medium().text_color(t.foreground).child("Usage limit reached"))
-      .child(div().text_size(12).text_color(t.muted).child(description)))
-    .when(canSchedule, (e) => e.child(h_flex().flex_none().gap(12).items_center()
-      .child(action("limit-resume", resumes ? "Cancel auto-resume" : "Resume at reset", pending, { autoResume: !resumes }))
-      .child(action("limit-snooze", snoozed ? "Wake now" : "Snooze until reset", pending || (!snoozed && resetPassed), { snooze: !snoozed }))));
+      .child(div().text_size(12).text_color(t.muted).child(words.description)))
+    .when(words.canSchedule, (e) => e.child(h_flex().flex_none().gap(12).items_center()
+      .child(action("limit-resume", words.resumeLabel, pending, { autoResume: !words.resumes }))
+      .child(action("limit-snooze", words.snoozeLabel, pending || (!words.snoozed && words.resetPassed), { snooze: !words.snoozed }))));
 }
