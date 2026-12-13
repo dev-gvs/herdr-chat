@@ -8,7 +8,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { icon, plural, uiScale } from "./util.js";
+import { icon, plural, providerIcon, uiScale } from "./util.js";
 import { rank } from "./composer.js";
 import { PLATFORM } from "./platform.js";
 
@@ -83,17 +83,30 @@ export function menuView(menu, t, o) {
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(it.description ?? ""))
         .when(Boolean(key), (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(key)))
         .when(Boolean(SOURCE[it.source]), (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(SOURCE[it.source])));
+    } else if (it && typeof it === "object" && it.type === "model") {
+      row = row.child(providerIcon(it.agent, 13))
+        .child(div().flex_none().text_size(12.5).text_color(t.foreground).child(it.label ?? it.name ?? it.id))
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(it.detail ?? ""))
+        .child(div().flex_none().text_size(10.5).text_color(t.dim).child("model"));
     } else {
-      const slash = it.lastIndexOf("/");
-      row = row.child(icon("file-text", 12).text_color(t.dim))
-        .child(div().flex_none().text_size(12.5).text_color(t.foreground).child(slash >= 0 ? it.slice(slash + 1) : it))
-        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(slash >= 0 ? it.slice(0, slash) : ""));
+      const path = typeof it === "string" ? it : it?.path ?? "";
+      const isDir = (it && typeof it === "object" && it.type === "dir") || path.endsWith("/");
+      const clean = isDir ? path.replace(/\/+$/, "") : path;
+      const slash = clean.lastIndexOf("/");
+      const name = (slash >= 0 ? clean.slice(slash + 1) : clean) + (isDir ? "/" : "");
+      const dir = slash >= 0 ? clean.slice(0, slash) : "";
+      row = row.child(icon(isDir ? "folder" : "file-text", 12).text_color(t.dim))
+        .child(div().flex_none().text_size(12.5).text_color(t.foreground).child(name))
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(dir));
     }
     return row;
   });
   const more = menu.items.length > ROWS ? ` · ${start + 1}–${start + list.length} of ${menu.items.length}` : "";
+  const hasMixed = menu.kind === "files" && menu.items.some((x) => typeof x === "object" && x?.type === "model");
+  const countText = hasMixed ? `${menu.items.length} ${menu.items.length === 1 ? "match" : "matches"}`
+    : plural(menu.items.length, menu.kind === "code" ? "language" : menu.kind === "files" ? "file" : menu.skillsOnly ? "skill" : "command");
   const footer = h_flex().px(10).pt(4).gap(10).text_size(10.5).text_color(t.dim)
-    .child(div().flex_1().child(`${plural(menu.items.length, menu.kind === "code" ? "language" : menu.kind === "files" ? "file" : menu.skillsOnly ? "skill" : "command")}${more}`))
+    .child(div().flex_1().child(`${countText}${more}`))
     .child("↑↓ choose · Enter " + (menu.kind === "slash" && !menu.skillsOnly ? "run" : "insert") + (menu.skillsOnly ? "" : " · Tab complete") + " · Esc close");
   return card(t, { id: "menu-card", onWheel: (dy, cx) => o.onWheel(dy, cx), onOutside: o.onOutside })
     .child(v_flex().gap(1).children(rows)).child(footer);

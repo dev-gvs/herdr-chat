@@ -97,7 +97,7 @@ if want commands; then
   ready
   N=$(d 'd["commands"]')
   [ "$N" -ge 15 ] && ok "$N commands in the menu (built-ins first)" || fail "commands: $N"
-  keys_or "text:/" '[ "$(d "d[\"menu\"][\"kind\"]")" = slash ] && [ "$(d "d[\"menu\"][\"count\"]")" = "$N" ]' "clear;type:/" "/ opens the menu with every command"
+  keys_or "text:/" '[ "$(d "d[\"menu\"][\"kind\"]")" = slash ] && [ "$(d "d[\"menu\"][\"count\"]")" -ge "$N" ]' "clear;type:/" "/ opens the menu with every command"
   keys_or "text:mo" '[ "$(d "d[\"menu\"][\"query\"]")" = mo ] && [ "$(d "d[\"menu\"][\"items\"][0]")" = model ]' "clear;type:/mo" "/mo: model first"
   shot commands-1-slash 0.3
   press enter '[ "$(d "d[\"picker\"][\"kind\"]")" = model ]'
@@ -136,6 +136,21 @@ if want commands; then
   expect '[ "$(d "d[\"menu\"][\"kind\"]")" = files ] && [ "$(d "d[\"menu\"][\"items\"][0]")" = README.md ]' "@READ lists README.md" 8
   press enter '[ "$(d "d[\"composer\"][\"text\"]")" = "see @README.md " ]'
   expect '[ "$(d "d[\"composer\"][\"text\"]")" = "see @README.md " ]' "Enter inserts @README.md" 5
+  cmd clear; until_ '[ "$(d "d[\"composer\"][\"text\"]")" = "" ]' 3
+  type_text "ask @haiku"
+  expect '[ "$(d "d[\"menu\"][\"kind\"]")" = files ] && [ "$(d "any(\"Haiku\" in str(x) or \"haiku\" in str(x) for x in d[\"menu\"][\"items\"])")" = true ]' "@haiku lists matching model in mixed @ menu" 8
+  shot commands-2a-at-model 0.3
+  press enter '[ "$(d "(\"ask @\" in d[\"composer\"][\"text\"]) and (\"/\" in d[\"composer\"][\"text\"])")" = true ]'
+  expect '[ "$(d "(\"ask @\" in d[\"composer\"][\"text\"]) and (\"/\" in d[\"composer\"][\"text\"])")" = true ]' "Enter inserts @model mention chip" 5
+  shot commands-2a-model-chip 0.3
+  cmd clear; until_ '[ "$(d "d[\"composer\"][\"text\"]")" = "" ]' 3
+  cmd "link:herdr-file://README.md%3A3"
+  expect '[ "$(d "(d[\"lastLink\"] or {}).get(\"kind\")")" = file ] && [ "$(d "(d[\"lastLink\"] or {}).get(\"line\")")" = 3 ]' "herdr-file link opens file at line 3" 5
+  cmd "filemenu:open:README.md"
+  expect '[ "$(d "bool((d[\"fileMenu\"] or {}).get(\"open\"))")" = true ] && [ "$(d "\"copy-relative\" in d[\"fileMenu\"][\"open\"][\"items\"]")" = true ]' "file right-click context menu shows editor/reveal/copy actions" 5
+  shot commands-2a-file-menu 0.3
+  cmd "filemenu:run:copy-relative"
+  expect '[ "$(d "(d[\"fileMenu\"] or {}).get(\"open\")")" = null ] && [ "$(d "(d[\"fileMenu\"] or {}).get(\"last\", {}).get(\"action\")")" = copy-relative ]' "Copy relative path runs and closes file menu" 5
   # Six providers, two of them Claude Code logins that serve the same model id: the case
   # Pi's backend headings exist for. Their names are the agent's provider ids with the
   # dashes out: checked by id, not by word.

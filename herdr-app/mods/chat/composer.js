@@ -26,7 +26,7 @@
 import { div } from "gpui-kit";
 import { shared, setShared } from "herdr";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
-import { alpha, baseName, fileChip, icon, thumbnail } from "./util.js";
+import { alpha, baseName, fileChip, icon, providerIcon, thumbnail } from "./util.js";
 import { attachButton, composerFileRows, fileName, isPdf } from "./attach.js";
 import { follow } from "./menus.js";
 import { keyHint } from "./shortcuts.js";
@@ -104,6 +104,15 @@ export function rank(name, q) {
 // A skill in the text is a pill (an inline token): its text is the command
 // (`/skill:diagnose`), so the value reads as typed; the pill shows its name.
 export const skillToken = (s) => ({ id: `skill:${s.command}`, text: `/${s.command}`, label: s.name });
+
+// A `@model` mention pill: its text is `@<agent>/<id>`, its chip shows provider icon and display name.
+export const modelToken = (m) => ({
+  id: `model:${m.agent}:${m.id}`,
+  text: `@${m.agent}/${m.id}`,
+  label: m.label ?? m.name ?? m.id,
+  agent: m.agent,
+  detail: m.detail ?? "",
+});
 
 // An image chip's thumbnail: a fixed box, so the composer keeps its height while the image loads.
 const THUMB = { w: 64, h: 48 };
@@ -456,8 +465,11 @@ export class Composer {
       const start = head.length - mid[2].length - 1;
       if (!inPill(start)) return { kind: "slash", query: mid[2], start, skillsOnly: true };
     }
-    const at = /(^|\s)@([^\s@]*)$/.exec(v);
-    if (at) return { kind: "files", query: at[2] };
+    const at = /(^|\s)@([^\s@]*)$/.exec(head);
+    if (at) {
+      const start = head.length - at[2].length - 1;
+      if (!inPill(start)) return { kind: "files", query: at[2], start };
+    }
     return null;
   }
 
@@ -468,10 +480,27 @@ export class Composer {
     follow(m);
   }
 
-  // Replace "@query" at the end with "@path ".
-  insertFile(path) {
-    const v = this.value.replace(/(^|\s)@([^\s@]*)$/, (_m, pre) => `${pre}@${path} `);
-    this.set(v);
+  // Replace "@query" at the cursor with "@path " or a `@model` mention pill.
+  insertFile(item) {
+    const m = this.menu;
+    const start = m?.start ?? Math.max(0, this.value.lastIndexOf("@"));
+    const end = start + 1 + (m?.query?.length ?? 0);
+    if (item && typeof item === "object" && item.type === "model") {
+      const tok = modelToken(item);
+      this.ta.set_selected_range({ start, end });
+      this.ta.replace_with_token(tok);
+      this.ta.replace(" ");
+      this.value = this.ta.value();
+      this.cursor = start + tok.text.length + 1;
+      this.menu = null;
+      return;
+    }
+    const path = typeof item === "string" ? item : item?.path ?? "";
+    const replacement = `@${path} `;
+    this.ta.set_selected_range({ start, end });
+    this.ta.replace(replacement);
+    this.value = this.ta.value();
+    this.cursor = start + replacement.length;
     this.menu = null;
   }
 
@@ -506,7 +535,7 @@ export class Composer {
       if (CARET_KEYS.has(e.key)) cx.notify();
     }).on_mouse_up("left", (_e, cx) => cx.notify());
     wrap = wrap.child(Textarea.new(this.ta).w_full().px(16).pt(14).pb(4).text_size(14).text_color(t.foreground).bg(alpha(t.background, 0))
-      .token((tok, _cx) => mdTokenEl(tok, t, c.mono) ?? skillPillEl(tok, t) ?? quoteChip(tok, t))
+      .token((tok, _cx) => mdTokenEl(tok, t, c.mono) ?? skillPillEl(tok, t) ?? modelPillEl(tok, t) ?? quoteChip(tok, t))
       .on_token_click((e, cx) => { if (this.tokenClick(e)) cx.notify(); else c.tokenClick?.(e, cx); }));
     const working = c.working;
     const typed = Boolean(this.value.trim() || this.chips.length);
@@ -541,6 +570,16 @@ function skillPillEl(tok, t) {
   return h_flex().h(h).px(6).gap(4).items_center().rounded(5).text_size(12.5).font_medium()
     .bg(alpha(t.accent, tok.selected ? 0.3 : 0.14)).text_color(t.accent)
     .child(icon("book", 11.5)).child(tok.token.label ?? tok.token.text);
+}
+
+// A `@model` mention pill in the composer (T3 Code's ModelMentionChip).
+function modelPillEl(tok, t) {
+  if (!tok.token.id.startsWith("model:")) return null;
+  const h = Math.max(18, Math.min(22, Math.round(tok.line_height) - 2));
+  const agent = tok.token.agent ?? tok.token.id.split(":")[1] ?? "";
+  return h_flex().h(h).px(6).gap(4).items_center().rounded(5).text_size(12.5).font_medium()
+    .bg(alpha(t.foreground, tok.selected ? 0.18 : 0.08)).border_1().border_color(alpha(t.border, 0.7)).text_color(t.foreground)
+    .child(providerIcon(agent, 12)).child(tok.token.label ?? tok.token.text);
 }
 
 const mdToken = (kind, text, label) => ({ id: `md:${kind}:${++mdSerial}`, text, label });

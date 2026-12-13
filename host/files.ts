@@ -92,9 +92,24 @@ export class FileIndex {
     const files = await this.list();
     const q = query.trim();
     const scored: [number, string][] = [];
+    const dirs = new Set<string>();
     for (const f of files) {
       const s = fuzzyScore(f, q);
       if (s >= 0) scored.push([s, f]);
+      // Collect parent directories so `@` mentions can target project folders too.
+      let cut = f.lastIndexOf("/");
+      while (cut > 0) {
+        const dir = f.slice(0, cut + 1);
+        if (dirs.has(dir)) break;
+        dirs.add(dir);
+        cut = f.lastIndexOf("/", cut - 1);
+      }
+    }
+    if (q) {
+      for (const d of dirs) {
+        const s = fuzzyScore(d.slice(0, -1), q);
+        if (s >= 0) scored.push([s - 50, d]);
+      }
     }
     scored.sort((a, b) => b[0] - a[0] || a[1].localeCompare(b[1]));
     return scored.slice(0, Math.max(1, Math.min(limit, 500))).map((x) => x[1]);

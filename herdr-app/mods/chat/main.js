@@ -48,7 +48,7 @@ import { branchChip, emptyState, folderChip, footerControls, planStrip, queueChi
 import { openFile } from "./files.js";
 import { isPdf, openWithSystem, pickFiles } from "./attach.js";
 import { TurnDiff } from "./turndiff.js";
-import { Composer, richText, setRichText } from "./composer.js";
+import { Composer, rank, richText, setRichText } from "./composer.js";
 import { Picker, menuView, slashItems, wheel as wheelMenu } from "./menus.js";
 import { DialogCard } from "./dialogs.js";
 import { rewindCard } from "./rewind.js";
@@ -61,6 +61,8 @@ import { CodeView, owners } from "./codeview.js";
 import { Viewer, readSvgSize } from "./viewer.js";
 import { blockImages, gallery, mediaSource } from "./mdimages.js";
 import { MediaMenu } from "./mediamenu.js";
+import { FileLinkMenu } from "./linkmenu.js";
+import { isExternalUrl, parseFileTarget } from "./mdlinks.js";
 import { TermBar } from "./termbar.js";
 import { FindBar } from "./findbar.js";
 import { ChipPopover, terminalOffer } from "./contextui.js";
@@ -141,6 +143,7 @@ export default class HerdrChat extends View {
     this.isFork = Boolean(p.fork);
     this.sideOf = !this.sub && typeof p.sideOf === "string" ? p.sideOf : null; // the chat this side chat came from
     this.media = new MediaMenu({ say: (text, cx) => this.flash(text, cx), retry: (id, cx) => this.retryMedia(id, cx) });
+    this.fileMenu = new FileLinkMenu({ openFile: (p, l, cx) => this.openFile(p, l, cx), say: (text, cx) => this.flash(text, cx) });
     this.expanded = new Set();
     this.modalFocus = cx.focus_handle();
     this.workFocus = new Map();
@@ -1265,23 +1268,71 @@ export default class HerdrChat extends View {
       this.composer.menu = items.length ? { kind: "slash", query: w.query, items, sel, start: w.start, skillsOnly: Boolean(w.skillsOnly) } : null;
       return;
     }
-    if (prev?.kind === "files" && prev.query === w.query) return;
-    const menu = { kind: "files", query: w.query, items: prev?.kind === "files" ? prev.items : [], sel: 0, loading: true };
+    if (prev?.kind === "files" && prev.query === w.query && prev.start === w.start) return;
+    const models = this.mentionModels(w.query);
+    const prevFiles = prev?.kind === "files" ? prev.items.filter((x) => typeof x === "string" || x?.type !== "model") : [];
+    const menu = { kind: "files", query: w.query, start: w.start, items: [...models, ...prevFiles], sel: 0, loading: true };
     this.composer.menu = menu;
     const token = (this.filesToken = (this.filesToken ?? 0) + 1);
+    if (!this.liveModels && this.conn.status === "connected" && this.agent) {
+      const ag = this.agent;
+      this.req("models", {}, cx).then((r) => {
+        if (!r?.models?.length) return;
+        this.liveModels = { agent: ag, list: r.models };
+        if (this.composer.menu === menu) {
+          const files = menu.items.filter((x) => typeof x === "string" || x?.type !== "model");
+          menu.items = [...this.mentionModels(menu.query), ...files];
+          menu.sel = Math.min(menu.sel, Math.max(0, menu.items.length - 1));
+          this.debug.mark();
+          cx.notify();
+        }
+      }).catch(() => {});
+    }
     cx.spawn(async (cx) => {
       try {
         const d = await this.req("files", { query: w.query, limit: 50 }, cx);
         if (token !== this.filesToken || this.composer.menu !== menu) return;
-        menu.items = d?.files ?? [];
+        const freshModels = this.mentionModels(w.query);
+        const files = (d?.files ?? []).map((p) => (p.endsWith("/") ? { type: "dir", path: p } : p));
+        menu.items = [...freshModels, ...files];
         menu.loading = false;
         if (!menu.items.length) this.composer.menu = null;
       } catch {
-        if (this.composer.menu === menu) this.composer.menu = null;
+        if (this.composer.menu === menu) {
+          const freshModels = this.mentionModels(w.query);
+          if (freshModels.length) { menu.items = freshModels; menu.loading = false; }
+          else this.composer.menu = null;
+        }
       }
       this.debug.mark();
       cx.notify();
     });
+  }
+
+  // Models offered in the mixed `@` mention menu (excludes legacy/unavailable models).
+  mentionModels(query) {
+    const q = String(query ?? "").trim();
+    const seen = new Set();
+    const out = [];
+    const add = (agent, list) => {
+      const agName = PROVIDER_NAMES[agent] ?? agent;
+      for (const m of list ?? []) {
+        if (!m?.id || m.legacy || m.unavailable || m.isLegacy || m.isUnavailable) continue;
+        const key = `${agent}:${m.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const label = m.name || m.id;
+        const detail = m.provider && m.provider.toLowerCase() !== agName.toLowerCase() ? `${m.provider} · ${agName}` : agName;
+        const score = q ? Math.max(rank(label, q), rank(m.id, q), rank(m.provider ?? "", q) * 0.6, rank(agName, q) * 0.5) : 1;
+        if (score <= 0) continue;
+        out.push({ type: "model", id: m.id, name: label, label, agent, provider: m.provider ?? agName, detail, score });
+      }
+    };
+    if (this.liveModels?.agent === this.agent) add(this.agent, this.liveModels.list);
+    else if (this.store.state.model?.id && this.agent) add(this.agent, [this.store.state.model]);
+    for (const [ag, cat] of this.catalogs) add(ag, cat?.models);
+    if (q) out.sort((a, b) => b.score - a.score || (a.agent === this.agent ? -1 : b.agent === this.agent ? 1 : 0) || a.label.localeCompare(b.label));
+    return out.slice(0, q ? 6 : 4);
   }
 
   hasLimits() {
@@ -2524,6 +2575,45 @@ export default class HerdrChat extends View {
     });
   }
 
+  // A link clicked in Markdown prose: local file links open in the editor, web links open in the OS browser.
+  openLink(url, cx) {
+    const raw = String(url ?? "").trim();
+    if (!raw) return;
+    const cwd = this.cwd ?? this.store.state.cwd;
+    const target = !isExternalUrl(raw) ? parseFileTarget(raw, cwd) : null;
+    if (target) {
+      this.lastLink = { kind: "file", path: target.abs, rel: target.rel, line: target.line ?? 1, url: raw };
+      this.openFile(target.abs, target.line ?? 1, cx);
+      return;
+    }
+    this.lastLink = { kind: "external", url: raw };
+    openWithSystem(raw).catch((e) => this.flash(`open link: ${message(e)}`, cx));
+    this.debug.mark();
+    cx.notify();
+  }
+
+  openLinkMenu(url, pos, cx) {
+    const cwd = this.cwd ?? this.store.state.cwd;
+    const target = parseFileTarget(url, cwd);
+    if (!target) return;
+    this.fileMenu.show(`link:${url}`, { position: pos }, target, cx);
+    this.debug.mark();
+  }
+
+  openFileMenu(id, e, info, cx) {
+    const cwd = this.cwd ?? this.store.state.cwd;
+    const raw = info?.abs ?? info?.path ?? "";
+    const parsed = parseFileTarget(raw, cwd) ?? { abs: raw, rel: info?.rel ?? null, line: info?.line ?? 1 };
+    const target = {
+      abs: info?.abs ?? parsed.abs,
+      rel: info?.rel ?? parsed.rel,
+      line: info?.line ?? parsed.line ?? 1,
+      openDiff: info?.openDiff ?? null,
+    };
+    this.fileMenu.show(id, e, target, cx, this.selection.root);
+    this.debug.mark();
+  }
+
   // A file a tool touched, in an editor (files.js).
   openFile(path, line, cx) {
     const me = this.myPane();
@@ -2844,6 +2934,13 @@ export default class HerdrChat extends View {
       const q = it && citationOf(it, rest.join(":"));
       if (q) { this.quotes.cite(this.composer, q); this.composer.focus(); } else this.log(`cite: not in ${id}`);
     }
+    else if (c.startsWith("link:")) this.openLink(c.slice(5), cx);
+    else if (c.startsWith("filemenu:")) {
+      const [act, ...rest] = c.slice(9).split(":");
+      if (act === "open") this.openFileMenu("cmd", { position: { x: 120, y: 120 } }, { path: rest.join(":") }, cx);
+      else if (act === "run") this.fileMenu.run(rest.join(":"), cx);
+      else if (act === "close") this.fileMenu.close(cx);
+    }
     else if (c.startsWith("type:")) { this.composer.set(this.composer.value + c.slice(5)); this.updateMenu(cx); } // E2E: when the window drops keys
   }
 
@@ -3141,11 +3238,11 @@ export default class HerdrChat extends View {
       sticky: this.timeline.sticky, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, visibleH: Math.round(this.timeline.viewH - (this.timeline.pad ?? 0)), pad: Math.round(this.timeline.pad ?? 0), scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
       composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null },
       menu: m ? { kind: m.kind, query: m.query, start: m.start ?? null, sel: m.sel, top: m.top ?? 0, count: m.items.length,
-        items: m.items.slice(0, 12).map((x) => (typeof x === "string" ? x : x.name ?? x.label)) } : null,
+        items: m.items.slice(0, 12).map((x) => (typeof x === "string" ? x : x.path ?? x.name ?? x.label)) } : null,
       picker: this.picker ? pickerDump(this.picker) : null,
       closedBy: this.closedBy ?? null, footerTier: this.footerTier ?? null, footerStatuses: this.footerStatuses ?? null, bottomH: this.bottomH ?? null, queueLabels: queueLabels(s).map((x) => x[0]), byeAt: this.byeAt ?? null,
       handoff: this.handoff, transcript: this.transcript, hostHandoff: s.handoff ?? null, conflict: s.conflict ?? null,
-      media: this.media.dump(), find: this.find.dump(), reply: this.quotes.reply, htmlPreview: this.lastPreview ?? null, details: this.detailsOpen ? { open: true, choosing: Boolean(this.detailsChoosing), shown: this.detailsShown ?? null } : { open: false, model: detailsModel(this) }, selection: this.selection.dump(), stash: this.stash.dump(), minimap: this.minimap.dump(), sideChat: this.lastSideChat ?? null,
+      media: this.media.dump(), fileMenu: this.fileMenu.dump(), lastLink: this.lastLink ?? null, find: this.find.dump(), reply: this.quotes.reply, htmlPreview: this.lastPreview ?? null, details: this.detailsOpen ? { open: true, choosing: Boolean(this.detailsChoosing), shown: this.detailsShown ?? null } : { open: false, model: detailsModel(this) }, selection: this.selection.dump(), stash: this.stash.dump(), minimap: this.minimap.dump(), sideChat: this.lastSideChat ?? null,
       // Where rows are (layout px from the timeline's top) and the chat is (window px): the e2e's pointer drags.
       layoutAt: { root: this.selection.root, scale: uiScale(), colLeft: this.colLeft(), top: this.timeline.top, viewH: this.timeline.viewH, total: this.timeline.total,
         rows: (this.timeline.laid?.items ?? []).map((r, i) => ({ id: r.id, y: this.timeline.laid.offs[i], h: this.timeline.h(r) })).slice(-30) }, quotes: this.quotes.chips(this.composer).map((x) => this.quotes.cited.get(x.token.id)),
@@ -3344,7 +3441,9 @@ export default class HerdrChat extends View {
       copy: (id, text, cx) => this.copy(id, text, cx), copied: (id) => this.copiedAt.has(id),
       previewHtml: (code, cx) => this.previewHtml(code, cx),
       enlarge: (p, size, cx, gallery) => this.enlarge(p, size, cx, gallery), media: this.media, svgSize: (p) => this.svgSize(p), traceThumb: (p, w, h) => this.thumbsSeen?.add(p, w, h),
-      openFile: (p, line, cx) => this.openFile(p, line, cx), editResend: (it, cx) => this.editResend(it, cx),
+      openFile: (p, line, cx) => this.openFile(p, line, cx), openLink: (u, cx) => this.openLink(u, cx),
+      openLinkMenu: (u, pos, cx) => this.openLinkMenu(u, pos, cx), openFileMenu: (id, e, info, cx) => this.openFileMenu(id, e, info, cx),
+      editResend: (it, cx) => this.editResend(it, cx),
       openAttachment: (p, cx) => this.openAttachment(p, cx), openTurnDiff: (ch, abs, cx) => this.openTurnDiff(ch, abs, cx),
       setHover: (id, on, cx) => this.setHover(id, on, cx), svgHover: this.svgHover ?? null,
       setSvgHover: (key, on, cx) => this.setSvgHover(key, on, cx), groupOpen: (id) => this.groups.get(id),
@@ -3571,6 +3670,8 @@ export default class HerdrChat extends View {
   hud(el) {
     const popup = this.chipPopover.view(theme(), this.selection.root);
     if (popup) el = el.relative().child(popup);
+    const fmenu = this.fileMenu.view(theme());
+    if (fmenu) el = el.relative().child(fmenu);
     return this.debug?.fps ? el.relative().child(fps_monitor()) : el;
   }
 

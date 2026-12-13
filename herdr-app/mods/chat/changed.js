@@ -62,6 +62,9 @@ export function changedCard(ch, c) {
         .when(nonZero(node.stat), (e) => e.child(div().flex_1()).child(stat(node.stat, t, 10, mono)));
     }
     return base.tooltip(node.path).on_click((_e, cx) => c.openTurnDiff(ch, node.abs, cx))
+      .when(Boolean(c.openFileMenu), (e) => e.on_mouse_down("right", (ev, cx) => c.openFileMenu(`cf-${ch.id}-${node.path}`, ev, {
+        abs: node.abs, rel: node.path, line: node.line ?? 1, openDiff: (cx) => c.openTurnDiff(ch, node.abs, cx),
+      }, cx)))
       .when(hasDirs || depth > 0, (e) => e.child(div().flex_none().w(13)))
       .child(div().flex_none().text_color(alpha(t.muted, 0.7)).child(icon("file", 13)))
       .child(div().min_w(0).truncate().font_family(mono).text_size(12).text_color(alpha(t.foreground, 0.85)).child(node.name))

@@ -163,7 +163,12 @@ export class CodeView extends View {
   render() {
     const p = this.p;
     if (p.markdown != null) {
-      return markdown(p.id, p.markdown, p.item ? (view, s) => owners.get(p.owner)?.selection.changed(p.item, view, s) : undefined, { owner: p.owner, t: theme() });
+      const chat = () => owners.get(p.owner);
+      return markdown(p.id, p.markdown, p.item ? (view, s) => chat()?.selection.changed(p.item, view, s) : undefined, {
+        owner: p.owner, t: theme(),
+        onLink: (url, cx) => chat()?.openLink(url, cx),
+        onLinkMenu: (url, pos, cx) => chat()?.openLinkMenu(url, pos, cx),
+      });
     }
     const t = theme();
     const key = p.key;

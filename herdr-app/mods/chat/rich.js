@@ -15,15 +15,20 @@ import { splitTables } from "./mdtable.js";
 import { tableWithMenu } from "./tablemenu.js";
 import { isWrapped, runInTerminal, runnableCommand, sliceSpans, toggleWrap, wrapRows } from "./codeactions.js";
 import { owners } from "./codeview.js";
+import { linkifyMarkdownFiles } from "./mdlinks.js";
 
 export const CODE_CAP = 30; // lines shown before "Show all N lines"
 const RENDER_MAX = 600; // lines ever built for one block (the rest: copy it)
 export const LINE_H = 19;
 
 // `onSelect(viewId, selection, cx)`: what the person selects in it (selection.js), where the app reports it.
-export const prose = (id, text, onSelect) => {
-  const el = TextView.markdown(id, text).selectable(true);
-  return onSelect && typeof el.on_selection_change === "function" ? el.on_selection_change((s, cx) => onSelect(id, s, cx)) : el;
+// `onLink(url, cx)`: intercepts clicks on local file links and web URLs where TextView supports it.
+export const prose = (id, text, onSelect, onLink = null, onLinkMenu = null) => {
+  let el = TextView.markdown(id, text).selectable(true);
+  if (onSelect && typeof el.on_selection_change === "function") el = el.on_selection_change((s, cx) => onSelect(id, s, cx));
+  if (onLink && typeof el.on_link_click === "function") el = el.on_link_click((url, cx) => onLink(url, cx));
+  if (onLinkMenu && typeof el.on_link_context_menu === "function") el = el.on_link_context_menu((url, pos, cx) => onLinkMenu(url, pos, cx));
+  return el;
 };
 
 // Keep reference definitions in the same Markdown document as their links.
@@ -64,9 +69,12 @@ export function mdChunks(text) {
 // The space above a piece of an answer, after `prev` (null: the first).
 const above = (heading, prev) => (prev == null ? 0 : heading ? SPACE.headingAbove : prev.heading ? SPACE.headingBelow : SPACE.block);
 
-export function markdown(id, text, onSelect, tables) {
-  const parts = mdChunks(text || " ");
-  const piece = (p, pid) => (p.table ? tableWithMenu(pid, p.table, prose(pid, p.text, onSelect), tables) : prose(pid, p.text, onSelect));
+export function markdown(id, text, onSelect, opts) {
+  const src = opts?.linkify === false ? (text || " ") : linkifyMarkdownFiles(text || " ");
+  const parts = mdChunks(src);
+  const onLink = opts?.onLink ?? null;
+  const onLinkMenu = opts?.onLinkMenu ?? null;
+  const piece = (p, pid) => (p.table ? tableWithMenu(pid, p.table, prose(pid, p.text, onSelect, onLink, onLinkMenu), opts) : prose(pid, p.text, onSelect, onLink, onLinkMenu));
   if (parts.length === 1) return piece(parts[0], id);
   return v_flex().min_w(0).children(parts.map((p, j) => div().pt(above(p.heading, parts[j - 1])).child(piece(p, `${id}-${j}`))));
 }
@@ -100,7 +108,7 @@ export function blocks(it, c) {
     else {
       const md = marks ? marks.markdown(b.text) : b.text;
       // The retained view draws the block's own text, so a block with marks is drawn here instead.
-      el = (md === b.text && c.codeView?.(key)) || markdown(c.selId ? c.selId(it.id, `md-${it.id}-${i}`) : `md-${it.id}-${i}`, md + (b.defs ? `\n\n${b.defs}` : ""), c.selected?.(it), { owner: c.owner, t: c.t });
+      el = (md === b.text && c.codeView?.(key)) || markdown(c.selId ? c.selId(it.id, `md-${it.id}-${i}`) : `md-${it.id}-${i}`, md + (b.defs ? `\n\n${b.defs}` : ""), c.selected?.(it), { owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
     }
     return div().pt(gap).child(el);
   }));

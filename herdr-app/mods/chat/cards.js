@@ -156,7 +156,7 @@ function user(it, c) {
   const b = SPACE.bubble;
   const marks = c.find?.(it.id);
   const quoted = sent && (sent.reply || sent.parts.length > 1);
-  const body = (key) => quoted ? quotedBody(it, sent, marks, c) : div().text_size(14).line_height(`${SPACE.lineH}px`).child(prose(`md-${it.id}${key}`, marks ? marks.markdown(text || " ") : text || " "));
+  const body = (key) => quoted ? quotedBody(it, sent, marks, c) : div().text_size(14).line_height(`${SPACE.lineH}px`).child(prose(`md-${it.id}${key}`, marks ? marks.markdown(text || " ") : text || " ", null, c.openLink, c.openLinkMenu));
   const skills = skillsOf(it);
   // What the agent got for each skill opened, under the pills.
   const skillBody = skills.flatMap((s, i) => (s.body && c.expanded.has(skillKey(it, i))
@@ -240,7 +240,7 @@ function report(it, from, text, c) {
         .when(long, (e) => e.child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.dim)
           .child(open ? "Fold" : plural(lines.length, "line")).child(icon(open ? "chevron-up" : "chevron-down", 11)))))
       .child(div().border_t_1().border_color(c.line).px(12).py(8).text_size(13.5).line_height("20px")
-        .child(prose(`rp-${it.id}-${open ? 1 : 0}`, body)))
+        .child(prose(`rp-${it.id}-${open ? 1 : 0}`, body, null, c.openLink, c.openLinkMenu)))
       .when(long && !open, (e) => e.child(div().id(`report-more-${it.id}`).px(12).pb(8).text_size(11.5).text_color(t.accent).cursor_pointer()
         .on_click((_e, cx) => c.toggle(`report:${it.id}`, cx)).child("Show all"))));
 }
@@ -402,6 +402,9 @@ export function toolTitle(it, d, c) {
       .child(div().id(`path-${it.id}`).min_w(0).truncate().font_family(c.mono).text_size(12.5).text_color(t.foreground).cursor_pointer()
         .hover((s) => s.text_color(t.accent).text_decoration_1()).tooltip(`Open ${shown}`)
         .on_click((_e, cx) => { cx.stop_propagation(); c.openFile(d.path, lineOf(d), cx); })
+        .when(Boolean(c.openFileMenu), (e) => e.on_mouse_down("right", (ev, cx) => c.openFileMenu(`path-${it.id}`, ev, {
+          path: d.path, line: lineOf(d),
+        }, cx)))
         .child(shown))
       .when(Boolean(rest) && !/^\s*$/.test(rest), (e) => e.child(div().flex_none().font_family(c.mono).text_size(12).text_color(t.dim).child(rest.trim())));
   } else {
