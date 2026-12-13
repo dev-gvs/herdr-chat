@@ -37,6 +37,22 @@
    ]
   },
   {
+   "match": "let the deadline pass",
+   "steps": [
+    {
+     "rateLimit": "rejected",
+     "resetsIn": 2,
+     "info": {
+      "utilization": 1
+     }
+    },
+    {
+     "apiError": "rate_limit",
+     "text": "You've hit your limit"
+    }
+   ]
+  },
+  {
    "match": "make a plan",
    "steps": [
     {

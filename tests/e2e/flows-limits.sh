@@ -37,6 +37,13 @@ EOF
   expect '[ "$(d "[i[\"text\"] for i in d[\"items\"] if i[\"kind\"] == \"user\"][-1]")" = "Continue where you left off." ]' "at the reset the chat continues on its own" 15
   expect '[ "$(phase)" = idle ] && [ "$(d "d[\"limitStop\"]")" = null ]' "the new run ends the stop (the banner goes)" 10
 
+  step "limits: the banner's wording turns at the reset, as T3 Code's"
+  send_text "let the deadline pass"
+  expect '[ "$(d "d[\"limitStop\"] is not None")" = true ]' "the stop and its reset, due in seconds" 10
+  until_ '[ "$(d "d[\"limitBanner\"][\"resumeLabel\"]")" = "Resume now" ]' 10 || fail "the banner's resume never turned to Resume now at the reset"
+  expect '[ "$(d "d[\"limitBanner\"][\"description\"][:5]")" = "Reset" ]' "the description says Reset once the deadline passed" 5
+  shot limits-2b-resume-now 0.6
+
   step "limits: the proposed plan is a card that stays"
   send_text "make a plan"
   open_dialog permission "the plan's approval card"
@@ -72,7 +79,7 @@ EOF
   step "limits: a model switch draws a divider before the next turn"
   cmd click:chip:model
   expect '[ "$(d "d[\"picker\"][\"kind\"]")" = model ]' "the model picker" 10
-  cmd click:picker:3
+  cmd click:picker:2
   expect 'agent_log claude | grep -q "\"set_model\""' "set_model reached Claude" 8
   send_text "after the switch"
   expect '[ "$(phase)" = idle ] && [ "$(d "len(d[\"switches\"])")" = 1 ]' "the message carries the switch" 10

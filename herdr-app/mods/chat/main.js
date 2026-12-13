@@ -70,7 +70,7 @@ import { detailsChip, detailsModel, rememberSideChat, toggleSection } from "./de
 import { Stash, typedChar } from "./stash.js";
 import { BackgroundWork, presentBackground } from "./background.js";
 import { shellChip, shellCommandOf } from "./shell.js";
-import { recoveryBanner } from "./limits.js";
+import { recoveryBanner, recoveryWords } from "./limits.js";
 import { blocking, solid, topFade } from "./overlay.js";
 import { PlanCards } from "./plancard.js";
 import { McpCards } from "./mcpcard.js";
@@ -434,6 +434,13 @@ export default class HerdrChat extends View {
         inbox().delete(key);
         if (transfer.expires > Date.now()) this.receiveTransfer(transfer, cx);
       }
+    }
+    // T3 Code's deadline hook: the banner's wording turns at the reset, so a
+    // render must happen then even when nothing else changes.
+    const resetAt = this.store.state.limitStop?.resetAt;
+    if (resetAt != null && resetAt > Date.now() && this.limitArmedAt !== resetAt) {
+      this.limitArmedAt = resetAt;
+      cx.timer.after(resetAt - Date.now() + 50, (cx) => { this.debug.mark(); cx.notify(); });
     }
     const me = this.myPane();
     let changed = false;
@@ -3161,7 +3168,7 @@ export default class HerdrChat extends View {
       heightsSeen: this.timeline.heightsSeen?.dump() ?? null, thumbsSeen: this.thumbsSeen?.dump() ?? null,
       blocks: this.store.items.filter((it) => it.kind === "assistant" && it.blocks?.length).map((it) => ({ id: it.id, types: it.blocks.map((b) => b.type + (b.open ? "*" : "")) })),
       renderError: this.renderError ?? null,
-      limits: s.limits ?? null, limitStop: s.limitStop ?? null, limitsOpen: Boolean(this.limitsOpen), limitsLoading: Boolean(this.limitsLoading), limitsError: this.limitsError ?? null,
+      limits: s.limits ?? null, limitStop: s.limitStop ?? null, limitBanner: recoveryWords(this), limitsOpen: Boolean(this.limitsOpen), limitsLoading: Boolean(this.limitsLoading), limitsError: this.limitsError ?? null,
       planCards: this.planCards.dump(), mcpCards: this.mcpCards.dump(), switches: this.store.items.filter((it) => it.modelSwitch).map((it) => ({ id: it.id, ...it.modelSwitch })),
       perf: this.perf ? { renders: this.perf.n, avgMs: +(this.perf.total / this.perf.n).toFixed(2), maxMs: this.perf.max } : null,
       settings: { font_family: settings()?.font_family ?? null, font: settings()?.font ?? null, dark: settings()?.dark ?? null },
