@@ -42,6 +42,7 @@ import { Store } from "./store.js";
 import { Timeline } from "./timeline.js";
 import { lineOf, planProgress, row, samePlan } from "./cards.js";
 import { buildRows, cardLive, groupCards } from "./rows.js";
+import { isAgentSwitch, switchLabel } from "./switchrow.js";
 import { space } from "./space.js";
 import { branchChip, emptyState, folderChip, footerControls, planStrip, queueChips, queueLabels, recentSessions, widgetTray } from "./chrome.js";
 import { openFile } from "./files.js";
@@ -1777,6 +1778,22 @@ export default class HerdrChat extends View {
   handOff(term, agent, model, cx, { thinking = null, pending = null } = {}) {
     if (this.store.working()) return this.flash(`Wait until ${this.providerName()} is done, or press Esc, before switching agents`, cx);
     const from = this.providerId();
+    const fromModel = this.displayModel();
+    const fromSel = {
+      model: fromModel?.provider && fromModel?.id ? `${fromModel.provider}/${fromModel.id}` : "",
+      name: fromModel?.name || fromModel?.id || this.providerName(),
+      thinking: this.displayThinking() ?? null,
+      agent: from,
+      agentName: this.providerName(),
+    };
+    const toSel = {
+      model: model ?? "",
+      name: pending?.name || PROVIDER_NAMES[agent] || agent,
+      thinking,
+      agent,
+      agentName: PROVIDER_NAMES[agent] ?? agent,
+    };
+    const userCount = this.store.items.filter((i) => i.kind === "user" && !i.parent).length;
     cx.spawn(async (cx) => {
       try {
         const d = await this.req("switch_agent", { provider: agent }, cx);
@@ -1786,6 +1803,7 @@ export default class HerdrChat extends View {
       }
       this.pendingModel = pending;
       this.pendingEffortSend = null;
+      this.pendingHandoff = { from: fromSel, to: toSel, pending: true, userCount };
       this.conn.choose(agent, model, { handoff: true, thinking });
       this.store.state = { ...this.store.state, provider: agent, providerName: PROVIDER_NAMES[agent] ?? agent, model: null, capabilities: null, thinking: null, limits: null };
       this.limitsOpen = false;
@@ -3073,13 +3091,21 @@ export default class HerdrChat extends View {
 
   // ---- what the E2E reads -------------------------------------------------------
 
+  rowState(s) {
+    if (this.pendingHandoff) {
+      const users = this.store.items.filter((i) => i.kind === "user" && !i.parent).length;
+      if (users > this.pendingHandoff.userCount) this.pendingHandoff = null;
+    }
+    return this.pendingHandoff ? { ...s, pendingHandoff: this.pendingHandoff } : s;
+  }
+
   dump() {
     const s = this.store.state;
     const host = this.conn.hostTerminal();
     const me = this.myPane();
     const m = this.composer.menu;
     // Built here too, not taken from the last render: a window that isn't drawn (locked screen) doesn't render.
-    const rows = buildRows(this.store.items, s, (id) => this.expanded.has(id), this.find.open ? "showAll" : this.visibility);
+    const rows = buildRows(this.store.items, this.rowState(s), (id) => this.expanded.has(id), this.find.open ? "showAll" : this.visibility);
     const group = (r) => {
       const open = this.groups.get(r.id) ?? false;
       return { items: r.items.map((x) => x.id), open, cards: groupCards(r, open, rows.children).map((x) => x.id) };
@@ -3158,7 +3184,10 @@ export default class HerdrChat extends View {
       blocks: this.store.items.filter((it) => it.kind === "assistant" && it.blocks?.length).map((it) => ({ id: it.id, types: it.blocks.map((b) => b.type + (b.open ? "*" : "")) })),
       renderError: this.renderError ?? null,
       limits: s.limits ?? null, limitStop: s.limitStop ?? null, limitsOpen: Boolean(this.limitsOpen), limitsLoading: Boolean(this.limitsLoading), limitsError: this.limitsError ?? null,
-      planCards: this.planCards.dump(), mcpCards: this.mcpCards.dump(), switches: this.store.items.filter((it) => it.modelSwitch).map((it) => ({ id: it.id, ...it.modelSwitch })),
+      planCards: this.planCards.dump(), mcpCards: this.mcpCards.dump(),
+      switches: this.store.items.filter((it) => it.modelSwitch).map((it) => ({ id: it.id, ...it.modelSwitch })),
+      switchNotes: this.store.items.filter((it) => it.modelSwitch && !isAgentSwitch(it.modelSwitch)).map((it) => ({ id: it.id, label: switchLabel(it.modelSwitch, (m) => this.modelName(m)) })),
+      pendingHandoff: this.pendingHandoff ? { from: this.pendingHandoff.from, to: this.pendingHandoff.to } : null,
       perf: this.perf ? { renders: this.perf.n, avgMs: +(this.perf.total / this.perf.n).toFixed(2), maxMs: this.perf.max } : null,
       settings: { font_family: settings()?.font_family ?? null, font: settings()?.font ?? null, dark: settings()?.dark ?? null },
     };
@@ -3404,7 +3433,7 @@ export default class HerdrChat extends View {
     const t = theme();
     const s = this.store.state;
     this.find.watch(cx);
-    const rows = (this.rows = space(buildRows(this.store.items, s, (id) => this.expanded.has(id), this.find.open ? "showAll" : this.visibility)));
+    const rows = (this.rows = space(buildRows(this.store.items, this.rowState(s), (id) => this.expanded.has(id), this.find.open ? "showAll" : this.visibility)));
     this.children = rows.children;
     const c = this.ctx(t);
     const empty = this.isEmpty();

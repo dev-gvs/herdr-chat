@@ -20,7 +20,7 @@ import { changedCard } from "./changed.js";
 import { QUOTE_MAX, parseSent, quoteCard, contextCard } from "./quote.js";
 import { shellCard } from "./shell.js";
 import { plainLine } from "./plaintext.js";
-import { switchRow } from "./switchrow.js";
+import { modelSwitchNote, switchRow } from "./switchrow.js";
 
 const MAX_LINES = 400;
 
@@ -171,13 +171,15 @@ function user(it, c) {
   // One pill sits beside a short line; several wrap as a row of their own (beside the text, it can't size itself).
   else if (skills.length === 1 && !text.includes("\n") && text.length <= 80) content = [h_flex().gap(8).items_center().child(skillPill(it, skills[0], 0, c)).child(body("-i").flex_1().min_w(0)), ...skillBody];
   else content = [pills(), ...skillBody, body("-s")];
-  return hoverable(h_flex().gap(6).items_end().justify_end(), it, c)
+  const bubbleRow = hoverable(h_flex().gap(6).items_end().justify_end(), it, c)
     .child(div().flex_none().pb(2).child(actions(it, null, c, { align: "end", text: typedText(it, text) })))
     .child(v_flex().max_w(Math.round(c.colW * 0.85)).gap(6).px(b.x).py(b.y).rounded(b.r).bg(t.raised)
       .when(tags.length > 0, (e) => e.child(h_flex().gap(8).text_size(11).text_color(t.dim).children(tags)))
       .children(content)
       .children([images(it.imagePaths, it.imageSizes, it.id, c)].filter(Boolean))
       .children(it.files?.length ? [userFileCards(it.files, it.id, t, c.openAttachment)] : []));
+  const note = modelSwitchNote(it.modelSwitch, c, `ms-${it.id}`);
+  return note ? v_flex().items_end().gap(4).child(bubbleRow).child(note) : bubbleRow;
 }
 
 // The key in `c.expanded` that opens a message's i-th skill.

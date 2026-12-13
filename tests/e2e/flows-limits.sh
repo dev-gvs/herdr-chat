@@ -69,14 +69,39 @@ EOF
   expect '[ "$(d "[i.get(\"len\") for i in d[\"items\"] if i[\"kind\"] == \"assistant\"][-1]")" -gt 13 ]' "and the agent went on with the message (Redirected: …)" 5
   agent_log claude | grep -q '"behavior":"deny"' && ok "Claude got a deny" || fail "no deny reached Claude"
 
-  step "limits: a model switch draws a divider before the next turn"
+  step "limits: a same-provider model switch draws a quiet note under the user bubble"
   cmd click:chip:model
   expect '[ "$(d "d[\"picker\"][\"kind\"]")" = model ]' "the model picker" 10
-  cmd click:picker:3
+  cmd click:picker:1
   expect 'agent_log claude | grep -q "\"set_model\""' "set_model reached Claude" 8
+  cmd key:escape
+  expect '[ "$(d "d[\"picker\"]")" = null ]' "Esc closes the model picker" 5
   send_text "after the switch"
   expect '[ "$(phase)" = idle ] && [ "$(d "len(d[\"switches\"])")" = 1 ]' "the message carries the switch" 10
-  expect '[ "$(d "[r[\"kind\"] for r in d[\"rows\"]].count(\"switch\")")" = 1 ]' "a divider row above it" 3
-  note "switch $(d 'd["switches"][0]["from"]["name"] + " → " + d["switches"][0]["to"]["name"]')"
+  expect '[ "$(d "[r[\"kind\"] for r in d[\"rows\"]].count(\"switch\")")" = 0 ]' "no divider row for same-provider switch" 3
+  expect '[ "$(d "len(d[\"switchNotes\"])")" = 1 ]' "a quiet switch note under the user bubble" 3
+  note "switch $(d 'd["switchNotes"][0]["label"]')"
   shot limits-8-switch 0.6
+
+  step "limits: a cross-provider handoff draws a Context handoff divider"
+  cmd click:chip:model
+  expect '[ "$(d "d[\"picker\"][\"kind\"]")" = model ]' "the model picker opens for handoff" 10
+  until_ '[ "$(d "len([l for l in (d[\"picker\"] or {}).get(\"scopeLabels\", []) if l == \"Pi\"])")" = 1 ]' 8
+  PI_SCOPE=$(d 'd["picker"]["scopeLabels"].index("Pi")')
+  cmd "click:picker:scope:$PI_SCOPE"
+  until_ '[ "$(d "(d[\"picker\"] or {}).get(\"tab\")")" = pi ] && [ "$(d "len((d[\"picker\"] or {}).get(\"types\", []))")" -ge 1 ]' 12
+  if [ "$(d '(d["picker"] or {}).get("types", [""])[0]')" = section ]; then
+    cmd click:picker:0
+    until_ '[ "$(d "any(t == \"model\" for t in (d[\"picker\"] or {}).get(\"types\", []))")" = true ]' 5
+  fi
+  PI_MODEL=$(d '[i for i, t in enumerate(d["picker"]["types"]) if t == "model"][0]')
+  cmd "click:picker:$PI_MODEL"
+  cmd key:escape
+  expect '[ "$(d "d[\"provider\"]")" = pi ] && [ "$(d "d[\"connection\"][\"status\"]")" = connected ] && [ "$(phase)" = idle ]' "handed off to Pi" 25
+  expect '[ "$(d "d[\"pendingHandoff\"] is not None and any(r[\"kind\"]==\"switch\" and r[\"id\"]==\"ms-pending\" for r in d[\"rows\"])")" = true ]' "Context handoff pending divider shows before the first message" 5
+  shot limits-9-handoff-pending 0.5
+  send_text "after the handoff"
+  expect '[ "$(phase)" = idle ] && [ "$(d "d[\"pendingHandoff\"] is None")" = true ]' "handoff settles and clears pending" 20
+  expect '[ "$(d "[r[\"kind\"] for r in d[\"rows\"]].count(\"switch\")")" = 1 ]' "a Context handoff divider row above the user message" 5
+  shot limits-10-handoff 0.6
 fi

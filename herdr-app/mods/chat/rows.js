@@ -13,6 +13,8 @@
 
 import { changedFiles } from "./changedtree.js";
 
+const isAgentSwitch = (sw) => Boolean(sw?.from?.agent && sw?.to?.agent && sw.from.agent !== sw.to.agent);
+
 const CUT_SHORT = new Set(["aborted", "length", "error"]);
 
 export function visible(it) {
@@ -258,7 +260,7 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
       continue;
     }
     flush();
-    if (it.kind === "user" && it.modelSwitch) rows.push({ id: `ms-${it.id}`, kind: "switch", sw: it.modelSwitch });
+    if (it.kind === "user" && isAgentSwitch(it.modelSwitch)) rows.push({ id: `ms-${it.id}`, kind: "switch", sw: it.modelSwitch });
     rows.push({ id: it.id, kind: "item", item: it });
   }
   flush();
@@ -269,6 +271,9 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
     let u = -1;
     for (let i = rows.length - 1; i >= 0; i--) if (rows[i].kind === "item" && rows[i].item.kind === "user") { u = i; break; }
     rows.splice(u + 1, 0, { id: "working", kind: "working", since: u >= 0 ? rows[u].item.ts ?? null : null, compacting: state.phase === "compacting" });
+  }
+  if (state.pendingHandoff && isAgentSwitch(state.pendingHandoff)) {
+    rows.push({ id: "ms-pending", kind: "switch", sw: state.pendingHandoff });
   }
   if (working || state.dialog) rows.push({ id: "activity", kind: "activity" });
   return rows;
