@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { startHost, idle } from "./harness.ts";
-import { countOccurrences, userSegments } from "../../host/find.ts";
+import { countOccurrences, findInItems, userSegments } from "../../host/find.ts";
 
 test("find: counts over the whole timeline, history the client hasn't loaded included", async () => {
   const history: any[] = [];
@@ -43,4 +43,17 @@ test("find: a quoting message counts only what the chat shows of it", () => {
   assert.deepEqual(userSegments(reply), ["why?"]);
   assert.equal(countOccurrences("’Twas it's", "'"), 2, "a straight apostrophe finds a curly one");
   assert.equal(countOccurrences("aaaa", "aa"), 2, "occurrences don't overlap");
+});
+
+test("find: counts matches in mermaid source blocks alongside prose and code", () => {
+  const items: any[] = [
+    {
+      id: "a1",
+      kind: "assistant",
+      text: "Before\n\n```mermaid\nflowchart LR\n  A[Start] --> B[TargetNode]\n```\n\nAfter TargetNode",
+    },
+  ];
+  const r = findInItems(items, "TargetNode");
+  assert.equal(r.total, 2);
+  assert.deepEqual(r.matches, [{ id: "a1", count: 2 }]);
 });

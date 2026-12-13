@@ -1,7 +1,7 @@
 // Find in chat (protocol.md v3.8 `find`): which items of the whole timeline,
 // loaded by the client or not, hold the query, and how often. Counted over
 // the text the chat shows: a user message without its quote envelopes
-// (the mod's quote.js), an answer's prose and code, not a diagram's source.
+// (the mod's quote.js), an answer's prose, code, and mermaid diagram source.
 
 import { splitBlocks } from "./blocks.ts";
 import type { Item } from "./timeline.ts";
@@ -49,7 +49,9 @@ export function userSegments(text: string): string[] {
 function segments(it: Item): string[] {
   if (it.kind === "user") return userSegments(it.text ?? "");
   if (it.kind !== "assistant" || !it.text) return [];
-  return splitBlocks(it.text, it.streaming).flatMap((b) => (b.type === "markdown" ? [b.text] : b.type === "code" ? [b.code] : []));
+  return splitBlocks(it.text, it.streaming).flatMap((b) =>
+    b.type === "markdown" ? [b.text] : b.type === "code" ? [b.code] : b.type === "mermaid" ? [b.source] : [],
+  );
 }
 
 /** The messages that hold `query`, oldest first. A subagent's own messages are its card's, not the chat's. */

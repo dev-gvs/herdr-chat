@@ -13,7 +13,7 @@ import { imagesRow } from "./mdimages.js";
 import { treeView } from "./mdtree.js";
 import { splitTables } from "./mdtable.js";
 import { tableWithMenu } from "./tablemenu.js";
-import { isWrapped, runInTerminal, runnableCommand, toggleWrap } from "./codeactions.js";
+import { isWrapped, runInTerminal, runnableCommand, sliceSpans, toggleWrap, wrapRows } from "./codeactions.js";
 import { owners } from "./codeview.js";
 
 export const CODE_CAP = 30; // lines shown before "Show all N lines"
@@ -90,9 +90,9 @@ export function blocks(it, c) {
     prev = e;
     let el;
     if (b.type === "code") {
-      marks?.skip(b.code ?? "");
-      el = (!b.open && c.codeView?.(key)) || codeCard(key, b.lang, b.code ?? "", b.lines, b.open, c);
-    } else if (b.type === "mermaid") el = mermaid(key, b, c);
+      const find = marks?.codeHighlights(b.code ?? "") ?? null;
+      el = (!b.open && !find && c.codeView?.(key)) || codeCard(key, b.lang, b.code ?? "", b.lines, b.open, c, find);
+    } else if (b.type === "mermaid") el = mermaid(key, b, c, marks);
     else if (b.type === "images") {
       marks?.skip(b.text ?? ""); // the host counts the images' markdown as prose (find.ts)
       el = imagesRow(key, b, it, c);
@@ -148,7 +148,35 @@ const runButton = (key, lang, command, c) => iconButton(`run-${key}`, "play", "R
   if (error) chat?.flash?.(`Could not open a terminal: ${error}`, cx);
 });
 
-export function codeCard(key, lang, code, lines, open, c) {
+export function applyCodeHighlights(lines, find) {
+  if (!find?.byLine?.size) return lines;
+  const [idleBg, activeBg] = find.colors;
+  return lines.map((spans, lineIdx) => {
+    const ranges = find.byLine.get(lineIdx);
+    if (!ranges?.length) return spans;
+    const out = [];
+    let pos = 0;
+    for (const s of spans) {
+      const text = s.text ?? "";
+      const end = pos + text.length;
+      let cur = pos;
+      for (const r of ranges) {
+        if (r.end <= cur) continue;
+        if (r.start >= end) break;
+        if (r.start > cur) out.push({ ...s, text: text.slice(cur - pos, r.start - pos) });
+        const hs = Math.max(cur, r.start);
+        const he = Math.min(end, r.end);
+        if (he > hs) out.push({ ...s, text: text.slice(hs - pos, he - pos), bg: r.active ? activeBg : idleBg });
+        cur = he;
+      }
+      if (cur < end) out.push({ ...s, text: text.slice(cur - pos, end - pos) });
+      pos = end;
+    }
+    return out;
+  });
+}
+
+export function codeCard(key, lang, code, lines, open, c, find = null) {
   const t = c.t;
   // Streaming (open fence): plain lines, one text run each, far cheaper to
   // rebuild every flush; highlighting arrives when the fence closes.
@@ -156,6 +184,7 @@ export function codeCard(key, lang, code, lines, open, c) {
   const n = all.length;
   const full = c.expanded.has(`code:${key}`);
   const shown = full ? all.slice(0, RENDER_MAX) : all.slice(0, CODE_CAP);
+  const highlighted = find ? applyCodeHighlights(shown, find) : shown;
   const more = n - shown.length;
   const wrapped = isWrapped(c.owner, key);
   const command = runnableCommand(lang, code, open);
@@ -168,9 +197,11 @@ export function codeCard(key, lang, code, lines, open, c) {
       .when(!open && HTML.test(lang ?? "") && Boolean(c.previewHtml), (e) => e.child(previewButton(key, code, c)))
       .child(copyButton(`code:${key}`, code, c)));
   const texts = code.replace(/\n$/, "").split("\n").slice(0, shown.length);
-  const body = (c.codeBody ? c.codeBody(shown, texts, wrapped)
-    : wrapped ? v_flex().px(12).py(8).overflow_hidden().children(texts.map((l) => div().w_full().min_w(0).child(l || " ")))
-      : v_flex().px(12).py(8).overflow_hidden().children(shown.map((l) => codeLine(l, t, t.foreground))))
+  const cols = wrapped && c.colW ? Math.max(10, Math.floor((c.colW - 26) / 7.5)) : Infinity;
+  const body = (c.codeBody ? c.codeBody(highlighted, texts, wrapped)
+    : wrapped ? v_flex().px(12).py(8).overflow_hidden().children(wrapRows(texts, cols).map((row) =>
+        codeLine(row.c0 === 0 && row.last ? highlighted[row.r] : sliceSpans(highlighted[row.r], row.c0, row.c0 + row.len), t, t.foreground)))
+      : v_flex().px(12).py(8).overflow_hidden().children(highlighted.map((l) => codeLine(l, t, t.foreground))))
     .font_family(c.mono).text_size(12.5).line_height(`${LINE_H}px`).text_color(t.foreground);
   const foot = more > 0 || (full && n > CODE_CAP)
     ? h_flex().id(`code-more-${key}`).h(28).px(12).items_center().gap(6).border_t_1().border_color(c.line).cursor_pointer()
@@ -185,10 +216,12 @@ export function codeCard(key, lang, code, lines, open, c) {
 
 // A mermaid block: the host's SVG (click to enlarge, "Show source"), its
 // ASCII fallback, or the source while the fence streams.
-function mermaid(key, b, c) {
+function mermaid(key, b, c, marks) {
   const t = c.t;
-  if (b.open || (!b.svg && !b.ascii?.length)) return codeCard(key, "mermaid", b.source ?? "", null, b.open, c);
   const src = c.expanded.has(`src:${key}`);
+  const fallback = b.open || (!b.svg && !b.ascii?.length);
+  const find = fallback || src ? (marks?.codeHighlights(b.source ?? "") ?? null) : (marks?.skip(b.source ?? ""), null);
+  if (fallback) return codeCard(key, "mermaid", b.source ?? "", null, b.open, c, find);
   const rel = b.svg ? homeRel(b.svg, appHome()) : null;
   const size = rel ? c.svgSize(b.svg) : null;
   const head = h_flex().h(30).pl(12).pr(6).gap(4).items_center().border_b_1().border_color(c.line)
@@ -217,7 +250,7 @@ function mermaid(key, b, c) {
   }
   return v_flex().w_full().rounded(10).overflow_hidden().border_1().border_color(t.border).bg(c.codeBg)
     .child(head).child(body)
-    .when(src, (e) => e.child(div().border_t_1().border_color(c.line).child(codeCard(`${key}:src`, "mermaid", b.source ?? "", null, false, c))));
+    .when(src, (e) => e.child(div().border_t_1().border_color(c.line).child(codeCard(`${key}:src`, "mermaid", b.source ?? "", null, false, c, find))));
 }
 
 // Styled lines (tool output, file excerpts) in a mono box, with an optional

@@ -2,9 +2,9 @@
 // a bar over the top right of the timeline. The host counts the matches in
 // the whole timeline (protocol.md v3.8 `find`), loaded here or not, so the
 // count covers history this chat hasn't paged in yet; stepping to such a
-// match pages history until its message is here. Matches in an answer's
-// prose and in a message are drawn as <mark>s in their markdown, the current
-// one stronger; one in a code block counts and scrolls but isn't marked.
+// match pages history until its message is here. Matches in prose, user
+// messages, fenced code, mermaid source and folded content are highlighted,
+// the current one stronger; stepping to a match in a folded block expands it.
 
 import { div } from "gpui-kit";
 import { h_flex, InputState, Input } from "gpui-base";
@@ -123,9 +123,50 @@ export class Marker {
     return out + text.slice(last);
   }
 
-  // A piece drawn without marks (code): its matches still take their numbers.
+  // A piece drawn without marks: its matches still take their numbers.
   skip(text) {
     this.n += occurrences(text, this.query).length;
+  }
+
+  // Per-line highlight ranges for a code or mermaid source block, advancing `this.n`.
+  // Returns { byLine: Map<line, [{start, end, active}]>, colors } or null when empty.
+  codeHighlights(code) {
+    const at = occurrences(code, this.query);
+    if (!at.length) return null;
+    const len = this.query.length;
+    const byLine = new Map();
+    const starts = [0];
+    for (let i = 0; i < code.length; i++) if (code[i] === "\n") starts.push(i + 1);
+    const lineOf = (pos) => {
+      let lo = 0, hi = starts.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (starts[mid] <= pos) lo = mid;
+        else hi = mid - 1;
+      }
+      return lo;
+    };
+    for (const a of at) {
+      const k = this.n++;
+      const active = k === this.active;
+      const b = a + len;
+      let l = lineOf(a);
+      while (l < starts.length) {
+        const ls = starts[l];
+        const le = l + 1 < starts.length ? starts[l + 1] - 1 : code.length;
+        const s = Math.max(a, ls) - ls;
+        const e = Math.min(b, le) - ls;
+        if (e > s) {
+          let arr = byLine.get(l);
+          if (!arr) { arr = []; byLine.set(l, arr); }
+          arr.push({ start: s, end: e, active });
+        }
+        if (b <= le + 1) break;
+        l++;
+      }
+    }
+    if (byLine.size) this.drew = true;
+    return byLine.size ? { byLine, colors: this.colors } : null;
   }
 }
 
@@ -281,16 +322,16 @@ export class FindBar {
       const text = this.view.store.get(now?.id)?.text ?? "";
       const at = now && occurrences(text, this.searched)[now.occurrence];
       return at == null || !text.length ? 0 : at / text.length;
-    });
+    }, m.occurrence);
   }
 
   // Brings message `id` on screen (a match, a quoted answer): pages history
   // until it's here, opens the fold it's folded into, then scrolls to it,
   // `frac()` of the way down it.
-  bring(id, cx, frac = () => 0) {
+  bring(id, cx, frac = () => 0, occurrence = null) {
     const v = this.view;
     this.bringing = id;
-    if (v.store.get(id)) return this.reveal(id, frac());
+    if (v.store.get(id)) return this.reveal(id, frac(), occurrence, cx);
     if (this.paging || !v.store.hasOlder) return;
     this.paging = true;
     cx.spawn(async (cx) => {
@@ -309,13 +350,46 @@ export class FindBar {
       }
       const want = this.bringing;
       if (want !== id && want) this.bring(want, cx);
-      else if (v.store.get(id)) this.reveal(id, frac());
+      else if (v.store.get(id)) this.reveal(id, frac(), occurrence, cx);
       v.debug.mark();
       cx.notify();
     });
   }
 
-  reveal(id, frac) {
+  // Expands a collapsed code block, mermaid source, or report holding `occurrence`.
+  expandForMatch(id, occurrence, cx) {
+    if (occurrence == null || !this.searched) return;
+    const v = this.view;
+    const it = v.store.get(id);
+    if (!it) return;
+    if (it.kind === "user") {
+      if (it.from || /^\s*<hc from="[^"]*"/.test(it.text ?? "")) v.expanded.add(`report:${id}`);
+      return;
+    }
+    if (it.kind !== "assistant") return;
+    const list = it.blocks?.length ? it.blocks : [{ type: "markdown", text: it.text ?? "" }];
+    let seen = 0;
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i];
+      const seg = b.type === "code" ? (b.code ?? "") : b.type === "mermaid" ? (b.source ?? "") : (b.text ?? "");
+      const at = occurrences(seg, this.searched);
+      if (occurrence < seen + at.length) {
+        const pos = at[occurrence - seen];
+        const line = seg.slice(0, pos).split("\n").length - 1;
+        if (b.type === "code" && line >= 30) {
+          v.expanded.add(`code:${id}:${i}`);
+          v.setCodeProps?.(`${id}:${i}`, b, cx);
+        } else if (b.type === "mermaid") {
+          v.expanded.add(`src:${id}:${i}`);
+          if (line >= 30) v.expanded.add(`code:${id}:${i}:src`);
+        }
+        break;
+      }
+      seen += at.length;
+    }
+  }
+
+  reveal(id, frac, occurrence = null, cx = null) {
     const v = this.view;
     const rows = buildRows(v.store.items, v.store.state, (x) => v.expanded.has(x));
     if (!rows.some((r) => r.id === id)) {
@@ -327,6 +401,7 @@ export class FindBar {
         if (all[k].kind === "item" && all[k].item.kind === "user") break;
       }
     }
+    this.expandForMatch(id, occurrence, cx);
     v.timeline.reveal(id, frac);
     v.debug.mark();
   }

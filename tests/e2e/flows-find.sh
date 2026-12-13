@@ -41,6 +41,22 @@ if want find; then
   cmd find:close
   expect '[ "$(fd "[\"open\"]")" = false ]' "Esc (close) hides the bar"
   until_ '[ "$(d "d[\"composer\"][\"focused\"]")" = true ]' 3 && ok "the keyboard is back in the composer" || note "the composer didn't report focus (an unfocused window)"
+
+  step "find: highlights in collapsed >30-line code blocks and mermaid source"
+  send_text "show deep"
+  expect '[ "$(phase)" = idle ]' "deep code + mermaid reply finished" 10
+  DEEP=$(d "[i['id'] for i in d['items'] if i['kind']=='assistant'][-1]")
+  keys "$FIND_KEY"
+  until_ '[ "$(fd "[\"open\"]")" = true ]' 3 || { cmd focus; sleep 0.3; keys 56:shift "$FIND_KEY"; }
+  cmd "find:type:deepNeedle"
+  expect '[ "$(fd "[\"label\"]")" = "1/1" ] && [ "$(d "\"$DEEP\" in d[\"find\"][\"marked\"]")" = true ]' "deepNeedle found and highlighted in long code block" 8
+  expect '[ "$(d "any(x.startswith(\"code:$DEEP:\") for x in d[\"expanded\"])")" = true ]' "long code block auto-expanded to reveal deepNeedle" 5
+  shot find-4-code-expand 0.8
+  cmd "find:type:mermaidNeedle"
+  expect '[ "$(fd "[\"label\"]")" = "1/1" ] && [ "$(d "\"$DEEP\" in d[\"find\"][\"marked\"]")" = true ]' "mermaidNeedle found and highlighted in mermaid source" 8
+  expect '[ "$(d "any(x.startswith(\"src:$DEEP:\") for x in d[\"expanded\"])")" = true ]' "mermaid diagram auto-expanded its source to reveal mermaidNeedle" 5
+  shot find-5-mermaid-expand 0.8
+  cmd find:close
   expect no_mod_errors "no mod errors" 3
 fi
 

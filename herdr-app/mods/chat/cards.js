@@ -225,6 +225,8 @@ function report(it, from, text, c) {
   const long = lines.length > REPORT_LINES + 2 || (text ?? "").length > 1200;
   const open = !long || c.expanded.has(`report:${it.id}`);
   const shown = open ? text : lines.slice(0, REPORT_LINES).join("\n").slice(0, 1000).trimEnd() + "\n\n…";
+  const marks = c.find?.(it.id);
+  const body = marks ? marks.markdown(shown || " ") : (shown || " ");
   // Its actions sit in the header (a click there doesn't fold the card): no row under it.
   const acts = h_flex().id(`report-acts-${it.id}`).flex_none().on_click((_e, cx) => cx.stop_propagation()).child(actions(it, null, c, { text }));
   return hoverable(v_flex(), it, c)
@@ -238,7 +240,7 @@ function report(it, from, text, c) {
         .when(long, (e) => e.child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.dim)
           .child(open ? "Fold" : plural(lines.length, "line")).child(icon(open ? "chevron-up" : "chevron-down", 11)))))
       .child(div().border_t_1().border_color(c.line).px(12).py(8).text_size(13.5).line_height("20px")
-        .child(prose(`rp-${it.id}-${open ? 1 : 0}`, shown || " ")))
+        .child(prose(`rp-${it.id}-${open ? 1 : 0}`, body)))
       .when(long && !open, (e) => e.child(div().id(`report-more-${it.id}`).px(12).pb(8).text_size(11.5).text_color(t.accent).cursor_pointer()
         .on_click((_e, cx) => c.toggle(`report:${it.id}`, cx)).child("Show all"))));
 }

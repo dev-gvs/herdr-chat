@@ -2801,5 +2801,17 @@
    "timestamp": 1700000300000
   }
  ],
- "historyAlways": true
+ "historyAlways": true,
+ "prompts": [
+  {
+   "match": "show deep",
+   "steps": [
+    {
+     "assistant": {
+      "text": "Long snippet and diagram:\n\n```ts\nconst l01 = 1;\nconst l02 = 2;\nconst l03 = 3;\nconst l04 = 4;\nconst l05 = 5;\nconst l06 = 6;\nconst l07 = 7;\nconst l08 = 8;\nconst l09 = 9;\nconst l10 = 10;\nconst l11 = 11;\nconst l12 = 12;\nconst l13 = 13;\nconst l14 = 14;\nconst l15 = 15;\nconst l16 = 16;\nconst l17 = 17;\nconst l18 = 18;\nconst l19 = 19;\nconst l20 = 20;\nconst l21 = 21;\nconst l22 = 22;\nconst l23 = 23;\nconst l24 = 24;\nconst l25 = 25;\nconst l26 = 26;\nconst l27 = 27;\nconst l28 = 28;\nconst l29 = 29;\nconst l30 = 30;\nconst l31 = 31;\nconst l32 = 32;\nconst l33 = 33;\nconst l34 = 34;\nconst l35 = 35;\nconst deepNeedle = 36;\nconst l37 = 37;\n```\n\n```mermaid\nflowchart LR\n  A[Start] --> B[mermaidNeedle]\n```"
+     }
+    }
+   ]
+  }
+ ]
 }
