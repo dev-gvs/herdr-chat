@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from "node
 import { join } from "node:path";
 import { commandLines, execFileResolved, unwrapEnv } from "./process.ts";
 import { programName } from "./providers/tui.ts";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Timeline, toWire } from "./timeline.ts";
 import type { Item, WireItem, UserSource, ImageBlock, ToolDetail, NoticeItem, Plan } from "./timeline.ts";
 import { toSpans, toSpanLines, stripAnsi } from "./ansi.ts";
@@ -136,6 +136,7 @@ export type Queue = {
   steering: string[]; followUp: string[];
   steeringIds?: (string | null)[]; followUpIds?: (string | null)[];
   steeringRemovable?: boolean[]; followUpRemovable?: boolean[];
+  heldIds?: string[]; editing?: string;
   steeringFrom?: (string | null)[]; followUpFrom?: (string | null)[];
 };
 
@@ -192,7 +193,7 @@ export type ChatOptions = {
  */
 type Sent = { source: UserSource; from?: string; item?: string; text: string; images: string[] };
 /** A follow-up the host holds until the run settles. */
-type Held = { id: string; text: string; images: string[]; from?: string };
+type Held = { editing?: boolean; id: string; text: string; images: string[]; from?: string };
 const NO_QUEUE: EventOf<"queue_changed"> = { type: "queue_changed", steering: [], followUp: [] };
 /** Unconfirmed messages kept: one whose echo never comes (aborted before its turn started) is dropped after this many newer ones. */
 const MAX_UNCONFIRMED = 100;
@@ -945,6 +946,9 @@ export class Chat {
       steering, followUp, steeringIds, followUpIds,
       steeringRemovable: steeringIds.map((id) => this.removable(id)), followUpRemovable: followUpIds.map((id) => this.removable(id)),
     };
+    if (this.held.length) q.heldIds = this.held.map(h => h.id);
+    const editing = this.held.find(h => h.editing);
+    if (editing) q.editing = editing.id;
     const steeringFrom = steeringIds.map(fromOf);
     const followUpFrom = followUpIds.map(fromOf);
     if ([...steeringFrom, ...followUpFrom].some(Boolean)) Object.assign(q, { steeringFrom, followUpFrom });
@@ -981,7 +985,7 @@ export class Chat {
 
   /** Idle with follow-ups held: send the next one as a prompt. One per run; the next waits for this one's run to settle. */
   private drainHeld(): void {
-    if (this.busy || this.heldSending || !this.held.length || !this.adapter.alive) return;
+    if (this.busy || this.heldSending || this.held[0]?.editing || !this.held.length || !this.adapter.alive) return;
     // Until `send` answers (it may wait for images before the phase says working), no second one goes.
     this.heldSending = true;
     const h = this.held.shift()!;
@@ -1488,11 +1492,39 @@ export class Chat {
 
   // ---------------------------------------------------------------- the queue's rows
 
+  private reviseQueue(id: string, op: string, args: Rec) {
+    const i = this.held.findIndex(h => h.id === id);
+    const row = this.held[i];
+    if (!row) throw new Error("That follow-up is no longer queued");
+    if (op === "begin") {
+      if (this.held.some(h => h.editing)) throw new Error("Finish editing the queued message first");
+      row.editing = true;
+    } else if (op === "cancel" || op === "save") {
+      if (!row.editing) throw new Error("That edit is no longer active");
+      if (op === "save") {
+        const text = String(args.text ?? "");
+        const images = Array.isArray(args.images) ? args.images.map(String) : [];
+        if (!text.trim() && !images.length) throw new Error("Nothing to send");
+        Object.assign(row, { text, images });
+      }
+      delete row.editing;
+    } else if (op === "up" || op === "down") {
+      const to = i + (op === "up" ? -1 : 1);
+      if (!this.held[to]) throw new Error("Already at the end of the queue");
+      this.held.splice(i, 1);
+      this.held.splice(to, 0, row);
+    } else throw new Error("Unknown queue action");
+    this.publishQueue();
+    this.drainHeld();
+    return { text: row.text, images: row.images };
+  }
+
   /** Takes a queued message out of its lane: a held follow-up, or one the agent lets go of. Its text and images are returned. */
   private async takeQueued(id: string): Promise<{ lane: "steer" | "followUp"; text: string; images: string[]; from?: string }> {
     if (!id) throw new Error("Which message? Pass `message`: its id from state.queue");
     const i = this.held.findIndex((h) => h.id === id);
     if (i >= 0) {
+      if (this.held[i]?.editing) throw new Error("Cancel editing first");
       const [h] = this.held.splice(i, 1);
       this.publishQueue();
       return { lane: "followUp", text: h!.text, images: h!.images, ...(h!.from ? { from: h!.from } : {}) };
@@ -1864,12 +1896,26 @@ export class Chat {
   }
 
   /** Ask in side chat (protocol.md v3.17): the session copied for another chat, and what that chat starts on. */
-  async sideChat(): Promise<{ session: string; provider: string; cwd: string; model: string | null; thinking: string | null }> {
+  async sideChat(after?: string): Promise<{ base: number; session: string; provider: string; cwd: string; model: string | null; thinking: string | null }> {
     const agent = this.requireAgent();
     if (!agent.sideFork) throw new Error(`${this.agent} can't open a side chat`);
-    const { session } = await agent.sideFork();
+    let before: string | undefined;
+    if (after) {
+      const items = this.timeline.items.filter(it => !it.parent);
+      const index = items.findIndex(it => it.id === after && it.kind === "assistant");
+      if (index < 0 || this.frozenIds.has(after)) throw new Error("That answer is outside the current session");
+      const following = items.slice(index + 1).find(it => it.kind === "user" || it.kind === "assistant");
+      if (following?.kind === "assistant") throw new Error("Choose the final response of this turn");
+      if (following?.kind === "user") {
+        before = await this.rewindPoint(following) ?? undefined;
+        if (!before) throw new Error("Cannot locate that turn in the session");
+      } else if (this.busy) throw new Error("Wait for the response to finish");
+    }
+    const boundary = after ? this.timeline.items.findIndex(it => it.id === after) + 1 : this.timeline.items.length;
+    const base = this.timeline.items.slice(0, boundary).filter(it => it.kind === "user" && !it.parent && !this.frozenIds.has(it.id)).length;
+    const { session } = await agent.sideFork(before);
     const m = this.state.model;
-    return { session, provider: this.adapter.id, cwd: this.opts.cwd, model: m ? `${m.provider}/${m.id}` : null, thinking: this.state.thinking };
+    return { base, session, provider: this.adapter.id, cwd: this.opts.cwd, model: m ? `${m.provider}/${m.id}` : null, thinking: this.state.thinking };
   }
 
   // ---------------------------------------------------------------- rewind (protocol.md v3.15)
@@ -2338,6 +2384,8 @@ export class Chat {
       // `message`, not `id`: `id` is the request's own.
       case "queue_remove":
         return this.queueRemove(String(a.message ?? ""));
+      case "queue_revise":
+        return this.reviseQueue(String(a.message ?? ""), String(a.action ?? ""), a);
       case "queue_edit":
         return this.queueEdit(String(a.message ?? ""));
       case "queue_move":
@@ -2389,7 +2437,7 @@ export class Chat {
         return htmlPreview(html, join(this.opts.imageDir, "pages"), this.opts.cwd);
       }
       case "side_chat":
-        return this.sideChat();
+        return this.sideChat(a.after ? String(a.after) : undefined);
       case "rewind_preview":
         return this.rewindPreview(String(a.item ?? ""));
       case "rewind":
@@ -2411,6 +2459,28 @@ export class Chat {
         return this.detachImage(String(a.path ?? ""));
       case "sweep_attachments":
         return this.sweepAttachments(a.open);
+      case "prompt_link": {
+        // Item ids are local to a host process. The ordinal disambiguates repeated prompts.
+        const prompts = this.timeline.items.filter(it => it.kind === "user" && !it.parent);
+        const index = a.key ? Number(String(a.key).split("-")[0]) : prompts.findIndex(it => it.id === a.item);
+        const item = prompts[index];
+        if (!item || item.kind !== "user") throw new Error("Prompt not found in this chat");
+        const digest = createHash("sha256").update(JSON.stringify([this.state.sessionFile, item.text])).digest("hex").slice(0, 20);
+        const key = index + "-" + digest;
+        if (a.key && a.key !== key) throw new Error("The prompt or session has changed");
+        return { key, item: item.id };
+      }
+      case "branch_context": {
+        if (a.session !== this.state.sessionFile) throw new Error("This is a different session");
+        if (this.busy || this.state.historyPending) throw new Error("Wait for the response to finish");
+        const turns = this.timeline.items.filter(it => !it.parent && (it.kind === "user" || it.kind === "assistant"));
+        let count = 0;
+        const start = turns.findIndex(it => it.kind === "user" && count++ === a.base);
+        if (start < 0) throw new Error("Send a message here first");
+        const messages = turns.slice(start).flatMap(it => (it.kind === "assistant" || it.kind === "user") && it.text?.trim() ? [{ role: it.kind, text: it.text }] : []);
+        if (!messages.some(m => m.role === "assistant")) throw new Error("Finish a turn here first");
+        return { messages };
+      }
       case "history":
         return this.history(a.before, a.limit);
       case "find":

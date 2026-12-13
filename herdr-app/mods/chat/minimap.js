@@ -13,7 +13,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { alpha, icon, unwrapHc } from "./util.js";
 import { plainLine } from "./plaintext.js";
-import { parseSent } from "./quote.js";
+import { parseSent, partText } from "./quote.js";
 
 const MIN_ITEMS = 2;
 const SPACING = 8;
@@ -51,7 +51,7 @@ function userLine(text) {
   const env = unwrapHc(text);
   if (env.from) return plainLine(env.text);
   const sent = parseSent(text);
-  return plainLine(sent.parts.map((p) => (typeof p === "string" ? p : p.quote.text)).join(" "));
+  return plainLine(sent.parts.map(partText).join(" "));
 }
 
 function answerLines(text) {

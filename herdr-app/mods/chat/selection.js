@@ -9,7 +9,6 @@
 // - A TextView in a retained view (codeview.js) reports with that view's `cx`,
 //   which can't redraw the chat: the chat's root redraws on the pointer's next
 //   move or release over it (`pointer`).
-// - A scroll moves the text under it, so the toolbar goes until the next selection.
 
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
@@ -25,7 +24,7 @@ export const canSelect = (el) => typeof el?.on_selection_change === "function";
 export class SelectionBar {
   constructor(view) {
     this.v = view;
-    this.sel = null; // {item, view, text, position, top}: the settled selection, `top` the timeline's then
+    this.sel = null;
     this.dirty = false;
     this.root = null; // the chat root's bounds, window px
     this.resets = new Map(); // item → how often its selection was taken (idOf)
@@ -51,8 +50,11 @@ export class SelectionBar {
       if (this.sel?.view !== view) return;
       this.sel = null;
     } else {
-      this.sel = { item, view, text: s.text, position: s.position ?? null, top: this.v.timeline.top };
+      const { offsets, top } = this.v.timeline;
+      const rowY = (offsets.get(item) ?? 0) - top;
+      this.sel = { item, view, text: s.text, position: s.position ?? null, rowY };
     }
+    this.at = null;
     this.dirty = true;
     this.v.debug?.mark();
   }
@@ -80,9 +82,16 @@ export class SelectionBar {
     return it ? citationOf(it, s.text) : null;
   }
 
-  shown() {
+  anchorY() {
     const s = this.sel;
-    return Boolean(s?.position && this.root && s.top === this.v.timeline.top && !this.v.modalOpen());
+    const { offsets, top } = this.v.timeline;
+    if (!s?.position || !this.root || !offsets.has(s.item)) return null;
+    return (s.position.y - this.root.y) / uiScale() + offsets.get(s.item) - top - s.rowY;
+  }
+
+  shown() {
+    const y = this.anchorY();
+    return y != null && y >= 0 && y < this.v.timeline.viewH - this.v.overlayH() && !this.v.modalOpen();
   }
 
   // `left`: the answers' left edge; `bottom`: the floating overlay's height (layout px).
@@ -92,12 +101,12 @@ export class SelectionBar {
     if (!cite) return null;
     const k = uiScale();
     const r = this.root;
-    const y0 = (this.sel.position.y - r.y) / k;
+    const y0 = this.anchorY();
     const line = 22;
     const maxTop = r.height / k - bottom - BAR_H - MARGIN;
     const above = y0 - line / 2 - GAP - BAR_H;
     const below = y0 + line / 2 + GAP;
-    const top = above >= MARGIN ? above : below <= maxTop ? below : MARGIN;
+    const top = Math.max(MARGIN, Math.min(maxTop, above >= MARGIN ? above : below));
     const long = cite.text.length > QUOTE_MAX;
     const button = (id, name, label, tip, fn) => h_flex().id(id).h(28).px(8).gap(6).items_center().rounded(6)
       .text_size(12.5).font_medium().text_color(long ? t.dim : t.foreground).tooltip(tip)
@@ -109,6 +118,7 @@ export class SelectionBar {
         (cx) => this.v.citeSelection(cite, cx)))
       .when(sideChat, (e) => e.child(button("selection-side", "messages-square", "Ask in side chat", "A new chat beside this one, from this conversation, citing the selection",
         (cx) => this.v.askInSideChat(cite, cx))));
+    if (!this.at) this.v.debug?.mark();
     this.at = { x: r.x + Math.max(MARGIN, left) * k, y: r.y + top * k, scale: k };
     return div().absolute().top(top).left(Math.max(MARGIN, left)).child(bar);
   }

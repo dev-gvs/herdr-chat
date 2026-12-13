@@ -16,6 +16,7 @@
 // next chat's watch sees the write and the bindings go back in.
 
 import { appHome, exec, watchFolder } from "herdr";
+import { bindCommentKeys } from "./contextui.js";
 import { bindComposerKeys } from "./composer.js";
 import { bindCodeKeys } from "./codeview.js";
 import { bindShortcuts } from "./shortcuts.js";
@@ -33,6 +34,7 @@ let home = null; // Promise of the app's folder as the watcher reports paths in 
 
 function install(cx) {
   bindComposerKeys(cx);
+  bindCommentKeys(cx);
   bindShortcuts(cx);
   bindCodeKeys(cx);
   bindFindKeys(cx);

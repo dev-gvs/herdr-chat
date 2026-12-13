@@ -186,7 +186,7 @@ function splitTrailingUnsettled(rows, from) {
 
 // state: ChatState. Returns rows: {id, kind: "item"|"group"|"footer"|"fold"|"activity", ...},
 // with `rows.children` (childrenOf) for the agent cards. `isOpen(id)`: a fold the person opened.
-export function buildRows(items, state, isOpen = (_id) => false) {
+export function buildRows(items, state, isOpen = (_id) => false, visibility = "showAll") {
   const rows = [];
   rows.children = childrenOf(items);
   let group = null;
@@ -208,9 +208,11 @@ export function buildRows(items, state, isOpen = (_id) => false) {
     // A stopped run's replies don't cover the step it was stopped in: its time runs from the message to its last step's end.
     const span = r.stopped && r.end > r.start ? r.end - r.start : null;
     const ms = span != null ? Math.max(span, foot?.ms ?? 0) : foot?.ms ?? null;
-    foldRun(rows, r.from, ms, isOpen, r.stopped === true, latest);
+    if (visibility === "zen") {
+      for (const i of commentaryRows(rows, r.from)) rows.splice(i, 1);
+    } else if (visibility === "showAll") foldRun(rows, r.from, ms, isOpen, r.stopped === true, latest);
     const changed = changedFiles(r.tools ?? [], state.cwd);
-    if (changed) {
+    if (changed && visibility !== "zen") {
       // Under the answer, above its footer and actions (T3 Code); after the run's last row when that isn't an answer.
       const end = rows[rows.length - 1];
       const ch = { id: `cf-${r.assistants[r.assistants.length - 1]?.id ?? r.user}`, ...changed };
@@ -245,6 +247,11 @@ export function buildRows(items, state, isOpen = (_id) => false) {
     }
     if (it.kind === "assistant") (run ??= { assistants: [], from: rows.length }).assistants.push(it);
     if (!visible(it)) continue;
+    if (visibility !== "showAll" && WORK.has(it.kind) && !it.shell) {
+      const failed = it.status === "error" || it.status === "declined";
+      const pending = it.status === "pending" || it.status === "running";
+      if (!failed && !(visibility === "hideSuccessful" && (pending || it.kind === "thinking"))) continue;
+    }
     // A `!command` (shell.js) is the person's: a row of its own, never folded into the agent's work.
     if (WORK.has(it.kind) && !it.shell) {
       (group ??= []).push(it);

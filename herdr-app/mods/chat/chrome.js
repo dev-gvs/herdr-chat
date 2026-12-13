@@ -208,46 +208,59 @@ export function queueLabels(s) {
     ...s.queue.followUp.map((x, i) => label("Follow-up", x, s.queue.followUpFrom?.[i]))];
 }
 
-// The two lanes just above the composer (protocol v3.2), each first in,
-// first out: steering (blue, the agent's next turn), then the follow-ups
-// (yellow, after this run). A row the host can take back (queue.*Removable)
-// opens for editing on a click, and has ⇄ (to the other lane) and ×.
-// A report's row says who sent it.
 export function queueChips(v, s, t) {
   const q = s.queue ?? {};
-  const lane = (kind, texts, ids, removable, from, color, iconName, title) => {
-    if (!texts?.length) return null;
-    const rows = texts.map((x, i) => {
-      const id = ids?.[i] ?? null;
-      const can = Boolean(id && removable?.[i]);
-      // ⇄ to the steering lane only for an agent that takes steers.
-      const movable = can && (kind === "steer" || s.capabilities?.steer !== false);
-      const env = unwrapHc(x);
-      const who = from?.[i] ?? env.from;
-      const text = (env.from ? env.text : x).trim();
-      const btn = (name, tip, what) => div().id(`queued-${name}-${kind}-${i}`).flex_none().p(3).rounded(5).cursor_pointer().text_color(t.dim)
-        .hover((st) => st.text_color(t.foreground).bg(t.hover)).tooltip(tip)
-        .on_click((_e, cx) => { cx.stop_propagation(); v.control(`queue:${what}:${id}`, cx); })
-        .child(icon(name === "move" ? "arrow-left-right" : "x", 11.5));
-      return h_flex().id(`queued-${kind}-${i}`).min_h(26).pl(10).pr(4).gap(6).items_center().text_size(12)
-        .when(i > 0, (e) => e.border_t_1().border_color(alpha(color, 0.18)))
-        .when(can, (e) => e.cursor_pointer().hover((st) => st.bg(alpha(color, 0.1))).tooltip("Click to edit it in the composer")
-          .on_click((_e, cx) => v.control(`queue:edit:${id}`, cx)))
-        .when(Boolean(who), (e) => e.child(div().flex_none().text_color(t.dim).child(`Report from ${who}`)))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(text))
-        .when(movable, (e) => e.child(btn("move",
-          kind === "steer" ? "Move to the follow-ups (after this run)" : "Steer with it now (next turn)", "move")))
-        .when(can, (e) => e.child(btn("remove", "Remove from the queue", "remove")));
-    });
-    return v_flex().w_full().rounded(10).border_1().border_color(alpha(color, 0.35)).bg(alpha(color, 0.07)).overflow_hidden()
-      .child(h_flex().h(22).px(10).gap(6).items_center().text_size(11).text_color(color)
-        .child(icon(iconName, 11)).child(div().child(title)).child(div().text_color(t.dim).child(texts.length > 1 ? `· ${texts.length}` : "")))
-      .children(rows);
-  };
-  const steer = lane("steer", q.steering, q.steeringIds, q.steeringRemovable, q.steeringFrom, t.ansi4, "corner-up-right", "Steer: next turn");
-  const follow = lane("followUp", q.followUp, q.followUpIds, q.followUpRemovable, q.followUpFrom, t.ansi3, "clock", "Follow-up: after this run");
-  if (!steer && !follow) return null;
-  return v_flex().w_full().gap(6).children([steer, follow].filter(Boolean));
+  const lane = (kind, texts, ids, removable, from) => (texts ?? []).map((text, i) => ({
+    kind, text, id: ids?.[i], can: Boolean(ids?.[i] && removable?.[i]), from: from?.[i],
+  }));
+  const rows = [...lane("steer", q.steering, q.steeringIds, q.steeringRemovable, q.steeringFrom),
+    ...lane("followUp", q.followUp, q.followUpIds, q.followUpRemovable, q.followUpFrom)];
+  if (!rows.length) return null;
+  const collapsed = rows.length > 3 && !v.queueOpen;
+  const shown = collapsed ? rows.slice(0, 2) : rows;
+  return v_flex().id("queued-runs").w_full().max_h(Math.max(120, v.heightPt * 0.35)).overflow_y_scroll()
+    .items_end().gap(12).pb(8).children(shown.map(({ kind, text, id, can, from }, i) => {
+      const key = "queued-" + (id ?? i);
+      const editing = Boolean(id && id === q.editing);
+      const steer = kind === "steer";
+      const pos = q.heldIds?.indexOf(id) ?? -1;
+      const env = unwrapHc(text);
+      const who = from ?? env.from;
+      const label = who ? "Report from " + who : steer ? "Steer" : "Follow-up";
+      const body = (env.from ? env.text : text).split("\n<assistant_citations>")[0].trim() || "Attachment";
+      const action = (op, tip, glyph, title = "") => h_flex().id(key + "-" + op).h(20).px(4).rounded(5).gap(4)
+        .items_center().cursor_pointer().hover(st => st.bg(t.hover).text_color(t.foreground)).tooltip(tip)
+        .on_click((_e, cx) => { cx.stop_propagation(); v.queueRow(op, id, cx); })
+        .child(icon(glyph, 12)).when(Boolean(title), el => el.child(title));
+      const bubble = div().id(key + "-body").max_w(Math.max(80, v.colW() * 0.8)).rounded(16).border_1()
+        .border_color(editing ? alpha(t.accent, 0.6) : alpha(t.muted, 0.4)).px(12).py(8)
+        .text_size(14).line_height("20px").text_color(editing ? t.foreground : t.muted)
+        .when(can && !editing, e => e.cursor_pointer().tooltip("Edit queued message")
+          .on_click((_e, cx) => v.queueRow("edit", id, cx)))
+        .child(div().truncate().child(body.replace(/\s+/g, " ")));
+      if (bubble.border_dashed) bubble.border_dashed();
+      const controls = h_flex().gap(2).pr(4).items_center().text_size(12).text_color(t.dim);
+      if (editing) {
+        controls.child(div().px(4).text_color(t.foreground).child(v.editingQueued?.saving ? "Saving" : "Editing in the composer"))
+          .child(action("cancel", "Cancel editing (Esc)", "x", "Cancel"));
+      } else if (can) {
+        controls.child(h_flex().gap(2).items_center().opacity(v.queueHover === key ? 1 : 0)
+          .transition("opacity", { duration: 200, easing: "ease-out" })
+          .when(pos > 0, e => e.child(action("up", "Move up", "chevron-up")))
+          .when(pos >= 0 && pos + 1 < q.heldIds.length, e => e.child(action("down", "Move down", "chevron-down")))
+          .when(steer || s.capabilities?.steer !== false, e => e.child(steer
+            ? action("move", "Send after this run", "clock", "Queue")
+            : action("move", "Steer the current run", "corner-up-right", "Send now")))
+          .child(action("edit", "Edit queued message", "pencil"))
+          .child(action("remove", "Remove from queue", "x")));
+      }
+      return v_flex().id(key).flex_none().max_w(v.colW()).items_end().gap(4)
+        .on_hover((on, cx) => { if (on || v.queueHover === key) { v.queueHover = on ? key : null; cx.notify(); } })
+        .child(bubble).child(controls.child(div().child(label)));
+    }))
+    .when(rows.length > 3, e => e.child(div().id("queue-expand").pr(4).text_size(12).text_color(t.muted)
+      .cursor_pointer().on_click((_e, cx) => { v.queueOpen = !v.queueOpen; cx.notify(); })
+      .child(collapsed ? "Show all " + rows.length + " queued" : "Show fewer")));
 }
 
 // The plan strip, right above the composer: "2/5", a progress bar and the

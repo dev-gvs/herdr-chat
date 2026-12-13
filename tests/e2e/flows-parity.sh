@@ -62,6 +62,7 @@ if want selection; then
   note "drag $X1,$Y → $X2,$Y"
   drag "$X1" "$Y" "$X2" "$Y"
   expect '[ "$(d "bool(d[\"selection\"] and d[\"selection\"][\"shown\"] and d[\"selection\"][\"text\"])")" = true ]' "a drag over the answer shows the toolbar" 5
+  expect '[ "$(d "bool((d[\"selection\"] or {}).get(\"at\"))")" = true ]' "selection toolbar positioned" 5
   shot selection-bar 0.4
   read -r BX BY <<<"$(d "f\"{d['selection']['at']['x'] + 22 * d['selection']['at']['scale']:.0f} {d['selection']['at']['y'] + 18 * d['selection']['at']['scale']:.0f}\"")"
   click "$BX" "$BY"
@@ -196,4 +197,130 @@ if want stash; then
   cmd "click:minimap:focus"
   keys "text:q"
   expect '[ "$(d "d[\"composer\"][\"focused\"]")" = true ] && [ "$(d "d[\"composer\"][\"text\"]")" = q ]' "a letter typed elsewhere in the chat goes to the composer" 5
+fi
+
+if want revisions; then
+  CHAT=$(open_chat_p revisions claude t3fixes)
+  ready
+  send_text "build it"
+  expect '[ "$(phase)" = working ]' "working" 8
+  send_text "/tdd one"
+  send_text "/tdd two"
+  expect '[ "$(d "len(d[\"queue\"][\"followUp\"])")" = 2 ]' "both follow-ups queued" 5
+  ID=$(d 'd["queue"]["heldIds"][1]')
+  cmd type:unsent
+  cmd "click:queue:edit:$ID"
+  expect '[ "$(d "d[\"composer\"][\"text\"]")" = "/tdd two" ]' "edit the second follow-up" 5
+  cmd "click:queue:cancel:$ID"
+  expect '[ "$(d "d[\"composer\"][\"text\"]")" = unsent ]' "cancel restores the previous draft" 5
+  cmd "click:queue:up:$ID"
+  expect '[ "$(d "d[\"queue\"][\"heldIds\"][0]")" = "$ID" ]' "reordered" 5
+  cmd "click:queue:edit:$ID"
+  expect '[ "$(d "d[\"composer\"][\"text\"]")" = "/tdd two" ]' "editing again" 5
+  cmd clear
+  cmd type:updated
+  cmd click:send
+  expect '[ "$(d "d[\"queue\"][\"followUp\"][0]")" = updated ] && [ "$(d "d[\"composer\"][\"text\"]")" = unsent ]' "save preserves order and draft" 5
+  cmd click:stop
+fi
+
+if want forkanswer; then
+  CHAT=$(open_chat_p forkanswer claude selection)
+  ready
+  send_text "first prompt"
+  expect '[ "$(phase)" = idle ] && [ "$(count_kind assistant)" -ge 1 ]' "first response" 15
+  ANSWER=$(d 'next(i["id"] for i in d["items"] if i["kind"] == "assistant")')
+  send_text "second prompt"
+  expect '[ "$(phase)" = idle ] && [ "$(count_kind assistant)" -ge 2 ]' "second response" 15
+  cmd click:prompt-link
+  expect '[ "$(d "str((d[\"lastCopy\"] or {}).get(\"text\", \"\")).startswith(\"herdr-chat://\")")" = true ]' "copied a prompt link" 5
+  LINK=$(d 'd["lastCopy"]["text"]')
+  cmd type:preserved
+  cmd "click:fork-answer:$ANSWER"
+  expect '[ "$(d "d[\"sideChat\"]")" != null ]' "forked response" 10
+  ORIGINAL=$CHAT
+  CHAT=$(d 'd["sideChat"]')
+  ready
+  expect '[ "$(count_kind user)" = 1 ] && [ "$(count_kind assistant)" = 1 ]' "fork has only the first turn" 10
+  send_text "a new direction"
+  expect '[ "$(phase)" = idle ] && [ "$(count_kind assistant)" -ge 2 ]' "fork response" 15
+  cmd click:branch-return
+  CHAT=$ORIGINAL
+  expect '[ "$(d "d[\"focusedPane\"] == d[\"place\"][\"pane\"]")" = true ]' "parent focused" 6
+  expect '[ "$(d "len(d[\"composer\"][\"pills\"])")" = 1 ] && [ "$(d "\"preserved\" in d[\"composer\"][\"text\"]")" = true ]' "merged context into the intact draft" 6
+  cmd clear
+  cmd "type:$LINK"; cmd click:send
+  expect '[ "$(d "d[\"ops\"][-1][\"op\"]")" = prompt_link ] && [ "$(count_kind user)" = 2 ]' "prompt link navigated without sending" 5
+  cmd type:/activity; cmd click:send
+  cmd click:picker:3
+  expect '[ "$(d "d[\"visibility\"]")" = zen ]' "Zen mode" 5
+fi
+
+if want formatting; then
+  CHAT=$(open_chat_p formatting claude selection)
+  ready
+  cmd 'type:**bold**'
+  expect '[ "$(d "any(x[\"id\"].startswith(\"md:bold:\") for x in d[\"composer\"][\"pills\"])")" = true ]' "bold formatting" 5
+  cmd clear
+  cmd 'type:- one'
+  keys enter:shift
+  expect '[ "$(d "d[\"composer\"][\"text\"].endswith(chr(10)+\"- \")")" = true ]' "continued a bullet" 5
+  cmd clear
+  cmd 'type:```kot'
+  expect '[ "$(d "(d[\"menu\"] or {}).get(\"kind\")")" = code ]' "language picker" 5
+  cmd key:enter
+  expect '[ "$(d "\"kotlin\" in d[\"composer\"][\"text\"]")" = true ]' "Kotlin fence" 5
+fi
+
+if want comments; then
+  CHAT=$(open_chat_p comments claude selection)
+  ready
+  send_text "explain parsing"
+  expect '[ "$(phase)" = idle ] && [ "$(count_kind assistant)" -ge 1 ]' "received response" 15
+  ANSWER=$(d 'next(i["id"] for i in d["items"] if i["kind"] == "assistant")')
+  cmd "cite:$ANSWER:parser reads"
+  cmd click:comment
+  expect '[ "$(d "(d[\"chipPopup\"] or {}).get(\"kind\")")" = comment ]' "comment editor opened" 5
+  keys "text:explain this"
+  expect '[ "$(d "d[\"chipPopup\"][\"draft\"]")" = "explain this" ]' "comment field received input" 5
+  keys enter
+  expect '[ "$(d "d[\"quotes\"][0].get(\"comment\")")" = "explain this" ]' "Enter saves the note" 5
+  cmd click:send
+  expect '[ "$(count_kind user)" = 2 ] && host | grep -q "explain this"' "the user message includes the note" 10
+fi
+
+if want selectionscroll; then
+  CHAT=$(open_chat_p selectionscroll claude minimap)
+  ready
+  for i in 1 2 3 4 5; do
+    send_text "turn $i"
+    need '[ "$(phase)" = idle ] && [ "$(count_kind assistant)" -ge '"$i"' ]' "turn $i answered" 15
+  done
+  hover 400 300
+  sleep 0.4
+  line() { d "(lambda L, a: (lambda r, k, R: f\"{R['x'] + (L['colLeft'] + 1) * k:.0f} {R['y'] + (r['y'] - (0 if L['total'] <= L['viewH'] else L['top']) + 24) * k:.0f} {R['x'] + (L['colLeft'] + 220) * k:.0f}\")(next(x for x in L['rows'] if x['id'] == a), L['scale'], L['root']))(d['layoutAt'], [i['id'] for i in d['items'] if i['kind'] == 'assistant'][-1])"; }
+  read -r X1 Y X2 <<<"$(line)"
+  note "drag $X1,$Y → $X2,$Y"
+  drag "$X1" "$Y" "$X2" "$Y"
+  expect '[ "$(d "bool(d[\"selection\"] and d[\"selection\"][\"shown\"] and d[\"selection\"][\"text\"])")" = true ]' "a drag over the answer shows the toolbar" 5
+  expect '[ "$(d "bool((d[\"selection\"] or {}).get(\"at\"))")" = true ]' "selection toolbar positioned" 5
+  selected=$(d 'd["selection"]["text"]')
+  check_copy() {
+    [ -n "$KWIN" ] || return 0
+    printf sentinel | wl-copy
+    keys 8:$PK
+    expect '[ "$(wl-paste --no-newline 2>/dev/null)" = "$selected" ]' "native copy $1" 4
+  }
+  check_copy "before scrolling"
+  cmd hover:
+  check_copy "after a no-op command"
+  before=$(d 'round(d["selection"]["at"]["y"])')
+  cmd scroll:by:40
+  expect '[ "$(d "round(d[\"selection\"][\"at\"][\"y\"])")" -gt "$before" ]' "toolbar follows selected text" 4
+  check_copy "after scrolling"
+  cmd scroll:by:5000
+  expect '[ "$(d "d[\"selection\"][\"shown\"]")" = false ]' "offscreen selection hides toolbar" 4
+  cmd scroll:by:-5000
+  expect '[ "$(d "d[\"selection\"][\"shown\"]")" = true ]' "toolbar returns with selection" 4
+  check_copy "after a full scroll away and back"
 fi

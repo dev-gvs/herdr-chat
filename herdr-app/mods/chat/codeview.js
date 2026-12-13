@@ -4,17 +4,18 @@
 // so a long answer streaming under a few big highlighted blocks stays cheap.
 // Its clicks go back to the chat view that owns it (`owners`, by `owner` id).
 //
-// A code card's lines scroll sideways by their scrollbar only, and select
+// A code card's lines wrap (codeactions.js) or scroll sideways by their scrollbar only, and select
 // with the mouse: drag (double-click a word, triple-click a line), ⌘C copies,
 // Esc or a press elsewhere clears. The lines are monospace, so a point is a
-// line and a column: the column width is the widest line's width over its
-// length.
+// row, and so a line and a column: the column width is the widest row's width
+// over its length.
 
 import { View, div } from "gpui-kit";
 import { v_flex, Scrollbar } from "gpui-base";
 import { theme } from "herdr";
-import { alpha, monoFont, uiScale } from "./util.js";
+import { alpha, codeLine, monoFont, uiScale } from "./util.js";
 import { LINE_H, codeCard, markdown } from "./rich.js";
+import { sliceSpans, wrapRows } from "./codeactions.js";
 
 export const owners = new Map(); // owner id → the chat view (main.js)
 
@@ -23,6 +24,7 @@ const PAD_X = 12, PAD_Y = 8;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const before = (a, b) => a.r < b.r || (a.r === b.r && a.c <= b.c);
 const WORD = /[\p{L}\p{N}_$]/u;
+let seenColW = 7.5, seenViewW = 0;
 
 // A code card's bindings in the app's keymap (keymap.js says when).
 export function bindCodeKeys(cx) {
@@ -37,7 +39,8 @@ export class CodeView extends View {
     this.focus = cx.focus_handle();
     this.sel = null; // {a, b}: where the press was and where the pointer is, as {r: line, c: column}
     this.dragging = false;
-    this.linesW = 0; // the lines' own width (the widest), layout px
+    this.linesW = 0; // the lines' own width (the widest row), layout px
+    this.colW = 0; // one column's width, once measured
     this.viewW = 0; // the card's width, layout px
     owners.get(this.p.owner)?.codeSel?.set(this.p.key, this); // the E2E's chat.codesel command
   }
@@ -69,18 +72,21 @@ export class CodeView extends View {
     this.changed(cx);
   }
 
-  body(rendered, texts, t) {
+  body(spans, texts, wrapped, t) {
     const id = `code-${this.p.owner}-${this.p.key}`;
-    const longest = Math.max(1, ...texts.map((s) => s.length));
     // In layout px, like PAD_X and LINE_H: the measured widths and the pointer
     // come in window pt and are converted where they're read (util.js uiScale).
-    const colW = this.linesW > 0 ? this.linesW / longest : 7.5;
+    const viewW = this.viewW || seenViewW;
+    const guess = this.colW || seenColW;
+    const rows = wrapRows(texts, wrapped && viewW > 0 ? Math.max(10, (viewW - 2 * PAD_X) / guess) : Infinity);
+    const longest = rows.reduce((max, row) => Math.max(max, row.len), 1);
+    const colW = this.linesW > 0 ? this.linesW / longest : guess;
     const at = (e) => {
       if (!e.local_position) return null;
       const k = uiScale();
       const p = { x: e.local_position.x / k, y: e.local_position.y / k };
-      const r = clamp(Math.floor((p.y - PAD_Y) / LINE_H), 0, texts.length - 1);
-      return { r, c: clamp(Math.round((p.x - PAD_X) / colW), 0, (texts[r] ?? "").length) };
+      const row = rows[clamp(Math.floor((p.y - PAD_Y) / LINE_H), 0, rows.length - 1)];
+      return { r: row.r, c: row.c0 + clamp(Math.round((p.x - PAD_X) / colW), 0, row.len) };
     };
     const word = (p) => {
       const s = texts[p.r] ?? "";
@@ -89,16 +95,18 @@ export class CodeView extends View {
       while (b < s.length && WORD.test(s[b])) b++;
       return [{ r: p.r, c: a }, { r: p.r, c: b }];
     };
-    // The selection, drawn behind the text: one band per line it covers.
     const marks = [];
     if (this.sel) {
       const [s, e] = before(this.sel.a, this.sel.b) ? [this.sel.a, this.sel.b] : [this.sel.b, this.sel.a];
-      for (let r = s.r; r <= e.r; r++) {
-        const c0 = r === s.r ? s.c : 0;
-        const c1 = r === e.r ? e.c : (texts[r] ?? "").length + 1; // a line's end: its newline, one column
-        if (c1 > c0) marks.push(div().absolute().top(PAD_Y + r * LINE_H).left(PAD_X + c0 * colW).w((c1 - c0) * colW).h(LINE_H).bg(t.selection ?? alpha(t.accent, 0.35)));
-      }
+      rows.forEach((row, v) => {
+        if (row.r < s.r || row.r > e.r) return;
+        const c0 = row.r === s.r ? s.c : 0;
+        const c1 = row.r === e.r ? e.c : (texts[row.r] ?? "").length + 1; // a line's end: its newline, one column
+        const a = Math.max(c0, row.c0), b = Math.min(c1, row.c0 + row.len + (row.last ? 1 : 0));
+        if (b > a) marks.push(div().absolute().top(PAD_Y + v * LINE_H).left(PAD_X + (a - row.c0) * colW).w((b - a) * colW).h(LINE_H).bg(t.selection ?? alpha(t.accent, 0.35)));
+      });
     }
+    const rendered = rows.map((row) => codeLine(row.c0 === 0 && row.last ? spans[row.r] : sliceSpans(spans[row.r], row.c0, row.c0 + row.len), t, t.foreground));
     // The lines' content, at least as wide as the card: a press anywhere on it selects.
     const content = v_flex().relative().flex_none().items_start().min_w("100%").px(PAD_X).py(PAD_Y).cursor_text()
       .on_mouse_down("left", (e, cx) => {
@@ -126,8 +134,14 @@ export class CodeView extends View {
       .on_scroll_wheel((e, cx) => { if (Math.abs(e.delta.x) > Math.abs(e.delta.y)) cx.stop_propagation(); })
       .children(marks)
       .child(v_flex().flex_none().items_start().children(rendered)
-        .on_size_change((sz, cx) => { const w = sz.width / uiScale(); if (Math.abs(w - this.linesW) > 0.5) { this.linesW = w; this.changed(cx); } }));
-    const wide = this.linesW + 2 * PAD_X > this.viewW + 0.5 && this.viewW > 0;
+        .on_size_change((sz, cx) => {
+          const w = sz.width / uiScale();
+          if (Math.abs(w - this.linesW) <= 0.5) return;
+          this.linesW = w;
+          if (w > 0) this.colW = seenColW = w / longest;
+          this.changed(cx);
+        }));
+    const wide = !wrapped && this.linesW + 2 * PAD_X > this.viewW + 0.5 && this.viewW > 0;
     return div().relative().w_full().key_context("HerdrChatCode").track_focus(this.focus)
       .on_action(COPY, (_e, cx) => {
         const text = this.selected(texts);
@@ -136,25 +150,33 @@ export class CodeView extends View {
       .on_action(CLEAR, (_e, cx) => { this.clear(cx); owners.get(this.p.owner)?.focusInput(); })
       .on_mouse_down_out((_e, cx) => this.clear(cx))
       .child(v_flex().id(id).w_full().items_start().overflow_scroll()
-        .on_size_change((sz, cx) => { const w = sz.width / uiScale(); if (Math.abs(w - this.viewW) > 0.5) { this.viewW = w; this.changed(cx); } })
+        .on_size_change((sz, cx) => {
+          const w = sz.width / uiScale();
+          if (Math.abs(w - this.viewW) <= 0.5) return;
+          this.viewW = seenViewW = w;
+          this.changed(cx);
+        })
         .child(content))
       .when(wide, (el) => el.pb(10).child(div().absolute().left(0).right(0).bottom(0).h(10).child(Scrollbar.horizontal(id).mode("always"))));
   }
 
   render() {
     const p = this.p;
-    if (p.markdown != null) return markdown(p.id, p.markdown, p.item ? (view, s) => owners.get(p.owner)?.selection.changed(p.item, view, s) : undefined);
+    if (p.markdown != null) {
+      return markdown(p.id, p.markdown, p.item ? (view, s) => owners.get(p.owner)?.selection.changed(p.item, view, s) : undefined, { owner: p.owner, t: theme() });
+    }
     const t = theme();
     const key = p.key;
     const owner = () => owners.get(p.owner);
     const c = {
-      t, mono: monoFont(), line: alpha(t.border, 0.7), codeBg: t.background,
+      t, mono: monoFont(), line: alpha(t.border, 0.7), codeBg: t.background, owner: p.owner,
+      cwd: owner()?.cwd ?? owner()?.store?.state?.cwd ?? null,
       expanded: new Set(p.full ? [`code:${key}`] : []),
       copied: () => Boolean(p.copied),
       copy: (id, text, cx) => owner()?.copy(id, text, cx),
       previewHtml: (code, cx) => owner()?.previewHtml(code, cx),
       toggle: (id, cx) => owner()?.toggle(id, cx),
-      codeBody: (rendered, texts) => this.body(rendered, texts, t),
+      codeBody: (spans, texts, wrapped) => this.body(spans, texts, wrapped, t),
     };
     return codeCard(key, p.lang, p.code ?? "", p.lines, false, c);
   }

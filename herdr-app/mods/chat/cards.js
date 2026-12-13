@@ -17,7 +17,7 @@ import { cardLive, groupCards, groupSummary } from "./rows.js";
 import { SPACE } from "./space.js";
 import { userFileCards } from "./attach.js";
 import { changedCard } from "./changed.js";
-import { QUOTE_MAX, parseSent, quoteCard } from "./quote.js";
+import { QUOTE_MAX, parseSent, quoteCard, contextCard } from "./quote.js";
 import { shellCard } from "./shell.js";
 import { plainLine } from "./plaintext.js";
 import { switchRow } from "./switchrow.js";
@@ -99,6 +99,7 @@ function actions(it, footer, c, { align = "start", text } = {}) {
     .child(div().id(`ts-${it.id}`).px(4).text_size(11).text_color(t.dim).tooltip(absTime(it.ts)).child(relTime(it.ts, c.now)))
     .when(on && it.kind === "user" && it.checkpoint != null && Boolean(c.rewind), (e) => e.child(btn(`rewind-${it.id}`, "undo-2", "Rewind to here", (_e, cx) => c.rewind(it, cx))))
     .when(on, (e) => e.child(copyButton(`msg:${it.id}`, text ?? it.text ?? "", c, { size: 12.5 }))
+      .when(it.kind === "user" && Boolean(c.promptLink), (x) => x.child(btn(`link-${it.id}`, "corner-up-right", "Copy prompt link", (_e, cx) => c.promptLink(it, cx))))
       .when(it.kind === "user", (x) => x.child(btn(`edit-${it.id}`, "pencil", "Edit and resend", (_e, cx) => c.editResend(it, cx))))
       .when(it.kind === "assistant" && Boolean(c.reply) && Boolean(it.text?.trim()), (x) => x.children(answerActions(it, c, btn))))
     : null;
@@ -121,6 +122,7 @@ function actions(it, footer, c, { align = "start", text } = {}) {
 // doesn't report its selection (selection.js has the toolbar where it does).
 function answerActions(it, c, btn) {
   const out = [btn(`reply-${it.id}`, "reply", "Reply to this response", (_e, cx) => c.reply(it, cx))];
+  if (c.forkAnswer && !it.streaming && !it.parent) out.push(btn(`fork-${it.id}`, "git-branch", "Fork from this response", (_e, cx) => c.forkAnswer(it, cx)));
   const cite = c.quotable?.(it);
   if (!cite) return out;
   const t = c.t;
@@ -206,6 +208,7 @@ function quotedBody(it, sent, marks, c) {
   const kids = [];
   if (sent.reply) kids.push(quoteCard(`reply-card-${it.id}`, sent.reply, c.t, c.goTo, w));
   sent.parts.forEach((p, i) => {
+    if (p.context) return kids.push(contextCard(`context-${it.id}-${i}`, p.context, c.t));
     if (typeof p !== "string") return kids.push(quoteCard(`quote-card-${it.id}-${i}`, p.quote, c.t, c.goTo, w));
     const md = marks ? marks.markdown(p) : p;
     if (p.trim()) kids.push(div().text_size(14).line_height(`${SPACE.lineH}px`).child(prose(`md-${it.id}-q${i}`, md.trim())));

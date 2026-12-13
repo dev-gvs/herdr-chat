@@ -129,7 +129,7 @@ export class Timeline {
   // items: the rows (rows.js); row(r): its element; onNearTop(): page older
   // items; thumb: the scrollbar's color (drawn at the pane's edge while scrolled up);
   // pad: the room under the last row (layout px).
-  view(items, row, { onNearTop = undefined, thumb = undefined, pad = 0 } = {}) {
+  view(items, row, { onNearTop = undefined, thumb = undefined, pad = 0, selected = null } = {}) {
     this.pad = pad;
     let total = 0;
     const offs = new Array(items.length);
@@ -202,6 +202,12 @@ export class Timeline {
       const crossed = off !== undefined && this.total - dh <= this.viewH && this.total > this.viewH;
       if (!this.sticky || old === undefined || crossed) cx.notify();
     });
+    const children = rows.map((i) => measured(items[i]));
+    // GPUI clears the native selection when its TextView misses a frame.
+    if (selected && !this.offsets.has(selected) && rows.length) {
+      const i = items.findIndex((it) => it.id === selected);
+      if (i >= 0) children.push(measured(items[i]).absolute().left(0).top(offs[i] - offs[rows[0]]));
+    }
     return div().id(this.id).relative().flex_1().min_h(0).w_full().overflow_hidden()
       .on_size_change((s, cx) => {
         if (s.height === this.viewPt) return;
@@ -209,7 +215,7 @@ export class Timeline {
         cx.notify();
       })
       .on_scroll_wheel((e, cx) => this.wheel(e, cx))
-      .child(place(v_flex().absolute().left(0).right(0)).children(rows.map((i) => measured(items[i]))))
+      .child(place(v_flex().absolute().left(0).right(0)).children(children))
       .when(!this.sticky && total > this.viewH && Boolean(thumb), (e) => {
         const h = Math.max(28, (this.viewH * this.viewH) / total);
         const y = ((this.viewH - h) * this.top) / Math.max(1, total - this.viewH);

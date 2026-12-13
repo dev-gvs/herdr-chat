@@ -831,20 +831,23 @@ export class ClaudeAdapter implements ProviderAdapter {
    * The transcript under a new session id, as `--fork-session` writes one: every
    * record with the new id. The title stays with the original.
    */
-  async sideFork(): Promise<{ session: string }> {
+  async sideFork(before?: string): Promise<{ session: string }> {
     const from = this.file && existsSync(this.file) ? this.file : null;
     if (!from || !this.sessionId) throw new Error("Nothing to take to a side chat yet: send a message first");
     const old = this.sessionId;
     const id = randomUUID();
+    let found = !before;
     const out: string[] = [];
     for (const line of readFileSync(from, "utf8").split("\n")) {
       if (!line.trim()) continue;
       let r: Rec;
       try { r = JSON.parse(line); } catch { continue; }
+      if (before && r?.uuid === before) { found = true; break; }
       if (r?.type === "custom-title" || r?.type === "ai-title") continue;
       if (r?.sessionId === old) r.sessionId = id;
       out.push(JSON.stringify(r));
     }
+    if (!found) throw new Error("Fork point no longer exists");
     const file = sessionPath(this.opts.cwd, id);
     writeFileSync(file, out.join("\n") + "\n");
     return { session: file };

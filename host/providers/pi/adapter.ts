@@ -745,11 +745,16 @@ export class PiAdapter implements ProviderAdapter {
    * The session file copied beside it under a new id, its header naming the
    * original as `parentSession`, as Pi's own fork writes one. Pi stays on this one.
    */
-  async sideFork(): Promise<{ session: string }> {
+  async sideFork(before?: string): Promise<{ session: string }> {
     const st = (await this.require().request("get_state", {}, 15_000)) as Rec;
     const from = typeof st?.sessionFile === "string" && existsSync(st.sessionFile) ? st.sessionFile : null;
     if (!from) throw new Error("Nothing to take to a side chat yet: send a message first");
     const [head, ...rest] = readFileSync(from, "utf8").split("\n").filter((l) => l.trim());
+    if (before) {
+      const index = rest.findIndex(line => JSON.parse(line).id === before);
+      if (index < 0) throw new Error("Fork point no longer exists");
+      rest.splice(index);
+    }
     const header = JSON.parse(head ?? "{}");
     if (header?.type !== "session") throw new Error(`${from} doesn't start with a session header`);
     const id = randomUUID();

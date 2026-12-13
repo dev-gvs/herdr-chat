@@ -485,7 +485,7 @@ export interface ProviderAdapter {
    * Optional: a copy of the whole session under a new id, which a side chat in
    * another pane opens with `--session`. This chat stays on its own session.
    */
-  sideFork?(): Promise<{ session: string }>;
+  sideFork?(before?: string): Promise<{ session: string }>;
   /**
    * Optional, with `fork`: the session as it was before that message, for a rewind (protocol.md v3.15).
    * An agent that can cut its own session back in place does so here; without it the chat rewinds with

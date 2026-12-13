@@ -11,6 +11,10 @@ import { alpha, codeLine, homeRel, icon, plural, spinner } from "./util.js";
 import { SPACE } from "./space.js";
 import { imagesRow } from "./mdimages.js";
 import { treeView } from "./mdtree.js";
+import { splitTables } from "./mdtable.js";
+import { tableWithMenu } from "./tablemenu.js";
+import { isWrapped, runInTerminal, runnableCommand, toggleWrap } from "./codeactions.js";
+import { owners } from "./codeview.js";
 
 export const CODE_CAP = 30; // lines shown before "Show all N lines"
 const RENDER_MAX = 600; // lines ever built for one block (the rest: copy it)
@@ -22,21 +26,19 @@ export const prose = (id, text, onSelect) => {
   return onSelect && typeof el.on_selection_change === "function" ? el.on_selection_change((s, cx) => onSelect(id, s, cx)) : el;
 };
 
-// Markdown → the chunks drawn one TextView each, so the space between
-// paragraphs, lists, tables and headings is ours (space.js), not the
-// renderer's: a heading line alone; else split at blank lines, outside code
-// fences, and not inside a list (a loose list stays one chunk, its item
-// spacing the renderer's). Reference-style link definitions need the whole
-// text: then one chunk.
+// Keep reference definitions in the same Markdown document as their links.
 const FENCE = /^\s*(`{3,}|~{3,})/;
 const HEADING = /^ {0,3}#{1,6}(\s|$)/;
 const LIST = /^ {0,3}([-*+]|\d{1,9}[.)])(\s|$)/;
 const REFDEF = /^ {0,3}\[[^\]]+\]:\s/m;
 export function mdChunks(text) {
-  if (REFDEF.test(text)) return [{ text, heading: false }];
+  if (REFDEF.test(text)) return [{ text, heading: false, table: null }];
   const out = [];
   let cur = [], fence = null, blank = false;
-  const push = () => { if (cur.length) out.push({ text: cur.join("\n"), heading: false }); cur = []; };
+  const push = () => {
+    if (cur.length) for (const p of splitTables(cur.join("\n"))) out.push({ text: p.text, heading: false, table: p.table });
+    cur = [];
+  };
   for (const line of text.split("\n")) {
     if (fence) {
       cur.push(line);
@@ -45,7 +47,7 @@ export function mdChunks(text) {
       continue;
     }
     if (!line.trim()) { blank = cur.length > 0; continue; }
-    if (HEADING.test(line)) { push(); out.push({ text: line, heading: true }); blank = false; continue; }
+    if (HEADING.test(line)) { push(); out.push({ text: line, heading: true, table: null }); blank = false; continue; }
     if (blank) {
       if (LIST.test(cur[0]) && (LIST.test(line) || /^\s/.test(line))) cur.push("");
       else push();
@@ -56,17 +58,17 @@ export function mdChunks(text) {
     cur.push(line);
   }
   push();
-  return out.length ? out : [{ text: " ", heading: false }];
+  return out.length ? out : [{ text: " ", heading: false, table: null }];
 }
 
 // The space above a piece of an answer, after `prev` (null: the first).
 const above = (heading, prev) => (prev == null ? 0 : heading ? SPACE.headingAbove : prev.heading ? SPACE.headingBelow : SPACE.block);
 
-// Markdown as its chunks, spaced (one TextView when it's one chunk).
-export function markdown(id, text, onSelect) {
+export function markdown(id, text, onSelect, tables) {
   const parts = mdChunks(text || " ");
-  if (parts.length === 1) return prose(id, parts[0].text, onSelect);
-  return v_flex().min_w(0).children(parts.map((p, j) => div().pt(above(p.heading, parts[j - 1])).child(prose(`${id}-${j}`, p.text, onSelect))));
+  const piece = (p, pid) => (p.table ? tableWithMenu(pid, p.table, prose(pid, p.text, onSelect), tables) : prose(pid, p.text, onSelect));
+  if (parts.length === 1) return piece(parts[0], id);
+  return v_flex().min_w(0).children(parts.map((p, j) => div().pt(above(p.heading, parts[j - 1])).child(piece(p, `${id}-${j}`))));
 }
 
 // Whether a block starts or ends with a heading (for the space around it).
@@ -98,7 +100,7 @@ export function blocks(it, c) {
     else {
       const md = marks ? marks.markdown(b.text) : b.text;
       // The retained view draws the block's own text, so a block with marks is drawn here instead.
-      el = (md === b.text && c.codeView?.(key)) || markdown(c.selId ? c.selId(it.id, `md-${it.id}-${i}`) : `md-${it.id}-${i}`, md + (b.defs ? `\n\n${b.defs}` : ""), c.selected?.(it));
+      el = (md === b.text && c.codeView?.(key)) || markdown(c.selId ? c.selId(it.id, `md-${it.id}-${i}`) : `md-${it.id}-${i}`, md + (b.defs ? `\n\n${b.defs}` : ""), c.selected?.(it), { owner: c.owner, t: c.t });
     }
     return div().pt(gap).child(el);
   }));
@@ -112,7 +114,7 @@ function plainLines(code) {
 export function copyButton(id, text, c, { size = 12, label = null } = {}) {
   const t = c.t;
   const done = c.copied(id);
-  return h_flex().id(`copy-${id}`).h(22).px(6).gap(5).items_center().rounded(6).cursor_pointer()
+  return h_flex().id(`copy-${id}`).h(24).px(6).gap(5).items_center().rounded(6).cursor_pointer()
     .text_size(11.5).text_color(done ? t.ansi2 : t.dim).hover((s) => s.bg(t.hover).text_color(done ? t.ansi2 : t.foreground))
     .tooltip(done ? "Copied" : "Copy").on_click((_e, cx) => c.copy(id, text, cx))
     .child(icon(done ? "check" : "copy", size)).when(Boolean(label), (e) => e.child(done ? "Copied" : label));
@@ -123,14 +125,29 @@ const HTML = /^html?$/i;
 // An HTML block's Preview (T3 Code's HTML render, drawn by the host: htmlpreview.ts).
 function previewButton(key, code, c) {
   const t = c.t;
-  return h_flex().id(`preview-${key}`).h(22).px(6).gap(5).items_center().rounded(6).cursor_pointer()
+  return h_flex().id(`preview-${key}`).h(24).px(6).gap(5).items_center().rounded(6).cursor_pointer()
     .text_size(11.5).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
     .tooltip("Show the page as it renders").on_click((_e, cx) => c.previewHtml(code, cx))
     .child(icon("eye", 12)).child("Preview");
 }
 
-// A code card: language and copy on top, highlighted monospace lines below,
-// capped at CODE_CAP lines until "Show all N lines".
+function iconButton(id, name, tip, on, c, onClick) {
+  const t = c.t;
+  return h_flex().id(id).w(24).h(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
+    .text_color(on ? t.foreground : t.dim).when(on, (e) => e.bg(t.raised ?? t.hover))
+    .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(onClick).child(icon(name, 12));
+}
+
+const wrapButton = (key, wrapped, c) => iconButton(`wrap-${key}`, "wrap-text", wrapped ? "Disable line wrap" : "Wrap lines", wrapped, c,
+  (_e, cx) => { toggleWrap(c.owner, key); cx.notify(); });
+
+const runButton = (key, lang, command, c) => iconButton(`run-${key}`, "play", "Run in terminal", false, c, (_e, cx) => {
+  const chat = owners.get(c.owner);
+  const error = runInTerminal(lang, command, c.cwd ?? chat?.cwd ?? chat?.store?.state?.cwd ?? null);
+  if (chat) chat.lastRun = { key, command, error };
+  if (error) chat?.flash?.(`Could not open a terminal: ${error}`, cx);
+});
+
 export function codeCard(key, lang, code, lines, open, c) {
   const t = c.t;
   // Streaming (open fence): plain lines, one text run each, far cheaper to
@@ -140,15 +157,20 @@ export function codeCard(key, lang, code, lines, open, c) {
   const full = c.expanded.has(`code:${key}`);
   const shown = full ? all.slice(0, RENDER_MAX) : all.slice(0, CODE_CAP);
   const more = n - shown.length;
+  const wrapped = isWrapped(c.owner, key);
+  const command = runnableCommand(lang, code, open);
   const head = h_flex().h(30).pl(12).pr(6).gap(8).items_center().border_b_1().border_color(c.line)
     .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(lang || "text"))
     .when(Boolean(open), (e) => e.child(spinner(11, t.dim)))
-    .when(!open && HTML.test(lang ?? "") && Boolean(c.previewHtml), (e) => e.child(previewButton(key, code, c)))
-    .child(copyButton(`code:${key}`, code, c));
-  const rendered = shown.map((l) => codeLine(l, t, t.foreground));
-  // A finished block (codeview.js) scrolls sideways and selects; a streaming one is clipped.
-  const body = (c.codeBody ? c.codeBody(rendered, code.replace(/\n$/, "").split("\n").slice(0, shown.length))
-    : v_flex().px(12).py(8).overflow_hidden().children(rendered))
+    .child(h_flex().flex_none().gap(2).items_center()
+      .child(wrapButton(key, wrapped, c))
+      .when(Boolean(command), (e) => e.child(runButton(key, lang, command, c)))
+      .when(!open && HTML.test(lang ?? "") && Boolean(c.previewHtml), (e) => e.child(previewButton(key, code, c)))
+      .child(copyButton(`code:${key}`, code, c)));
+  const texts = code.replace(/\n$/, "").split("\n").slice(0, shown.length);
+  const body = (c.codeBody ? c.codeBody(shown, texts, wrapped)
+    : wrapped ? v_flex().px(12).py(8).overflow_hidden().children(texts.map((l) => div().w_full().min_w(0).child(l || " ")))
+      : v_flex().px(12).py(8).overflow_hidden().children(shown.map((l) => codeLine(l, t, t.foreground))))
     .font_family(c.mono).text_size(12.5).line_height(`${LINE_H}px`).text_color(t.foreground);
   const foot = more > 0 || (full && n > CODE_CAP)
     ? h_flex().id(`code-more-${key}`).h(28).px(12).items_center().gap(6).border_t_1().border_color(c.line).cursor_pointer()

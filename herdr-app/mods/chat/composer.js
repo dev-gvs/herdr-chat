@@ -13,8 +13,18 @@
 //                  choose, ↑ ↓ move, Enter answers, Esc denies
 //   HerdrChatQuestions the same for a questions card, and Space ticks
 // Esc is ours in all of them.
+//
+// Markdown (composer-markdown.js) works on the source in any of them: Shift+Enter
+// continues a list, opens a fence or keeps a code line's indent; Tab and Shift+Tab
+// indent a list item or code lines, in the extra contexts HerdrChatMdList and
+// HerdrChatMdCode beside HerdrChatComposer; Mod+B, I, E and Shift+X wrap the selection.
+// With the rich setting on, finished formatting shows as it reads: the Textarea can't
+// style a range, so each span becomes an inline token whose text is its source (the
+// message and undo see the Markdown) and whose label is drawn formatted. A click on
+// one gives its source back to edit; a task's box toggles instead.
 
 import { div } from "gpui-kit";
+import { shared, setShared } from "herdr";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
 import { alpha, baseName, fileChip, icon, thumbnail } from "./util.js";
 import { attachButton, composerFileRows, fileName, isPdf } from "./attach.js";
@@ -22,10 +32,23 @@ import { follow } from "./menus.js";
 import { keyHint } from "./shortcuts.js";
 import { quoteChip } from "./quote.js";
 import { PLATFORM } from "./platform.js";
+import { codeIndentEdit, filterCodeLanguages, inCodeBlock, innerRange, isListLine, languageEdit, languageQueryAt, listIndent, listOutdent,
+  markdownSpans, newlineEdit, spanEndingAt, toggleWrap } from "./composer-markdown.js";
 
 const CONTEXTS = ["HerdrChatMenu", "HerdrChatEmpty", "HerdrChatComposer", "HerdrChatAsk", "HerdrChatQuestions"];
 const CARDS = ["HerdrChatAsk", "HerdrChatQuestions"];
 const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+export const RICH_TEXT_KEY = "herdr-chat.composer.richText";
+export const richText = () => shared(RICH_TEXT_KEY) !== false;
+export const setRichText = (on) => setShared(RICH_TEXT_KEY, Boolean(on));
+
+const MOD = PLATFORM.mac ? "cmd" : "ctrl";
+const WRAPS = { bold: "**", italic: "*", code: "`", strike: "~~" };
+const MD_ACTIONS = ["herdrchat_md_newline", "herdrchat_md_indent", "herdrchat_md_outdent", ...Object.keys(WRAPS).map((k) => `herdrchat_md_${k}`)];
+const MD_KIND = /^md:(\w+):/;
+const CARET_KEYS = new Set(["up", "down", "left", "right", "home", "end", "pageup", "pagedown"]);
+let mdSerial = 0;
+
 export const ACTIONS = ["herdrchat_enter", "herdrchat_up", "herdrchat_down", "herdrchat_tab", "herdrchat_escape", "herdrchat_space", ...DIGITS.map((d) => `herdrchat_digit_${d}`)];
 
 // The composer's bindings in the app's keymap (keymap.js says when).
@@ -48,6 +71,15 @@ export function bindComposerKeys(cx) {
     b.push({ keystroke: "down", action: "herdrchat_down", context: `${ctx} > Input` });
   }
   b.push({ keystroke: "tab", action: "herdrchat_tab", context: "HerdrChatMenu" });
+  for (const ctx of ["HerdrChatComposer", "HerdrChatMenu"]) b.push({ keystroke: "shift-enter", action: "herdrchat_md_newline", context: `${ctx} > Input` });
+  for (const ctx of ["HerdrChatMdList", "HerdrChatMdCode"]) {
+    b.push({ keystroke: "tab", action: "herdrchat_md_indent", context: `${ctx} > Input` });
+    b.push({ keystroke: "shift-tab", action: "herdrchat_md_outdent", context: `${ctx} > Input` });
+  }
+  const wraps = { bold: `${MOD}-b`, italic: `${MOD}-i`, code: `${MOD}-e`, strike: `${MOD}-shift-x` };
+  for (const ctx of ["HerdrChatComposer", "HerdrChatEmpty"]) {
+    for (const [k, keystroke] of Object.entries(wraps)) b.push({ keystroke, action: `herdrchat_md_${k}`, context: `${ctx} > Input` });
+  }
   // The dialog card: Enter submits an input; Esc cancels (an editor keeps Enter).
   b.push({ keystroke: "enter", action: "herdrchat_dialog_enter", context: "HerdrChatDialog > Input" });
   b.push({ keystroke: "escape", action: "herdrchat_dialog_escape", context: "HerdrChatDialog" });
@@ -91,12 +123,14 @@ export class Composer {
     this.history = null; // {list, i, text}
     this.focused = false;
     this.held = null; // {digit, at}: the digit key a card took, until its key-up
+    this.richShown = richText(); // what the tokens in the text show: the setting can change in another chat
     this.ta.on("change", (_e, cx) => {
       const before = this.value;
       this.value = this.ta.value();
       this.cursor = editEnd(before, this.value);
       if (this.history && this.value !== this.history.text) this.history = null;
       this.pillTyped(before);
+      this.formatTyped(before);
       onChange?.(cx);
     });
     this.ta.on("focus", (_e, cx) => { this.focused = true; cx.notify(); });
@@ -129,7 +163,11 @@ export class Composer {
 
   // The text, with its skill commands as pills.
   set(text) {
-    const tokens = this.skillSpans(text);
+    const skills = this.skillSpans(text);
+    this.richShown = richText();
+    const md = this.richShown ? markdownSpans(text, { tokens: skills.map((x) => x.range) })
+      .map((sp) => ({ range: { start: sp.start, end: sp.end }, token: mdToken(sp.kind, text.slice(sp.start, sp.end), sp.inner) })) : [];
+    const tokens = [...skills, ...md].sort((a, b) => a.range.start - b.range.start);
     this.ta.set_value(tokens.length ? { text, tokens } : text);
     this.value = text;
     this.cursor = text.length;
@@ -201,6 +239,157 @@ export class Composer {
     this.value = this.ta.value();
     this.cursor = start + skillToken(s).text.length + 1;
     this.menu = null;
+  }
+
+  tokenRanges() {
+    return this.tokens().map((x) => x.range);
+  }
+
+  selection() {
+    try {
+      return this.ta.selected_range();
+    } catch {
+      return { start: this.cursor, end: this.cursor };
+    }
+  }
+
+  applyEdit(e, { format = false } = {}) {
+    this.ta.set_selected_range({ start: e.start, end: e.end });
+    this.applying = true;
+    try {
+      this.ta.replace(e.replacement);
+    } finally {
+      this.applying = false;
+    }
+    this.value = this.ta.value();
+    if (format) this.formatRange(e.start, e.start + e.replacement.length);
+    const start = e.selStart ?? e.cursorAfter;
+    const end = e.selEnd ?? start;
+    this.ta.set_selected_range({ start, end });
+    this.cursor = end;
+  }
+
+  safeEdit(make) {
+    const ranges = this.tokenRanges();
+    const hits = (e) => e && ranges.some((r) => r.start < e.end && r.end > e.start);
+    let e = make({ renumber: true });
+    if (hits(e)) e = make({ renumber: false });
+    return hits(e) ? null : e;
+  }
+
+  mdAction(a, cx) {
+    if (a === "herdrchat_md_newline") this.newline();
+    else if (a === "herdrchat_md_indent") this.indent("in");
+    else if (a === "herdrchat_md_outdent") this.indent("out");
+    else this.wrapSelection(a.slice("herdrchat_md_".length));
+    cx.notify();
+  }
+
+  newline() {
+    const sel = this.selection();
+    const ranges = this.tokenRanges();
+    const e = sel.start === sel.end ? this.safeEdit((o) => newlineEdit(this.value, sel.start, ranges, o)) : null;
+    if (e) this.applyEdit(e, { format: true });
+    else this.ta.replace("\n");
+  }
+
+  indent(dir) {
+    const sel = this.selection();
+    const ranges = this.tokenRanges();
+    let e = null;
+    if (inCodeBlock(this.value, sel.start, ranges)) e = this.safeEdit(() => codeIndentEdit(this.value, sel.start, sel.end, dir));
+    else if (sel.start === sel.end) e = this.safeEdit((o) => (dir === "in" ? listIndent : listOutdent)(this.value, sel.start, ranges, o));
+    if (e) this.applyEdit(e);
+  }
+
+  wrapSelection(kind) {
+    const sel = this.selection();
+    const e = this.safeEdit(() => toggleWrap(this.value, sel.start, sel.end, WRAPS[kind]));
+    if (e) this.applyEdit(e);
+  }
+
+  mdContext() {
+    if (this.context() !== "HerdrChatComposer") return [];
+    const sel = this.selection();
+    if (inCodeBlock(this.value, sel.start, this.tokenRanges())) return ["HerdrChatMdCode"];
+    return sel.start === sel.end && isListLine(this.value, sel.start) ? ["HerdrChatMdList"] : [];
+  }
+
+  codeMenu() {
+    const q = languageQueryAt(this.value, this.cursor, this.tokenRanges());
+    const items = q?.query ? filterCodeLanguages(q.query) : [];
+    if (!items.length) return null;
+    const prev = this.menu?.kind === "code" && this.menu.query === q.query ? this.menu : null;
+    return { kind: "code", query: q.query, items, sel: prev ? Math.min(prev.sel, items.length - 1) : 0 };
+  }
+
+  insertLanguage(item) {
+    this.menu = null;
+    const q = languageQueryAt(this.value, this.cursor, this.tokenRanges());
+    if (q) this.applyEdit(languageEdit(this.value, q, item.id));
+  }
+
+  // Reformatting on shrink would undo an undo.
+  formatTyped(before) {
+    if (richText() !== this.richShown) return this.syncRichText();
+    const v = this.value;
+    if (this.applying || !this.richShown || v === before || v.length < before.length) return;
+    let a = 0;
+    while (a < before.length && a < v.length && before[a] === v[a]) a++;
+    this.formatRange(Math.min(a, this.cursor), this.cursor);
+  }
+
+  formatRange(a, b, all = false) {
+    if (!this.richShown || !this.ta.replace_range_with_token) return;
+    const v = this.value;
+    const from = all ? 0 : v.lastIndexOf("\n", a - 1) + 1;
+    const nl = v.indexOf("\n", b);
+    const to = all || nl === -1 ? v.length : nl;
+    const spans = markdownSpans(v, { from, to, tokens: this.tokenRanges() }).filter((sp) => {
+      if (all) return true;
+      if (/^h\d$/.test(sp.kind)) {
+        const end = v.indexOf("\n", sp.start);
+        return end !== -1 && end < b;
+      }
+      return sp.end <= a || sp.start >= b || sp.end === b || (sp.start >= a && sp.end <= b);
+    });
+    if (!spans.length) return;
+    const caret = this.selection();
+    for (const sp of spans) this.ta.replace_range_with_token({ start: sp.start, end: sp.end }, mdToken(sp.kind, v.slice(sp.start, sp.end), sp.inner));
+    this.ta.set_selected_range(caret);
+  }
+
+  syncRichText() {
+    const on = richText();
+    if (on === this.richShown) return;
+    this.richShown = on;
+    if (on) return this.formatRange(0, this.value.length, true);
+    const caret = this.selection();
+    const md = this.tokens().filter((x) => MD_KIND.test(x.token.id)).sort((a, b) => b.range.start - a.range.start);
+    for (const { range, token } of md) {
+      this.ta.set_selected_range(range);
+      this.ta.replace(token.text);
+    }
+    this.value = this.ta.value();
+    this.ta.set_selected_range(caret);
+  }
+
+  tokenClick(e) {
+    const kind = MD_KIND.exec(e.token.id)?.[1];
+    if (!kind) return false;
+    if (kind === "task" || kind === "done") {
+      this.ta.replace_range_with_token(e.range, mdToken(kind === "task" ? "done" : "task", kind === "task" ? "[x]" : "[ ]", ""));
+      this.value = this.ta.value();
+      this.ta.set_selected_range({ start: e.range.end, end: e.range.end });
+      return true;
+    }
+    this.ta.set_selected_range(e.range);
+    this.ta.replace(e.token.text);
+    this.value = this.ta.value();
+    const r = innerRange(kind, e.range.start, e.token.text);
+    this.ta.set_selected_range(r);
+    this.cursor = r.end;
+    return true;
   }
 
   // `pending`: a dropped file the host is still copying (main.js attachImage); it gets the thumbnail's box.
@@ -305,15 +494,20 @@ export class Composer {
       }
       return fileChip(`chip-${i}`, ch.label, t).pr(6).bg(t.raised).child(x);
     }).filter(Boolean);
-    let wrap = div().id("composer-box").w_full().min_w(0).key_context(this.context());
+    let wrap = div().id("composer-box").w_full().min_w(0).key_context([this.context(), ...this.mdContext()].join(" "));
     for (const a of ACTIONS) wrap = wrap.on_action(a, (_e, cx) => c.action(a, cx));
+    for (const a of MD_ACTIONS) wrap = wrap.on_action(a, (_e, cx) => this.mdAction(a, cx));
     if (PLATFORM.pasteChords.length) wrap = wrap.on_action("herdrchat_paste", (_e, cx) => this.pasteKey(cx));
     // A digit still held once its card has closed isn't bound any more: its repeats would type it.
     wrap = wrap.on_key_down((e, cx) => {
       if (e.is_held && e.key === this.held?.digit) { this.held.at = Date.now(); cx.stop_propagation(); }
-    }).on_key_up((e) => { if (e.key === this.held?.digit) this.held = null; });
+    }).on_key_up((e, cx) => {
+      if (e.key === this.held?.digit) this.held = null;
+      if (CARET_KEYS.has(e.key)) cx.notify();
+    }).on_mouse_up("left", (_e, cx) => cx.notify());
     wrap = wrap.child(Textarea.new(this.ta).w_full().px(16).pt(14).pb(4).text_size(14).text_color(t.foreground).bg(alpha(t.background, 0))
-      .token((tok, _cx) => skillPillEl(tok, t) ?? quoteChip(tok, t)));
+      .token((tok, _cx) => mdTokenEl(tok, t, c.mono) ?? skillPillEl(tok, t) ?? quoteChip(tok, t))
+      .on_token_click((e, cx) => { if (this.tokenClick(e)) cx.notify(); else c.tokenClick?.(e, cx); }));
     const working = c.working;
     const typed = Boolean(this.value.trim() || this.chips.length);
     const stop = working && !typed;
@@ -347,6 +541,28 @@ function skillPillEl(tok, t) {
   return h_flex().h(h).px(6).gap(4).items_center().rounded(5).text_size(12.5).font_medium()
     .bg(alpha(t.accent, tok.selected ? 0.3 : 0.14)).text_color(t.accent)
     .child(icon("book", 11.5)).child(tok.token.label ?? tok.token.text);
+}
+
+const mdToken = (kind, text, label) => ({ id: `md:${kind}:${++mdSerial}`, text, label });
+
+function mdTokenEl(tok, t, mono) {
+  const kind = MD_KIND.exec(tok.token.id)?.[1];
+  if (!kind) return null;
+  if (kind === "task" || kind === "done") {
+    const s = Math.max(12, Math.min(15, Math.round(tok.line_height) - 6));
+    const done = kind === "done";
+    return h_flex().w(s).h(s).mx(1).flex_none().items_center().justify_center().rounded(3).border_1().cursor_pointer()
+      .border_color(done ? t.accent : alpha(t.foreground, tok.selected ? 0.6 : 0.35)).bg(done ? t.accent : alpha(t.foreground, 0))
+      .text_color(t.background).when(done, (e) => e.child(icon("check", s - 3)));
+  }
+  let el = div().flex_none().max_w(Math.max(40, tok.available_width)).truncate().text_size(14).text_color(t.foreground)
+    .child(tok.token.label || tok.token.text);
+  if (kind === "bold") el = el.font_bold();
+  else if (kind === "italic") el = el.italic();
+  else if (kind === "strike") el = el.line_through().text_color(t.muted);
+  else if (kind === "code") el = el.font_family(mono).text_size(12.5).px(4).rounded(4).bg(alpha(t.foreground, 0.08));
+  else el = el.font_bold().text_size({ h1: 17, h2: 15.5 }[kind] ?? 14);
+  return tok.selected ? el.bg(alpha(t.accent, 0.25)) : el;
 }
 
 // Where an edit from `a` to `b` ends in `b`: after what was typed or pasted.

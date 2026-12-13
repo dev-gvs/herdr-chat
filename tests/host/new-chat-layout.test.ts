@@ -210,6 +210,8 @@ test("empty-state starting banner renders as an absolute overlay so the centered
     homeDir: "/home/test",
     widthPt: 1000,
     heightPt: 800,
+    chipPopover: { view: () => null },
+    selection: { root: null },
     expanded: new Set(),
     full: new Map(),
     copiedAt: new Map(),

@@ -69,7 +69,7 @@ const FAILED = {
 };
 
 // The image's bytes on the clipboard: wl-copy (Wayland) or xclip (X11) on Linux, AppleScript on macOS.
-async function copyImage(path) {
+export async function copyImage(path) {
   const ext = extOf(path);
   const mime = MIME[ext] ?? "image/png";
   let r;

@@ -72,7 +72,11 @@ export function menuView(menu, t, o) {
     let row = h_flex().id(`menu-${i}`).h(ROW_H).px(10).gap(10).items_center().rounded(6).cursor_pointer()
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); o.onPick(i, cx); });
     if (sel) row = row.bg(t.selected);
-    if (menu.kind === "slash") {
+    if (menu.kind === "code") {
+      row = row.child(icon("code", 12).text_color(t.dim))
+        .child(div().flex_1().text_size(12.5).text_color(t.foreground).child(it.label))
+        .child(div().text_size(11.5).text_color(t.dim).child(it.id));
+    } else if (menu.kind === "slash") {
       const key = o.keys?.(it.name);
       row = row.child(div().flex_none().text_size(12.5).text_color(t.foreground).child(`/${it.name}`))
         .when(Boolean(it.args), (e) => e.child(div().flex_none().text_size(11.5).text_color(t.dim).child(it.args)))
@@ -89,7 +93,7 @@ export function menuView(menu, t, o) {
   });
   const more = menu.items.length > ROWS ? ` · ${start + 1}–${start + list.length} of ${menu.items.length}` : "";
   const footer = h_flex().px(10).pt(4).gap(10).text_size(10.5).text_color(t.dim)
-    .child(div().flex_1().child(`${plural(menu.items.length, menu.kind === "files" ? "file" : menu.skillsOnly ? "skill" : "command")}${more}`))
+    .child(div().flex_1().child(`${plural(menu.items.length, menu.kind === "code" ? "language" : menu.kind === "files" ? "file" : menu.skillsOnly ? "skill" : "command")}${more}`))
     .child("↑↓ choose · Enter " + (menu.kind === "slash" && !menu.skillsOnly ? "run" : "insert") + (menu.skillsOnly ? "" : " · Tab complete") + " · Esc close");
   return card(t, { id: "menu-card", onWheel: (dy, cx) => o.onWheel(dy, cx), onOutside: o.onOutside })
     .child(v_flex().gap(1).children(rows)).child(footer);

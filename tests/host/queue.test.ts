@@ -78,6 +78,32 @@ test("follow-up (pi): held by the host while working, then sent as the next prom
   }
 });
 
+test("follow-ups preserve their positions across edits and wait for a pending revision", async () => {
+  const h = await pi("queue-revise");
+  try {
+    const c = h.client;
+    await c.req("send", { text: "work first" });
+    await c.waitFor(running, 5000, "tool running");
+    for (const text of ["one", "two", "three"]) await c.req("send", { text, mode: "followUp" });
+    await c.waitFor(x => x.state.queue.followUp.length === 3, 2000, "queued");
+    const [one, two, three] = c.state.queue.heldIds;
+    const revise = (message: string, action: string, text?: string) => c.req("queue_revise", { message, action, text });
+    await revise(two, "begin");
+    await revise(two, "cancel");
+    assert.equal((await revise(two, "begin")).text, "two");
+    await revise(two, "save", "updated");
+    await revise(three, "up");
+    await revise(one, "begin");
+    await c.waitFor(x => idle(x) && x.state.queue.editing === one, 8000, "waiting for edit");
+    assert.deepEqual(c.state.queue.followUp, ["one", "three", "updated"]);
+    await revise(one, "cancel");
+    await c.waitFor(answered(/^ok: updated/), 15000, "edited prompt");
+    assert.deepEqual(users(c).slice(-3), ["queued:one", "queued:three", "queued:updated"]);
+  } finally {
+    await h.stop();
+  }
+});
+
 test("two follow-ups (pi): one per run, in the order they were queued", async () => {
   const h = await pi("q-two");
   try {

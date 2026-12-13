@@ -1540,11 +1540,14 @@ export class CodexAdapter implements ProviderAdapter {
    * `thread/fork` of the whole thread, left unloaded here: the side chat's own
    * Codex resumes it from its rollout.
    */
-  async sideFork(): Promise<{ session: string }> {
+  async sideFork(before?: string): Promise<{ session: string }> {
     if (!this.thread || this.fresh) throw new Error("Nothing to take to a side chat yet: send a message first");
+    const turns = before ? await this.promptTurns() : [];
+    const lastTurnId = turns[turns.findIndex(turn => turn.id === before) - 1]?.id;
+    if (before && !lastTurnId) throw new Error("Fork point no longer exists");
     const { model } = this.settings;
     const r = await this.require().request("thread/fork", {
-      threadId: this.thread, cwd: this.opts.cwd, config: THREAD_CONFIG, ...(model ? { model } : {}),
+      threadId: this.thread, ...(lastTurnId ? { lastTurnId } : {}), cwd: this.opts.cwd, config: THREAD_CONFIG, ...(model ? { model } : {}),
     }, 60_000);
     const id = str(r?.thread?.id);
     if (!id) throw new Error("Codex didn't fork the thread");

@@ -77,7 +77,7 @@ export function detailsModel(v) {
     sessionFile: s.sessionFile ?? null,
     branch: s.git ? { name: s.git.name, detached: Boolean(s.git.detached) } : null,
     running: bg ? bg.items.map((x) => ({ id: x.task.id, label: x.label, item: x.task.item ?? null })) : [],
-    parent: v.sub ? { kind: "subagent", chat: v.chat } : v.sideOf ? { kind: "side", chat: v.sideOf } : null,
+    parent: v.sub ? { kind: "subagent", chat: v.chat } : v.sideOf ? { kind: v.isFork ? "fork" : "side", chat: v.sideOf } : null,
     agents,
     sideChats: v.sub ? [] : sideChatsOf(v.chat),
     plan,
@@ -126,7 +126,7 @@ function detailsCard(v, t) {
     { tip: "Copy", onClick: go("branch") })] : [];
   const running = m.running.map((x, i) => row(`details-run-${i}`, "terminal", "", x.label, { tip: "Show it", onClick: go("running") }));
   const lineage = [
-    m.parent && row("details-parent", m.parent.kind === "side" ? "messages-square" : "bot", m.parent.kind === "side" ? "Side chat of" : "Subagent of",
+    m.parent && row("details-parent", m.parent.kind === "side" ? "messages-square" : "bot", m.parent.kind === "fork" ? "Fork of" : m.parent.kind === "side" ? "Side chat of" : "Subagent of",
       "the original chat", { tip: "Go to that chat", onClick: go("parent") }),
     ...m.agents.map((a) => row(`details-agent-${a.id}`, "bot", "Subagent", a.title, { tip: "Show it in the timeline", onClick: go(`agent:${a.id}`), muted: a.status === "done" })),
   ].filter(Boolean);

@@ -29,6 +29,7 @@ type Start = (o: { name: string; dir?: string; chat?: string; session?: string }
 async function sideChat(name: string, start: Start, original: (file: string) => string = (f) => readFileSync(f, "utf8")): Promise<void> {
   const h = await start({ name });
   let side: any = null;
+  let fork: any = null;
   try {
     const c = h.client;
     await c.waitFor(idle, 10_000, "started");
@@ -37,6 +38,18 @@ async function sideChat(name: string, start: Start, original: (file: string) => 
     const before = c.state.sessionFile;
     const kept = original(before);
 
+    const prompt = c.items.find((it: any) => it.kind === "user");
+    const { key } = await c.req("prompt_link", { item: prompt.id });
+    assert.equal((await c.req("prompt_link", { key })).item, prompt.id);
+    const first = c.items.find((it: any) => it.kind === "assistant");
+    const f = await c.req("side_chat", { after: first.id });
+    fork = await start({ name: name + "-fork", dir: h.dir, chat: "fork", session: f.session });
+    await fork.client.waitFor(idle, 10_000, "fork ready");
+    assert.deepEqual(users(fork.client), ["first"]);
+    await chat(fork.client, ["delta"]);
+    const delta = await fork.client.req("branch_context", { session: f.session, base: f.base });
+    assert.equal(delta.messages[0].text, "delta");
+    assert.equal(delta.messages.length, 2);
     const r = await c.req("side_chat", {});
     assert.ok(r.session && r.session !== before, `a session of its own (${r.session})`);
     assert.equal(r.provider, h.opts.provider ?? "pi");
@@ -54,6 +67,7 @@ async function sideChat(name: string, start: Start, original: (file: string) => 
     assert.deepEqual(users(c), ["first", "second", "third"]);
     h.artifact(name);
   } finally {
+    await fork?.stop();
     await side?.stop();
     await h.stop();
   }

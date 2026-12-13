@@ -11,7 +11,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Popover } from "gpui-base";
 import { icon, relTime } from "./util.js";
-import { parseSent } from "./quote.js";
+import { parseSent, partText } from "./quote.js";
 
 const KEY = "herdr-chat.stash";
 export const STASH_MAX = 100; // T3's MAX_STASH_ENTRIES
@@ -32,7 +32,7 @@ function save(list) {
 
 export function snippet(entry) {
   const sent = parseSent(entry.text);
-  const line = sent.parts.map((p) => (typeof p === "string" ? p : ` “${p.quote.text}” `)).join("").replace(/\s+/g, " ").trim();
+  const line = sent.parts.map((p) => (typeof p === "string" ? p : ` “${partText(p)}” `)).join("").replace(/\s+/g, " ").trim();
   if (line) return line.length <= SNIPPET ? line : `${line.slice(0, SNIPPET).trimEnd()}…`;
   const n = entry.images?.length ?? 0;
   return n ? `${n} image${n === 1 ? "" : "s"}` : "Empty prompt";

@@ -38,7 +38,7 @@ export function countOccurrences(text: string, query: string): number {
 const HC = /^\s*<hc from="[^"]*"[^>]*>([\s\S]*?)<\/hc>\s*$/;
 // What quote.js appends to a message that quotes or replies to an answer, and its inline markers.
 const ENVELOPES = /\n*<(assistant_citations|herdr_context)\b[^>]*>[\s\S]*?<\/\1>\s*/g;
-const MARKER = /\[assistant-quote-\d+\]/g;
+const MARKER = /\[(?:assistant-quote|context)-\d+\]/g;
 
 /** A user message's text as the chat shows it, in the pieces it shows. */
 export function userSegments(text: string): string[] {

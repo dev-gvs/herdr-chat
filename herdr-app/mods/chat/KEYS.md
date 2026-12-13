@@ -34,8 +34,8 @@ Konsole's Ctrl+Alt+T).
 
 | Action | Default | What it does |
 |---|---|---|
-| `steer` | ↩ (`enter`) | Sends the message. While the agent works, it **steers**: the message joins the blue "Steer: next turn" lane and reaches the agent at its next step. |
-| `followUp` | ⌥↩ (`alt-enter`) | Sends the message. While the agent works, it **queues a follow-up**: the message waits in the yellow "Follow-up: after this run" lane and is sent when the run ends, one per run. |
+| `steer` | ↩ (`enter`) | Sends the message. While the agent works, it **steers**: the message joins the Steer queue and reaches the agent at its next step. |
+| `followUp` | ⌥↩ (`alt-enter`) | Sends the message. While the agent works, it **queues a follow-up**: the message waits in the Follow-up queue and is sent when the run ends, one per run. |
 | `model` | ⇧⌘M (`cmd-shift-m`) | Opens the model picker. Press it again to close the picker. In the picker: ↑↓ move, Enter picks (the picker stays open on the model's effort levels), → at the end of the search goes to the effort levels and ← back, ← in an empty search or ⇧⇥ goes to the agents on the left, ⇧⌘↑ / ⇧⌘↓ switch agent, ⌘1–⌘9 pick one of the first nine models, Esc closes it. These are fixed. |
 | `effort` | ⇧⌘T (`cmd-shift-t`) | Opens the model picker with the keyboard in the model's effort levels. |
 | `cycleEffort` | none | Switches to the next thinking level the model allows, wrapping around, and says it in the hint line ("Thinking: high"). It works only in the composer, and not while a menu is open. |
@@ -54,6 +54,16 @@ Konsole's Ctrl+Alt+T).
 on an approval card with nothing typed it answers. Shift+Enter is always a new
 line. If you unbind `steer` (or move it to another chord), Enter in the composer
 types a new line.
+
+## Markdown and context
+
+- Shift+Enter continues a list or task, ends an empty item, or keeps the indentation inside a code fence. Tab and Shift+Tab change list nesting or code indentation.
+- Type the start of a fenced block and a language prefix. Pick a language with Enter or Tab.
+- Use Ctrl+B, Ctrl+I, Ctrl+E or Ctrl+Shift+X for bold, italic, inline code or strikethrough. On macOS use Cmd instead of Ctrl. Click formatted text to edit its source or a task box to toggle it. Use `/rich-text` to toggle live formatting.
+- Click a citation to comment. Enter saves. Esc cancels and asks before discarding unsaved changes. Click a context chip to review or remove it.
+- Select text in a Herdr terminal and choose **Add to chat** above the composer. Side chats have **Add to chat** below the composer. In a response fork, use **Merge back**. Review the resulting draft before sending it.
+- Click a queued follow-up to edit it. Enter saves and Esc cancels. Use the arrows to reorder pending follow-ups.
+- Use `/activity` to choose Show all, Hide successful, Hide all or Zen. Open Find to search all activity.
 
 ## Cards
 
