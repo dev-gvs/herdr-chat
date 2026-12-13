@@ -106,3 +106,18 @@ if want failedfold; then
   [ "$(d "len(d['folds'])")" = 1 ] && ok "the run is folded" || fail "folds $(d "d['folds']")"
   shot failedfold-1-folded 0.4
 fi
+
+if want typingguard; then
+  step "a new permission waits for a pause in typing"
+  CHAT=$(open_chat_p typingguard claude e2e)
+  ready
+  cmd "type:delayed permission"; cmd click:send
+  keys "text:draft"
+  expect '[ "$(d "bool(d[\"heldRequest\"]) and d[\"dialog\"] is None")" = true ]' "no permission while typing" 3
+  keys "text:1"
+  shot typingguard-held 0.1
+  open_dialog permission "the request appears after the pause"
+  expect '[ "$(d "d[\"composer\"][\"text\"]")" = draft1 ]' "the digit went to the draft" 3
+  shot typingguard-shown 0.2
+  cmd click:dialog:cancel
+fi

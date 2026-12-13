@@ -111,7 +111,7 @@ const THUMB = { w: 64, h: 48 };
 export class Composer {
   // `skills()`: the chat's skill commands, [{command, name}] (main.js).
   // `onRemoveChip(chip)`: an image chip's ✕.
-  constructor(cx, { onChange, onPasteOther, onRemoveChip, placeholder, skills }) {
+  constructor(cx, { onChange, onBlur, onPasteOther, onRemoveChip, placeholder, skills }) {
     this.ta = TextareaState.new({ placeholder: placeholder ?? "Message…" });
     this.ta.set_auto_grow(1, 10);
     this.skills = skills ?? (() => []);
@@ -134,7 +134,7 @@ export class Composer {
       onChange?.(cx);
     });
     this.ta.on("focus", (_e, cx) => { this.focused = true; cx.notify(); });
-    this.ta.on("blur", (_e, cx) => { this.focused = false; cx.notify(); });
+    this.ta.on("blur", (_e, cx) => { this.focused = false; onBlur?.(cx); cx.notify(); });
     this.onPasteOther = onPasteOther;
     this.ta.on("paste_other", (_e, cx) => this.onPasteOther?.(cx));
   }
