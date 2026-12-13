@@ -147,6 +147,7 @@ export default class HerdrChat extends View {
     this.media = new MediaMenu({ say: (text, cx) => this.flash(text, cx), retry: (id, cx) => this.retryMedia(id, cx) });
     this.fileMenu = new FileLinkMenu({ openFile: (p, l, cx) => this.openFile(p, l, cx), say: (text, cx) => this.flash(text, cx) });
     this.expanded = new Set();
+    this.userBodyHeights = new Map();
     this.modalFocus = cx.focus_handle();
     this.workFocus = new Map();
     this.workOrder = [];
@@ -3480,6 +3481,14 @@ export default class HerdrChat extends View {
       codeBg: t.background, line: alpha(t.border, 0.7), hover: this.hover, activity: this.activity(),
       codeView: (key) => this.codeViews.get(key)?.entity ?? null,
       toggle: (id, cx) => this.toggle(id, cx), more: (id, cx) => this.more(id, cx),
+      userBodyH: (id) => this.userBodyHeights.get(id) ?? 0,
+      measureUserBody: (id, hPt, cx) => {
+        const h = hPt / uiScale();
+        const prev = this.userBodyHeights.get(id) ?? 0;
+        if (Math.abs(h - prev) <= 1) return;
+        this.userBodyHeights.set(id, h);
+        if ((prev < 352) !== (h < 352)) { this.debug.mark(); cx.notify(); }
+      },
       copy: (id, text, cx) => this.copy(id, text, cx), copied: (id) => this.copiedAt.has(id),
       previewHtml: (code, cx) => this.previewHtml(code, cx),
       enlarge: (p, size, cx, gallery) => this.enlarge(p, size, cx, gallery), media: this.media, svgSize: (p) => this.svgSize(p), traceThumb: (p, w, h) => this.thumbsSeen?.add(p, w, h),

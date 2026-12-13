@@ -364,6 +364,7 @@ export class FindBar {
     if (!it) return;
     if (it.kind === "user") {
       if (it.from || /^\s*<hc from="[^"]*"/.test(it.text ?? "")) v.expanded.add(`report:${id}`);
+      else v.expanded.add(`user-fold:${id}`);
       return;
     }
     if (it.kind !== "assistant") return;

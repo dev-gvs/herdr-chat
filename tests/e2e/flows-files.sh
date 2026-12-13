@@ -121,3 +121,31 @@ if want related; then
   expect '[ "$(d "d[\"related\"][\"open\"]")" = false ]' "Related threads popover closes" 5
   expect no_mod_errors "no mod errors" 3
 fi
+
+if want userfold; then
+  step "userfold: long user messages fold with fade and auto-expand on Find"
+  CHAT=$(open_chat userfold)
+  ready
+  cmd "type:$(python3 -c 'print("\n\n".join([f"Paragraph {i}: details about the architecture, module boundaries, and layout." for i in range(1, 20)] + ["Paragraph 20: final needleAtBottom check."]))')"
+  cmd click:send
+  expect '[ "$(phase)" = idle ] && [ "$(count_kind user)" = 1 ]' "long user message sent and settled" 15
+  U=$(d "[i['id'] for i in d['items'] if i['kind']=='user'][-1]")
+  expect '[ "$(d "\"user-fold:$U\" in d[\"expanded\"]")" = false ]' "long user message starts folded" 5
+  shot userfold-1-folded 0.5
+  FOLD_H=$(d "next((r['h'] for r in d['layoutAt']['rows'] if r['id']=='$U'), 0)")
+  cmd "toggle:user-fold:$U"
+  expect '[ "$(d "\"user-fold:$U\" in d[\"expanded\"]")" = true ]' "Show full message expands user bubble" 5
+  shot userfold-2-expanded 0.5
+  EXP_H=$(d "next((r['h'] for r in d['layoutAt']['rows'] if r['id']=='$U'), 0)")
+  [ "$(python3 -c "print('yes' if $EXP_H > $FOLD_H + 150 else 'no')")" = yes ] && ok "expanded height ($EXP_H) > folded height ($FOLD_H)" || fail "heights: folded=$FOLD_H expanded=$EXP_H"
+  cmd "toggle:user-fold:$U"
+  expect '[ "$(d "\"user-fold:$U\" in d[\"expanded\"]")" = false ]' "Show less folds user bubble back" 5
+  FIND_KEY=$([ "$PK" = ctrl ] && echo 3:ctrl,shift || echo 3:cmd)
+  keys "$FIND_KEY"
+  until_ '[ "$(d "d[\"find\"][\"open\"]")" = true ]' 3 || { cmd focus; sleep 0.3; keys 56:shift "$FIND_KEY"; }
+  cmd "find:type:needleAtBottom"
+  expect '[ "$(d "d[\"find\"][\"label\"]")" = "1/1" ] && [ "$(d "\"user-fold:$U\" in d[\"expanded\"]")" = true ]' "Find auto-expands folded user message to reveal needleAtBottom" 8
+  shot userfold-3-find-reveal 0.5
+  cmd find:close
+  expect no_mod_errors "no mod errors" 3
+fi

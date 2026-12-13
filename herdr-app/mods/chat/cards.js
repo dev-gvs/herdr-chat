@@ -141,6 +141,24 @@ function hoverable(el, it, c) {
   return el.id(`msg-${it.id}`).on_hover((h, cx) => c.setHover(it.id, h, cx));
 }
 
+const USER_FOLD_H = 176; // 11rem (T3 max-h-44)
+const USER_FOLD_AT = 352; // 22rem (2x folded height)
+
+function estimateUserHeight(text, maxW) {
+  if (!text) return 0;
+  const cols = Math.max(20, Math.floor(Math.max(200, maxW) / 7.8));
+  let lines = 0;
+  for (const para of text.split("\n")) lines += Math.max(1, Math.ceil(para.length / cols));
+  return lines * SPACE.lineH;
+}
+
+function userBottomFade(bg) {
+  // Stacked translucent bands matching the bubble's background (28px = 1.75rem fade).
+  const stops = [0.12, 0.3, 0.55, 0.8, 0.96];
+  return v_flex().absolute().left(0).right(0).bottom(0).h(28)
+    .children(stops.map((a) => div().flex_1().bg(alpha(bg, a))));
+}
+
 function user(it, c) {
   const t = c.t;
   const env = unwrapHc(it.text);
@@ -173,13 +191,37 @@ function user(it, c) {
   // One pill sits beside a short line; several wrap as a row of their own (beside the text, it can't size itself).
   else if (skills.length === 1 && !text.includes("\n") && text.length <= 80) content = [h_flex().gap(8).items_center().child(skillPill(it, skills[0], 0, c)).child(body("-i").flex_1().min_w(0)), ...skillBody];
   else content = [pills(), ...skillBody, body("-s")];
+  const foldKey = `user-fold:${it.id}`;
+  const maxBubbleW = Math.round(c.colW * 0.85);
+  const measured = c.userBodyH?.(it.id) ?? 0;
+  const est = content.length ? estimateUserHeight(text, maxBubbleW - 2 * b.x) : 0;
+  const canFold = content.length > 0 && (measured > 0 ? measured : est) >= USER_FOLD_AT;
+  const isExpanded = c.expanded.has(foldKey);
+  const collapsed = canFold && !isExpanded;
+  const bodyWrap = canFold
+    ? v_flex().relative().w_full().min_w(0).gap(6)
+      .when(collapsed, (e) => e.max_h(USER_FOLD_H).overflow_hidden())
+      .child(v_flex().w_full().min_w(0).gap(6).children(content)
+        .when(!collapsed && Boolean(c.measureUserBody), (e) => e.on_size_change((sz, cx) => c.measureUserBody(it.id, sz.height, cx))))
+      .when(collapsed, (e) => e.child(userBottomFade(t.raised)))
+    : null;
+  const foldBtn = canFold
+    ? h_flex().mt(2).justify_end()
+      .child(h_flex().id(`user-fold-btn-${it.id}`).h(22).px(8).items_center().rounded(6).cursor_pointer()
+        .text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .on_click((_e, cx) => { cx.stop_propagation(); c.toggle(foldKey, cx); })
+        .child(isExpanded ? "Show less" : "Show full message"))
+    : null;
+  const bubble = v_flex().max_w(maxBubbleW).when(canFold, (e) => e.w(maxBubbleW)).gap(6).px(b.x).py(b.y).rounded(b.r).bg(t.raised)
+    .when(tags.length > 0, (e) => e.child(h_flex().gap(8).text_size(11).text_color(t.dim).children(tags)))
+    .when(!canFold && content.length > 0 && Boolean(c.measureUserBody), (e) => e.on_size_change((sz, cx) => c.measureUserBody(it.id, sz.height, cx)))
+    .children(bodyWrap ? [bodyWrap] : content)
+    .children(foldBtn ? [foldBtn] : [])
+    .children([images(it.imagePaths, it.imageSizes, it.id, c)].filter(Boolean))
+    .children(it.files?.length ? [userFileCards(it.files, it.id, t, c.openAttachment)] : []);
   const bubbleRow = hoverable(h_flex().gap(6).items_end().justify_end(), it, c)
     .child(div().flex_none().pb(2).child(actions(it, null, c, { align: "end", text: typedText(it, text) })))
-    .child(v_flex().max_w(Math.round(c.colW * 0.85)).gap(6).px(b.x).py(b.y).rounded(b.r).bg(t.raised)
-      .when(tags.length > 0, (e) => e.child(h_flex().gap(8).text_size(11).text_color(t.dim).children(tags)))
-      .children(content)
-      .children([images(it.imagePaths, it.imageSizes, it.id, c)].filter(Boolean))
-      .children(it.files?.length ? [userFileCards(it.files, it.id, t, c.openAttachment)] : []));
+    .child(bubble);
   const note = modelSwitchNote(it.modelSwitch, c, `ms-${it.id}`);
   return note ? v_flex().items_end().gap(4).child(bubbleRow).child(note) : bubbleRow;
 }
