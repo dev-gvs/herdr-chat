@@ -21,6 +21,7 @@ import { QUOTE_MAX, parseSent, quoteCard, contextCard } from "./quote.js";
 import { shellCard } from "./shell.js";
 import { plainLine } from "./plaintext.js";
 import { modelSwitchNote, switchRow } from "./switchrow.js";
+import { questionAnswerPreview, shellCommandBlock, toolBodyView } from "./toolresults.js";
 
 const MAX_LINES = 400;
 
@@ -419,7 +420,6 @@ export function tool(it, c) {
   const d = it.detail ?? { type: "generic", tool: it.name };
   if (d.type === "agent") return agentCard(it, d, c);
   const open = c.expanded.has(it.id);
-  const title = toolTitle(it, d, c);
   const added = d.added ?? null, removed = d.removed ?? null;
   const running = it.status === "running" || it.status === "pending";
   const failed = it.status === "error";
@@ -427,58 +427,27 @@ export function tool(it, c) {
   const label = running && d.type === "bash" && program(d.command) ? `Running ${program(d.command)}`
     : d.type === "bash" ? oneLine(d.command ?? String(it.title ?? "").replace(/^\$\s*/, "")) || it.name
     : VERB[d.type] && d.path ? `${VERB[d.type]} ${shortPath(d.path, c.cwd)}` : oneLine(it.title) || it.name;
+  const qaPreview = !open ? questionAnswerPreview(it) : null;
   const head = workButton(h_flex().id(`tool-${it.id}`).min_h(ROW_H).gap(6).items_center().cursor_pointer().text_size(14), it.id, c)
+    .when(Boolean(d.path && c.openFileMenu), (e) => e.on_mouse_down("right", (ev, cx) => c.openFileMenu(`tool-${it.id}`, ev, { path: d.path, line: lineOf(d) }, cx)))
     .child(workIcon(TOOL_ICON[d.type] ?? "wrench", c, failed ? alpha(t.ansi1, 0.6) : it.status === "declined" ? alpha(t.blocked, 0.7) : null))
     .child(shine(div().min_w(0).truncate().text_color(failed ? t.ansi1 : t.muted)
       .when(d.type === "bash" && !running, (e) => e.font_family(c.mono).text_size(13)).child(label), running))
+    .when(Boolean(qaPreview), (e) => e.child(div().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(`· ${qaPreview}`)))
     .when(d.type === "edit" && (added != null || removed != null), (e) => e.child(h_flex().flex_none().gap(6).font_family(c.mono).text_size(12)
       .child(div().text_color(t.ansi2).child(`+${added ?? 0}`)).child(div().text_color(t.ansi1).child(`−${removed ?? 0}`))))
     .when(d.type === "bash" && d.exitCode != null && d.exitCode !== 0, (e) => e.child(div().flex_none().text_size(12).text_color(t.ansi1).child(`exit ${d.exitCode}`)))
     .when(it.status === "declined", (e) => e.child(div().flex_none().text_size(12).text_color(t.blocked).child("Declined")))
     .child(workTail(it.id, it.ts, c, open));
-  let body = null;
-  if (open) body = toolBody(it, d, c);
+  const body = open ? toolBodyView(it, d, c, lineOf) : null;
   return v_flex()
-    .child(head).children(body ? [div().ml(30).mt(2).mb(6).rounded(8).border_1().border_color(t.border).bg(t.surface).child(body)] : [])
+    .child(head).children(body ? [div().ml(30).mt(2).mb(6).child(body)] : [])
     .children(it.images?.length ? [div().ml(30).pb(6).child(images(it.images, it.imageSizes, it.id, c))] : []);
 }
 
-// A bash command in full, wrapped: "$ <command>" (a tool card's body, a permission card's command).
+// A bash command in full, syntax-highlighted (a tool card's body, a permission card's command).
 export function commandLine(command, c) {
-  const t = c.t;
-  return h_flex().gap(8).font_family(c.mono).text_size(12.5).line_height("19px")
-    .child(div().flex_none().text_color(t.dim).child("$")).child(div().flex_1().min_w(0).text_color(t.foreground).child(command ?? ""));
-}
-
-function toolBody(it, d, c) {
-  const t = c.t;
-  const fullText = c.full.get(it.id);
-  const out = fullText ?? it.output ?? "";
-  const truncated = it.outputTruncated && fullText == null;
-  const box = v_flex().border_t_1().border_color(c.line).px(10).py(8).gap(8).max_w_full();
-  const parts = [];
-  if (d.type === "bash") {
-    parts.push(commandLine(d.command, c));
-  }
-  const isDiff = d.type === "edit" && (d.diffLines?.length || d.diff);
-  if (d.type === "edit") {
-    if (d.diffLines?.length) parts.push(diffView(it.id, d.diffLines, c));
-    else if (d.diff) parts.push(textDiff(it.id, d.diff, c));
-  }
-  if (d.type === "write" && d.bytes != null) parts.push(div().text_size(11.5).text_color(t.dim).child(`${count(d.bytes)} bytes`));
-  if (d.type === "generic" || (d.type !== "bash" && d.type !== "edit" && !out)) {
-    if (it.args && it.args !== "{}") parts.push(mono(it.args, c, t.dim));
-  }
-  if (out && !isDiff) {
-    if (truncated) parts.push(h_flex().gap(8).text_size(11).text_color(t.dim).child("… earlier output")
-      .child(div().id(`more-${it.id}`).text_color(t.accent).cursor_pointer().on_click((_e, cx) => c.more(it.id, cx)).child("Show all")));
-    const lines = fullText == null && it.outputLines?.length ? it.outputLines : asLines(out);
-    const numbered = d.type === "read" && !/^\s*\d+[\t│|:]/.test(lines[0]?.map?.((s) => s.text).join("") ?? "");
-    parts.push(outputBox(it.id, lines, c, { first: numbered ? d.offset ?? 1 : null, cap: MAX_LINES, color: d.type === "read" ? t.foreground : t.muted }));
-  }
-  if (d.type === "bash" && d.exitCode != null) parts.push(h_flex().child(chip(`exit ${d.exitCode}`, d.exitCode === 0 ? t.dim : t.ansi1, t)));
-  if (!parts.length) parts.push(div().text_size(11.5).text_color(t.dim).child(it.status === "running" ? "Running…" : "No output"));
-  return box.children(parts);
+  return shellCommandBlock(command, c);
 }
 
 // A work group: one summary row; open, its cards (6 px apart). The running
@@ -510,9 +479,11 @@ function group(r, c) {
     body = div().id(`grp-body-${r.id}`).overflow_hidden().h(h).opacity(anim.target === "close" && anim.step === 1 ? 0 : 1)
       .transition("height", { duration: 160, easing: "ease-out" }).transition("opacity", { duration: 160, easing: "ease-out" }).child(body);
   }
+  const collapsedImgs = !open ? r.items.flatMap((m) => (m.images ?? []).map((p, idx) => ({ p, sz: m.imageSizes?.[idx] ?? null }))) : [];
   return v_flex()
     .child(head)
-    .children(body ? [body] : []);
+    .children(body ? [body] : [])
+    .when(collapsedImgs.length > 0, (e) => e.child(div().ml(30).pb(6).child(images(collapsedImgs.map((x) => x.p), collapsedImgs.map((x) => x.sz), `grp-${r.id}`, c))));
 }
 
 // While Pi works: what it's doing now, at the bottom of the timeline.

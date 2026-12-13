@@ -263,7 +263,7 @@ function mermaid(key, b, c, marks) {
 
 // Styled lines (tool output, file excerpts) in a mono box, with an optional
 // line-number gutter starting at `first`.
-export function outputBox(key, lines, c, { first = null, cap = 400, color } = {}) {
+export function outputBox(key, lines, c, { first = null, cap = 400, maxH = null, color } = {}) {
   const t = c.t;
   if (lines.length > 1 && !lines[lines.length - 1]?.some?.((x) => x.text)) lines = lines.slice(0, -1);
   const n = lines.length;
@@ -276,7 +276,9 @@ export function outputBox(key, lines, c, { first = null, cap = 400, color } = {}
     return h_flex().flex_none().child(div().flex_none().w(gutterW).pr(10).text_color(t.dim).opacity(0.7).flex().justify_end().child(String(first + from + i)))
       .child(line);
   });
-  return v_flex().id(`out-${key}`).w_full().overflow_x_scroll().font_family(c.mono).text_size(12).line_height(`${LINE_H - 1}px`)
+  let box = v_flex().id(`out-${key}`).w_full().font_family(c.mono).text_size(12).line_height(`${LINE_H - 1}px`);
+  box = maxH ? box.max_h(maxH).overflow_scroll() : box.overflow_x_scroll();
+  return box
     .when(from > 0, (e) => e.child(div().text_size(11).text_color(t.dim).child(`… ${plural(from, "earlier line")}`)))
     .children(rows);
 }

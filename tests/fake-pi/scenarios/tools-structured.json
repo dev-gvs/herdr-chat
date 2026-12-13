@@ -1,0 +1,78 @@
+{
+  "description": "Structured tool results: bash (syntax highlighted + ANSI + exit 1), read (FileReadResult with L10-14 range), grep (FileSearchResults grouped + highlighted), web_search (clickable links), and generic tool (structured colored args).",
+  "prompts": [
+    {
+      "match": ".",
+      "steps": [
+        {
+          "assistant": {
+            "tools": [
+              {
+                "id": "call_bash",
+                "name": "bash",
+                "args": { "command": "NODE_ENV=test npm test -- --grep \"parser\" | head -n 5" }
+              },
+              {
+                "id": "call_read",
+                "name": "read",
+                "args": { "path": "src/parse.ts", "offset": 10, "limit": 5 }
+              },
+              {
+                "id": "call_grep",
+                "name": "grep",
+                "args": { "pattern": "parse", "path": "src" }
+              },
+              {
+                "id": "call_web",
+                "name": "web_search",
+                "args": { "query": "herdr gpui markdown" }
+              },
+              {
+                "id": "call_custom",
+                "name": "inspect_schema",
+                "args": { "table": "users", "limit": 25, "strict": true }
+              }
+            ]
+          }
+        },
+        {
+          "tool": {
+            "name": "bash",
+            "isError": true,
+            "exitCode": 1,
+            "output": "\u001b[1m> test\u001b[0m\n\u001b[32m✓\u001b[0m trims input\n\u001b[31m✗\u001b[0m rejects empty\n"
+          }
+        },
+        {
+          "tool": {
+            "name": "read",
+            "output": "export function parse(input: string): number {\n  const s = input.trim();\n  if (!s) throw new Error(\"empty\");\n  return s.length * 2;\n}\n"
+          }
+        },
+        {
+          "tool": {
+            "name": "grep",
+            "output": "src/parse.ts:10:export function parse(input: string): number {\nsrc/parse.ts:18:export const parseAll = (xs: string[]) => xs.map(parse);\nsrc/index.ts:4:import { parse } from \"./parse.ts\";\n"
+          }
+        },
+        {
+          "tool": {
+            "name": "web_search",
+            "output": "- [Herdr Desktop](https://herdr.dev) — Native desktop workspace for coding agents\n- [GPUI Framework](https://gpui.rs) — GPU-accelerated UI in Rust"
+          }
+        },
+        {
+          "tool": {
+            "name": "inspect_schema",
+            "output": ""
+          }
+        },
+        {
+          "assistant": {
+            "text": "Inspected all five tools."
+          }
+        }
+      ]
+    }
+  ]
+}

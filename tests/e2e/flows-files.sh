@@ -56,3 +56,22 @@ if want changed; then
   shot changed-3-diff 1.2
   do_ overlay.close
 fi
+
+if want tools; then
+  step "tools: structured tool results (bash, read, grep, web, generic args)"
+  CHAT=$(open_chat tools tools-structured)
+  ready
+  send_text "run all tools"
+  expect '[ "$(phase)" = idle ] && [ "$(count_kind tool)" = 5 ]' "all 5 tools ran and settled" 15
+  # Open the finished turn fold and every tool so all structured renderers are drawn.
+  for f in $(d "' '.join(r['id'] for r in d['rows'] if r['kind'] in ('fold','group'))"); do cmd "toggle:$f"; done
+  sleep 0.3
+  for g in $(d "' '.join(r['id'] for r in d['rows'] if r['kind']=='group')"); do cmd "toggle:$g"; done
+  sleep 0.3
+  for x in $(d "' '.join(i['id'] for i in d['items'] if i['kind']=='tool')"); do cmd "toggle:$x"; done
+  expect '[ "$(d "len([i for i in d[\"items\"] if i[\"kind\"]==\"tool\" and i[\"id\"] in d[\"expanded\"]])")" = 5 ]' "all 5 structured tools expanded" 5
+  shot tools-1-expanded-bottom 0.5
+  cmd scroll:up; cmd scroll:up; cmd scroll:up; cmd scroll:up
+  shot tools-2-expanded-top 0.5
+  expect no_mod_errors "no mod errors" 3
+fi
