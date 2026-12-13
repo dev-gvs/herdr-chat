@@ -510,17 +510,16 @@ export class Composer {
       .on_token_click((e, cx) => { if (this.tokenClick(e)) cx.notify(); else c.tokenClick?.(e, cx); }));
     const working = c.working;
     const typed = Boolean(this.value.trim() || this.chips.length);
-    const stop = working && !typed;
-    const shell = Boolean(c.shell) && !stop; // a `!command` (shell.js): green, as the mode chip
-    // The composer has the keyboard here: a stop key the field keeps (Ctrl+C off macOS) wouldn't stop.
-    const stopKey = keyHint("stop", { inFields: true });
-    const btn = h_flex().id(stop ? "stop" : "send").flex_none().w(32).h(32).rounded(16).items_center().justify_center().cursor_pointer()
-      .bg(stop ? t.foreground : shell ? t.ansi2 : typed ? t.accent : alpha(t.foreground, 0.12))
-      .text_color(stop ? t.background : typed ? t.background : t.dim)
+    const shell = Boolean(c.shell);
+    const send = h_flex().id("send").flex_none().w(32).h(32).rounded(16).items_center().justify_center().cursor_pointer()
+      .bg(shell ? t.ansi2 : typed ? t.accent : alpha(t.foreground, 0.12))
+      .text_color(typed ? t.background : t.dim)
       .hover((s) => s.opacity(0.85))
-      .tooltip(stop ? `Stop (Esc${stopKey ? ` · ${stopKey}` : ""})` : shell ? "Run (Enter)" : working ? "Steer (Enter)" : "Send (Enter)")
-      .on_click((_e, cx) => c.action(stop ? "herdrchat_stop" : "herdrchat_enter", cx))
-      .child(icon(stop ? "square" : "arrow-up", stop ? 11 : 15));
+      .tooltip(shell ? "Run (Enter)" : working ? "Steer (Enter)" : "Send (Enter)")
+      .on_click((_e, cx) => c.action("herdrchat_enter", cx))
+      .child(icon("arrow-up", 15));
+    const showSend = typed || !working || c.editing || c.question;
+    const showStop = working && !c.question && (!showSend || c.stopping || c.editing);
     return v_flex().id("composer-card").w_full().rounded(16).border_1().border_color(shell ? alpha(t.ansi2, 0.5) : alpha(t.foreground, this.focused ? 0.14 : 0.07)).bg(t.surface)
       // Any press on the card (its padding, the footer row) is a press on the field: only the text area itself took it.
       .on_mouse_down("left", (_e, cx) => { this.ta.focus(); cx.timer.after(0, () => this.ta.focus()); })
@@ -530,8 +529,19 @@ export class Composer {
       .child(h_flex().h(44).pl(8).pr(8).gap(4).items_center()
         .children(c.attach ? [attachButton(t, c.attach)] : [])
         .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden().child(c.footer ?? div())) // clips, never under the button
-        .child(btn));
+        .when(showSend, e => e.child(send))
+        .when(showStop, e => e.child(stopButton(t, c.abort, 32))));
   }
+}
+
+export function stopButton(t, abort, size) {
+  const shortcut = keyHint("stop", { inFields: true });
+  return h_flex().id("stop").flex_none().w(size).h(size).rounded(size / 2).items_center().justify_center()
+    .bg(alpha(t.ansi1, 0.9)).text_color("#ffffff").cursor_pointer()
+    .hover(e => e.bg(t.ansi1))
+    .tooltip(shortcut ? `Interrupt (${shortcut})` : "Interrupt")
+    .on_click((_e, cx) => abort(cx))
+    .child(div().w(8).h(8).rounded(1.5).bg("#ffffff"));
 }
 
 // The pill a skill token draws in the text (cards.js draws the same in a sent message).

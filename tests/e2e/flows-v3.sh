@@ -431,6 +431,7 @@ if want v3 || want claude || want many-questions; then
   ready
   send_text "many questions"
   open_dialog questions "a five-question card"
+  expect '[ "$(d "d[\"questionStop\"]")" = true ]' "Stop is available beside Submit during questions" 5
   if needs_frames "the card's height (drawn)"; then
     until_ '[ "$(d "d[\"dialog\"][\"listH\"]")" != 0 ]' 3 || true
     sleep 0.4
