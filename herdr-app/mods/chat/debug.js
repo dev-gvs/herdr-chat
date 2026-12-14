@@ -18,13 +18,14 @@ export class Debug {
     this.snapshot = snapshot;
     this.writes = 0;
     this.dirReady = false;
-    cx.spawn(async () => {
+    cx.spawn(async (cx) => {
       this.on = (await readTextFile(`${stateDir()}/debug/enabled`)) !== null;
       this.fps = (await readTextFile(`${stateDir()}/debug/fps`)) !== null; // the FPS HUD (gpui-fps) over the chat
       if (this.on) onEnabled?.();
       this.dirty = true;
+      // Tests poll the dump, so a short flush saves them time; without debug nothing is written.
+      cx.timer.every(this.on ? 20 : 150, (cx) => this.flush(cx));
     });
-    cx.timer.every(20, (cx) => this.flush(cx));
   }
 
   mark() {

@@ -3303,8 +3303,7 @@ export default class HerdrChat extends View {
   // The banner's Return to chat: a TUI still running is closed first, after a confirm.
   returnToChat(cx) {
     const term = this.store.state.handoff?.terminal ?? this.handoff?.terminal ?? null;
-    const found = term ? terminals().find((t) => t.address === term) : null;
-    const live = Boolean(term && (!found || found.state === "live"));
+    const live = term && terminals().some((t) => t.address === term && t.state === "live");
     if (live) {
       this.confirmClose = Date.now();
       this.debug.mark();
@@ -3317,10 +3316,7 @@ export default class HerdrChat extends View {
   closeTui(cx) {
     const term = this.store.state.handoff?.terminal ?? this.handoff?.terminal ?? null;
     this.confirmClose = null;
-    if (term) {
-      if (terminals().some((t) => t.address === term && t.state === "live")) run("terminal.kill", { terminal: term });
-      else cx.spawn(async () => { try { await hc(["kill", term]); } catch {} });
-    }
+    if (term) run("terminal.kill", { terminal: term });
     if (this.handoff?.overlay) closeOverlay(this.handoff.overlay);
     this.log(`return to chat${term ? `: closed ${term}` : ""}`);
     this.handoff = null;
