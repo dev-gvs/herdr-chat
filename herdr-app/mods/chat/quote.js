@@ -113,9 +113,11 @@ export class Quotes {
 
   // A citation as a chip at the composer's cursor.
   cite(composer, citation) {
-    composer.ta.replace_with_token(this.quoteToken(citation).token);
+    const { token } = this.quoteToken(citation);
+    composer.ta.replace_with_token(token);
     composer.value = composer.ta.value();
     composer.cursor = composer.value.length;
+    return token.id;
   }
 
   quoteToken(citation) {

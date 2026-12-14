@@ -22,6 +22,7 @@ own Linux keys, the desktop and the chat's text fields leave free:
 | `newChat` | Ctrl+Alt+N |
 | `find` | Ctrl+Shift+F |
 | `stash` | Ctrl+S |
+| `citeSelection` | Ctrl+Alt+C |
 
 The others are the same as on macOS. Ctrl+C is a text field's copy there, so
 `stop` on Ctrl+C works outside the composer and the pickers' fields only (the
@@ -49,6 +50,7 @@ Konsole's Ctrl+Alt+T).
 | `newChat` | ⇧⌘N (`cmd-shift-n`) | Opens a new chat tab with the same agent in the same folder. |
 | `find` | ⌘F (`cmd-f`) | Opens the find bar over the chat, or puts the keyboard back in it with its text selected. In the field, Enter goes to the next match, Shift+Enter to the previous one, Esc closes it. |
 | `stash` | ⌘S (`cmd-s`) | T3 Code's prompt stash: puts the composer's prompt aside (its quotes, reply and images with it) and empties the composer. On an empty composer it puts back the only stashed prompt, or opens the list (the bookmark chip in the footer). Use ↑ and ↓ to select, Enter to restore, Ctrl+Backspace to delete and Escape to close. A prompt put back goes after what the composer has. |
+| `citeSelection` | ⌥⌘C (`cmd-alt-c`) | Cites the active selection in an assistant response or proposed plan and opens the comment editor at the selection. When the selection toolbar is shown, press Tab to focus it, ← / → (or Tab / Shift+Tab) to move between actions, Enter or Space to run the focused action, and Esc to dismiss it. |
 
 `steer` and `followUp` work in the composer only. In a menu Enter picks, and
 on an approval card with nothing typed it answers. Shift+Enter is always a new

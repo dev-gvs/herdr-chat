@@ -80,9 +80,9 @@ export class ChipPopover {
     return false;
   }
 
-  show(kind, token, bounds, cx) {
+  show(kind, token, bounds, cx, { align = "right" } = {}) {
     this.release();
-    this.open = { kind, token, bounds };
+    this.open = { kind, token, bounds, align };
     this.confirming = false;
     if (kind === "comment") {
       const saved = this.quotes.cited.get(token)?.comment ?? "";
@@ -173,8 +173,11 @@ export class ChipPopover {
     const k = uiScale();
     const r = root ?? { x: 0, y: 0, width: 0, height: 0 };
     const width = Math.max(120, Math.min(o.kind === "comment" ? W_COMMENT : W_DETAILS, (r.width || 640) / k - 2 * MARGIN));
-    const right = o.bounds ? (o.bounds.x + o.bounds.width - r.x) / k : (r.width || 640) / k;
-    const left = Math.max(MARGIN, Math.min(right - width, (r.width || 640) / k - width - MARGIN));
+    const maxLeft = (r.width || 640) / k - width - MARGIN;
+    const rawLeft = o.align === "left" && o.bounds
+      ? (o.bounds.x - r.x) / k
+      : (o.bounds ? (o.bounds.x + o.bounds.width - r.x) / k : (r.width || 640) / k) - width;
+    const left = Math.max(MARGIN, Math.min(rawLeft, maxLeft));
     const height = (r.height || 480) / k;
     const top = o.bounds ? (o.bounds.y - r.y) / k : height - 100;
     const above = top >= Math.min(240, height / 2);
@@ -223,7 +226,7 @@ export class ChipPopover {
   }
 
   dump() {
-    return this.open ? { focused: this.focused, kind: this.open.kind, token: this.open.token, draft: this.open.kind === "comment" ? this.draft() : null, confirming: this.confirming } : null;
+    return this.open ? { focused: this.focused, kind: this.open.kind, token: this.open.token, draft: this.open.kind === "comment" ? this.draft() : null, confirming: this.confirming, align: this.open.align ?? "right", bounds: this.open.bounds ?? null } : null;
   }
 }
 

@@ -30,6 +30,7 @@ export const SHORTCUTS = {
   newChat: "New chat in this folder, same agent",
   find: "Find in chat",
   stash: "Stash the prompt (on an empty composer: put one back)",
+  citeSelection: "Cite the selected text in the composer",
 };
 
 export const actionName = (a) => `herdrchat_k_${a}`;

@@ -8,5 +8,6 @@
   "focusComposer": "ctrl-l",
   "newChat": "ctrl-alt-n",
   "find": "ctrl-shift-f",
-  "stash": "ctrl-s"
+  "stash": "ctrl-s",
+  "citeSelection": "ctrl-alt-c"
 }

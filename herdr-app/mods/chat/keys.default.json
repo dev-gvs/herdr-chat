@@ -13,5 +13,6 @@
   "focusComposer": "cmd-l",
   "newChat": "cmd-shift-n",
   "find": "cmd-f",
-  "stash": "cmd-s"
+  "stash": "cmd-s",
+  "citeSelection": "cmd-alt-c"
 }

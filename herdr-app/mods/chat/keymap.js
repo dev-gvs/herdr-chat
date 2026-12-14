@@ -22,6 +22,7 @@ import { bindCodeKeys } from "./codeview.js";
 import { bindShortcuts } from "./shortcuts.js";
 import { bindFindKeys } from "./findbar.js";
 import { bindMinimapKeys } from "./minimap.js";
+import { bindSelectionKeys } from "./selection.js";
 import { modelPickerBindings } from "./modelpicker.js";
 import { PLATFORM } from "./platform.js";
 
@@ -39,6 +40,7 @@ function install(cx) {
   bindCodeKeys(cx);
   bindFindKeys(cx);
   bindMinimapKeys(cx);
+  bindSelectionKeys(cx);
   cx.bind_keys(modelPickerBindings());
   cx.bind_keys(Object.entries({ up: "up", down: "down", enter: "restore", "ctrl-backspace": "delete" })
     .map(([keystroke, action]) => ({ keystroke, action: `herdrchat_stash_${action}`, context: "HerdrChatStash" })));

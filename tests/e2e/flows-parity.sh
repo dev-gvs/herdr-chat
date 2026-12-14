@@ -67,7 +67,10 @@ if want selection; then
   read -r BX BY <<<"$(d "f\"{d['selection']['at']['x'] + 22 * d['selection']['at']['scale']:.0f} {d['selection']['at']['y'] + 18 * d['selection']['at']['scale']:.0f}\"")"
   click "$BX" "$BY"
   expect '[ "$(d "len([c for c in d[\"quotes\"] if c])")" = 1 ] && [ "$(d "d[\"selection\"]")" = null ]' "Cite puts the passage in the composer and the toolbar goes" 5
+  expect '[ "$(d "(d[\"chipPopup\"] or {}).get(\"kind\")")" = comment ] && [ "$(d "(d[\"chipPopup\"] or {}).get(\"align\")")" = left ]' "Cite opens the comment editor anchored at the selection" 5
   shot selection-cited 0.4
+  keys esc
+  expect '[ "$(d "d[\"chipPopup\"]")" = null ]' "Escape closes the empty comment editor" 5
   drag "$X1" "$Y" "$X2" "$Y"
   expect '[ "$(d "bool(d[\"selection\"] and d[\"selection\"][\"shown\"])")" = true ]' "selected again" 5
   cmd "click:selection:side"
@@ -187,6 +190,8 @@ if want stash; then
   expect '[ "$(d "bool(d[\"selection\"] and d[\"selection\"][\"shown\"])")" = true ]' "selected a passage" 5
   cmd "click:selection:cite"
   expect '[ "$(d "len([c for c in d[\"quotes\"] if c])")" = 1 ]' "cited in the prompt" 5
+  keys esc
+  expect '[ "$(d "d[\"chipPopup\"]")" = null ]' "closed the comment editor" 5
   keys 1:ctrl
   expect '[ "$(d "len(d[\"stash\"][\"entries\"])")" = 1 ] && [ "$(d "d[\"composer\"][\"text\"]")" = "" ]' "Ctrl+S stashes the prompt and empties the composer" 5
   note "stashed: $(d "d['stash']['entries'][0]['snippet']")"
@@ -433,4 +438,61 @@ if want queued-fresh; then
   shot queued-fresh 0.2
   expect '[ "$(phase)" = idle ] && [ "$(count_kind assistant)" -ge 2 ]' "both turns complete" 20
   expect '[ "$(d "any(r[\"kind\"] == \"session\" for r in d[\"rows\"])")" = true ]' "queued prompt starts a fresh session" 5
+fi
+
+if want selection-keys; then
+  step "Selection toolbar: multi-line first-line bounds, Tab focus, keyboard cite and anchored comment"
+  CHAT=$(open_chat_p selection-keys claude selection)
+  ready
+  send_text "explain parsing"
+  expect '[ "$(phase)" = idle ] && [ "$(count_kind assistant)" -ge 1 ]' "the answer arrived" 15
+  hover 400 300
+  sleep 0.4
+  # Drag downward across multiple paragraphs so first line and last line are well separated.
+  coords() { d "(lambda L, a: (lambda r, k, R: f\"{R['x'] + (L['colLeft'] + 1) * k:.0f} {R['y'] + (r['y'] - (0 if L['total'] <= L['viewH'] else L['top']) + 22) * k:.0f} {R['x'] + (L['colLeft'] + 220) * k:.0f} {R['y'] + (r['y'] - (0 if L['total'] <= L['viewH'] else L['top']) + 92) * k:.0f}\")(next(x for x in L['rows'] if x['id'] == a), L['scale'], L['root']))(d['layoutAt'], [i['id'] for i in d['items'] if i['kind'] == 'assistant'][-1])"; }
+  read -r X1 Y1 X2 Y2 <<<"$(coords)"
+  note "multi-line drag $X1,$Y1 → $X2,$Y2"
+  drag "$X1" "$Y1" "$X2" "$Y2"
+  expect '[ "$(d "bool(d[\"selection\"] and d[\"selection\"][\"shown\"] and d[\"selection\"][\"text\"])")" = true ]' "multi-line downward drag shows the toolbar" 5
+  expect '[ "$(d "bool((d[\"selection\"] or {}).get(\"at\"))")" = true ]' "toolbar positioned" 5
+  if [ "$(d 'd["selection"]["hasNativeBounds"]')" = true ]; then
+    [ "$(d 'd["selection"]["rect"]["height"] > 40')" = true ] && ok "selection bounds span multiple lines" || fail "rect $(d 'd["selection"]["rect"]')"
+    [ "$(d 'd["selection"]["at"]["y"] < d["layoutAt"]["root"]["y"] + d["selection"]["rect"]["top"] * d["selection"]["at"]["scale"]')" = true ] \
+      && ok "toolbar sits above the first line of the multi-line selection" || fail "at=$(d 'd["selection"]["at"]') rect=$(d 'd["selection"]["rect"]')"
+  else
+    note "herdr-app build lacks TextViewSelection.bounds; verified fallback positioning"
+  fi
+  shot selection-multiline-bar 0.4
+
+  step "Tab focuses the toolbar, arrows move between actions, Escape dismisses"
+  keys tab
+  expect '[ "$(d "(d[\"selection\"] or {}).get(\"focused\")")" = true ] && [ "$(d "(d[\"selection\"] or {}).get(\"focusIndex\")")" = 0 ]' "Tab focuses the toolbar's first button (Cite)" 5
+  shot selection-focused 0.4
+  keys right
+  expect '[ "$(d "(d[\"selection\"] or {}).get(\"focusIndex\")")" = 1 ]' "Right moves focus to Ask in side chat" 5
+  keys left
+  expect '[ "$(d "(d[\"selection\"] or {}).get(\"focusIndex\")")" = 0 ]' "Left moves focus back to Cite" 5
+  keys esc
+  expect '[ "$(d "d[\"selection\"]")" = null ]' "Escape dismisses the toolbar" 5
+
+  step "Tab then Enter cites the selection and opens the anchored comment editor"
+  drag "$X1" "$Y1" "$X2" "$Y2"
+  expect '[ "$(d "bool(d[\"selection\"] and d[\"selection\"][\"shown\"])")" = true ]' "selected again" 5
+  keys tab
+  expect '[ "$(d "(d[\"selection\"] or {}).get(\"focused\")")" = true ]' "toolbar focused" 5
+  keys enter
+  expect '[ "$(d "len([c for c in d[\"quotes\"] if c])")" = 1 ] && [ "$(d "(d[\"chipPopup\"] or {}).get(\"kind\")")" = comment ] && [ "$(d "(d[\"chipPopup\"] or {}).get(\"align\")")" = left ]' "Enter on Cite adds the chip and opens the comment editor at the selection" 5
+  shot selection-cite-comment 0.4
+  keys "text:check this"
+  expect '[ "$(d "(d[\"chipPopup\"] or {}).get(\"draft\")")" = "check this" ]' "comment editor takes typing right away" 5
+  keys enter
+  expect '[ "$(d "d[\"chipPopup\"]")" = null ] && [ "$(d "d[\"quotes\"][0].get(\"comment\")")" = "check this" ]' "Enter saves the comment" 5
+
+  step "Dedicated citeSelection shortcut (Ctrl+Alt+C) cites directly"
+  drag "$X1" "$Y1" "$X2" "$Y2"
+  expect '[ "$(d "bool(d[\"selection\"] and d[\"selection\"][\"shown\"])")" = true ]' "selected for shortcut" 5
+  keys 8:ctrl,alt
+  expect '[ "$(d "len([c for c in d[\"quotes\"] if c])")" = 2 ] && [ "$(d "d[\"selection\"]")" = null ] && [ "$(d "(d[\"chipPopup\"] or {}).get(\"kind\")")" = comment ]' "Ctrl+Alt+C cites the selection and opens the comment editor" 5
+  keys esc
+  expect '[ "$(d "d[\"chipPopup\"]")" = null ]' "Escape closes the second comment editor" 5
 fi

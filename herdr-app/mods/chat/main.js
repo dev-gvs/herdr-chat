@@ -69,8 +69,8 @@ import { isExternalUrl, parseFileTarget } from "./mdlinks.js";
 import { TermBar } from "./termbar.js";
 import { FindBar } from "./findbar.js";
 import { ChipPopover, terminalOffer } from "./contextui.js";
-import { Quotes, citationOf, parseSent, partText, sideDraft } from "./quote.js";
-import { SelectionBar, canSelect } from "./selection.js";
+import { QUOTE_MAX, Quotes, citationOf, parseSent, partText, sideDraft } from "./quote.js";
+import { SELECTION_READY_KEY, SelectionBar, canSelect } from "./selection.js";
 import { Minimap } from "./minimap.js";
 import { detailsChip, detailsModel, rememberSideChat, sideChatsOf, toggleSection } from "./details.js";
 import { relatedChip, relatedModel } from "./related.js";
@@ -141,7 +141,7 @@ export default class HerdrChat extends View {
       quotes: this.quotes, composer: () => this.composer, send: cx => this.send(cx),
       changed: cx => { this.debug.mark(); cx.notify(); },
     });
-    this.selection = new SelectionBar(this);
+    this.selection = new SelectionBar(this, cx.focus_handle());
     this.minimap = new Minimap(this, cx.focus_handle());
     this.stash = new Stash(this, cx.focus_handle());
     this.isFork = Boolean(p.fork);
@@ -1658,6 +1658,13 @@ export default class HerdrChat extends View {
         break;
       case "newChat": return this.newChat(cx);
       case "find": return this.isEmpty() ? undefined : this.find.show(cx); // nothing to find, and no timeline to put the bar on
+      case "citeSelection": {
+        if (!this.selection.shown()) return;
+        const cite = this.selection.citation();
+        if (!cite) return;
+        if (cite.text.length > QUOTE_MAX) return this.flash("Selection is too long to cite", cx);
+        return this.citeSelection(cite, cx);
+      }
       default: this.log(`unknown shortcut ${a}`);
     }
     this.debug.mark();
@@ -2438,11 +2445,14 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
-  // The selection toolbar's Cite: the selected passage as a chip in the composer.
-  citeSelection(cite, cx) {
-    this.quotes.cite(this.composer, cite);
+  // The selection toolbar's Cite: the selected passage as a chip in the composer,
+  // with the comment editor opened at the selected passage (T3 Code).
+  citeSelection(cite, cx, anchor = null) {
+    const box = anchor ?? this.selection.anchorBounds() ?? this.selection.lastAnchor;
+    const token = this.quotes.cite(this.composer, cite);
     this.takeSelection(cx);
-    this.composer.focus();
+    if (token && box) this.chipPopover.show("comment", token, box, cx, { align: "left" });
+    else this.composer.focus();
     this.debug.mark();
     cx.notify();
   }
@@ -3878,7 +3888,10 @@ export default class HerdrChat extends View {
           .on_click((_e, cx) => this.returnToParent(cx))
           .child(icon(props().fork ? "git-branch" : "plus", 12)).child(props().fork ? "Merge back" : "Add to chat")))
         .children([this.sub ? null : relatedChip(this, t), this.sub ? null : detailsChip(this, t), branchChip(this, t, { width: this.colW() })].filter(Boolean)));
-    let root = this.corners(v_flex().id("herdr-chat").key_context("HerdrChat").size_full().min_h(0).bg(t.background)).text_color(t.foreground).text_size(13)
+    const rootCtx = this.selection.shown?.() && !this.selection.focused?.() ? `HerdrChat ${SELECTION_READY_KEY}` : "HerdrChat";
+    let root = this.corners(v_flex().id("herdr-chat").key_context(rootCtx).size_full().min_h(0).bg(t.background)).text_color(t.foreground).text_size(13)
+      .on_action("herdrchat_sel_focus", (_e, cx) => this.selection.focusFirst(cx))
+      .on_action("herdrchat_sel_dismiss", (_e, cx) => this.selection.dismiss(cx, { refocus: true }))
       .on_size_change((sz, cx) => {
         if (Math.abs(sz.height - this.heightPt) > 0.5) { this.heightPt = sz.height; cx.notify(); }
         if (Math.abs(sz.width - this.widthPt) > 0.5) { this.widthPt = sz.width; this.sized(this.width); cx.notify(); }
