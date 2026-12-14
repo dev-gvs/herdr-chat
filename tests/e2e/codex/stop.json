@@ -1,0 +1,1 @@
+{"ignoreFirstInterrupt": true, "default": [{"command": "sleep 60", "until": "interrupt"}]}

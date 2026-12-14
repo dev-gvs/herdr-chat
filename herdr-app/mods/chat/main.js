@@ -173,7 +173,7 @@ export default class HerdrChat extends View {
     this.transcript = false;
     this.flashText = null;
     this.sending = false;
-    this.stopRequested = false;
+    this.stopPhase = null;
     this.sendNotice = null;
     this.promptTooLong = null; // the oversized-send warning (composer.js), while it stands
     this.ops = [];
@@ -1061,7 +1061,10 @@ export default class HerdrChat extends View {
 
   afterState(cx) {
     const s = this.store.state;
-    if (!this.store.working()) this.stopRequested = false;
+    if (!this.store.working() && this.stopPhase) {
+      this.stopPhase = null;
+      this.stopGuardUntil = Date.now() + 500;
+    } else if (this.store.working()) this.stopGuardUntil = 0;
     this.syncRequest(cx);
     if (s.editorText != null && s.editorText !== this.editorAcked) {
       // The host piles up text until it is acknowledged: only what this view hasn't added yet goes in.
@@ -1254,7 +1257,18 @@ export default class HerdrChat extends View {
   }
 
   abort(cx) {
-    this.stopRequested = this.store.working();
+    if (this.stopPhase === "pending") return;
+    if (this.store.working()) {
+      this.stopPhase = "pending";
+      const request = this.stopRequest = {};
+      cx.timer.after(10000, cx => {
+        if (this.stopRequest !== request || this.stopPhase !== "pending") return;
+        this.stopPhase = "timedOut";
+        this.debug.mark();
+        cx.notify();
+      });
+      this.debug.mark();
+    }
     cx.notify();
     this.fire("abort", {}, cx, (d, cx) => {
       const restored = (d?.restored ?? []).filter(Boolean);
@@ -3419,6 +3433,7 @@ export default class HerdrChat extends View {
       hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
       expanded: [...this.expanded], full: [...this.full.keys()], folds: rows.filter((r) => r.kind === "fold").map((r) => ({ id: r.id, ms: r.ms, stopped: r.stopped === true })),
       sticky: this.timeline.sticky, atEnd: this.timeline.atEnd, turnAnchor: this.timeline.turnAnchor?.id ?? null, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, visibleH: Math.round(this.timeline.viewH - (this.timeline.pad ?? 0)), pad: Math.round(this.timeline.pad ?? 0), scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
+      stopPhase: this.stopPhase,
       questionStop: this.store.working() && this.visibleDialog()?.method === "questions",
       sending: this.sending, sendNotice: this.sendNotice,
       composer: { failed: this.composer.chips.filter(c => c.error).length, text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null, promptTooLong: this.promptTooLong },
@@ -3755,7 +3770,7 @@ export default class HerdrChat extends View {
     const hintText = this.flashText?.text ?? null;
     const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, shell, question, abort,
       retryAttachment: this.conn.status === "connected" ? (ch, cx) => this.retryAttachment(ch, cx) : null,
-      stopping: this.stopRequested, promptLengthError: this.promptTooLong, editing: Boolean(this.editingQueued), action: (a, cx) => this.action(a, cx), attach: (cx) => this.pickAttachments(cx) }))
+      stopPhase: this.stopPhase, guardSend: () => Date.now() < this.stopGuardUntil, promptLengthError: this.promptTooLong, editing: Boolean(this.editingQueued), action: (a, cx) => this.action(a, cx), attach: (cx) => this.pickAttachments(cx) }))
       .anchor("bottom_left").w_full()
       .when(Boolean(menu), (e) => e.content(div().w(this.colW()).pb(8).child(menu)));
     // Its height is in the dump: an open menu must not change it (an overlay, not the flow).
@@ -3770,7 +3785,7 @@ export default class HerdrChat extends View {
       })].filter(Boolean))
       .on_size_change((sz, cx) => { if (sz.height !== this.bottomH) { this.bottomH = sz.height; this.debug.mark(); cx.notify(); } })
       .children([this.childApprovals.view(t, c)].filter(Boolean))
-      .when(Boolean(this.visibleDialog()), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), { ...c, room: this.dialogRoom(), stop: question ? stopButton(t, abort, this.colW() < 640 ? 32 : 28) : null })))
+      .when(Boolean(this.visibleDialog()), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), { ...c, room: this.dialogRoom(), stop: question ? stopButton(t, abort, this.colW() < 640 ? 32 : 28, this.stopPhase) : null })))
       .children([solid(recoveryBanner(this, t), 10, t), solid(widgetTray(this, above, t), 10, t), solid(queueChips(this, s, t), 10, t), planStrip(this, s, t), this.bgWork.view(t, c)].filter(Boolean))
       .children([this.quotes.banner(t, { go: (id, cx) => this.find.bring(id, cx), cancel: (cx) => { this.quotes.reply = null; this.debug.mark(); cx.notify(); } })].filter(Boolean))
       .when(Boolean(this.sendNotice), e => e.child(v_flex().w_full().rounded(10).p(12).gap(4).bg(t.raised).text_size(13)

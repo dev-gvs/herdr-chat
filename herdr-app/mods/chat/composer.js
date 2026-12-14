@@ -562,10 +562,10 @@ export class Composer {
       .text_color(typed ? t.background : t.dim)
       .hover((s) => s.opacity(0.85))
       .tooltip(shell ? "Run (Enter)" : working ? "Steer (Enter)" : "Send (Enter)")
-      .on_click((_e, cx) => c.action("herdrchat_enter", cx))
+      .on_click((_e, cx) => { if (!c.guardSend()) c.action("herdrchat_enter", cx); })
       .child(icon("arrow-up", 15));
     const showSend = typed || !working || c.editing || c.question;
-    const showStop = working && !c.question && (!showSend || c.stopping || c.editing);
+    const showStop = working && !c.question && (!showSend || c.stopPhase || c.editing);
     return v_flex().id("composer-card").w_full().rounded(16).border_1().border_color(shell ? alpha(t.ansi2, 0.5) : alpha(t.foreground, this.focused ? 0.14 : 0.07)).bg(t.surface)
       // Any press on the card (its padding, the footer row) is a press on the field: only the text area itself took it.
       .on_mouse_down("left", (_e, cx) => { this.ta.focus(); cx.timer.after(0, () => this.ta.focus()); })
@@ -577,17 +577,18 @@ export class Composer {
         .children(c.attach ? [attachButton(t, c.attach)] : [])
         .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden().child(c.footer ?? div())) // clips, never under the button
         .when(showSend, e => e.child(send))
-        .when(showStop, e => e.child(stopButton(t, c.abort, 32))));
+        .when(showStop, e => e.child(stopButton(t, c.abort, 32, c.stopPhase))));
   }
 }
 
-export function stopButton(t, abort, size) {
+export function stopButton(t, abort, size, phase) {
+  const pending = phase === "pending";
   const shortcut = keyHint("stop", { inFields: true });
   return h_flex().id("stop").flex_none().w(size).h(size).rounded(size / 2).items_center().justify_center()
-    .bg(alpha(t.ansi1, 0.9)).text_color("#ffffff").cursor_pointer()
-    .hover(e => e.bg(t.ansi1))
-    .tooltip(shortcut ? `Interrupt (${shortcut})` : "Interrupt")
-    .on_click((_e, cx) => abort(cx))
+    .bg(alpha(t.ansi1, 0.9)).text_color("#ffffff")
+    .when(pending, e => e.opacity(0.64))
+    .when(!pending, e => e.cursor_pointer().hover(s => s.bg(t.ansi1)).on_click((_e, cx) => abort(cx)))
+    .tooltip(pending ? "Stopping…" : shortcut ? `Interrupt (${shortcut})` : "Interrupt")
     .child(div().w(8).h(8).rounded(1.5).bg("#ffffff"));
 }
 

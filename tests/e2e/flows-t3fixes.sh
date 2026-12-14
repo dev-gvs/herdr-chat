@@ -121,3 +121,19 @@ if want typingguard; then
   shot typingguard-shown 0.2
   cmd click:dialog:cancel
 fi
+
+if want stop-phase; then
+  step "Stop waits for acknowledgement and allows retry after ten seconds"
+  CHAT=$(open_chat_p stop-phase codex stop)
+  ready
+  send_text "start"
+  expect '[ "$(count_kind tool)" -ge 1 ]' "command running" 8
+  cmd click:stop
+  cmd click:stop
+  expect '[ "$(d "d[\"stopPhase\"]")" = pending ]' "repeat click ignored" 4
+  shot stop-pending 4
+  expect '[ "$(d "d[\"stopPhase\"]")" = timedOut ]' "unacknowledged stop times out" 12
+  shot stop-timeout 0.3
+  cmd click:stop
+  expect '[ "$(phase)" = idle ] && [ "$(d "d[\"stopPhase\"]")" = null ]' "retry stops the run" 5
+fi

@@ -863,6 +863,10 @@ async function handle(msg) {
     }
     case "turn/interrupt": {
       if (!active || active.turn.id !== p.turnId) return {};
+      if (scenario.ignoreFirstInterrupt && !active.ignored) {
+        active.ignored = true;
+        return {};
+      }
       active.interrupted = true;
       active.wake?.();
       return {};
