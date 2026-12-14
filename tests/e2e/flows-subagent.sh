@@ -79,8 +79,8 @@ EOF
   sleep 4 # (the old close() killed the host 2 s after a chat view closed: place.js reapLater)
   [ "$(term_field "$SUB" 't["state"]')" = live ] && ok "the sub-agent's host lives on after its dialog closed" || fail "the host ended when its dialog closed"
 
-  step "90 s with the sweeper chat's sweepOrphans running (every 30 s): the host is never taken for an orphan"
-  sleep 86
+  step "3 sweeps with the sweeper chat's sweepOrphans running: the host is never taken for an orphan"
+  sleep $(( (${E2E_SWEEP_MS:-30000} * 3 + 999) / 1000 ))
   [ "$(term_field "$SUB" 't["state"]')" = live ] && ok "still live after 90 s" || fail "the host was ended"
   dbg "$SWEEPER" 'd["log"]' | grep -q "orphan host $SUB" && fail "the sweeper called it an orphan" || ok "the sweeper's log names no orphan"
   hc send review "quick: still there" >>"$LOG" 2>&1 || fail "hc send review"

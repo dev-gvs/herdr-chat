@@ -37,7 +37,7 @@ LOG="$ART/run.log"
 : >"$LOG"
 
 # --- a private instance --------------------------------------------------------
-BASE="$(mktemp -d /tmp/pce.XXXX)"
+BASE="${BASE:-$(mktemp -d /tmp/pce.XXXX)}"
 for v in $(env | grep -oE '^(HERDR_[A-Z_]+|HC_[A-Z_]+)=' | tr -d =); do unset "$v"; done
 [ -z "${HERDR_APP_BIN_E2E:-}" ] || HERDR_APP_BIN="$HERDR_APP_BIN_E2E"
 export HERDR_APP_HOME="$BASE/home" HC_SESSION="pce$(printf %s "${BASE: -4}" | tr A-Z a-z)$$" XDG_STATE_HOME="$BASE/state"
@@ -126,21 +126,48 @@ EXTRA_PIDS=""   # helper processes a script starts (mock hosts, servers): killed
 cleanup() {
   set +e
   stop_pump
-  [ -n "$APP_PID" ] && kill "$APP_PID" 2>/dev/null && wait "$APP_PID" 2>/dev/null
-  for p in $EXTRA_PIDS; do kill "$p" 2>/dev/null; done
-  # Every terminal of this run's own core (never another core's).
-  for t in $(hc ls --json 2>/dev/null | python3 -c 'import json,sys; print(" ".join(t["address"] for t in json.load(sys.stdin)["terminals"] if "/" not in t["address"]))' 2>/dev/null); do
-    hc kill "$t" >/dev/null 2>&1
-  done
-  hc server stop >/dev/null 2>&1
-  # A stopped core's holder keeps running, and any hc call restarts a core:
-  # end this run's own cores and holders (matched by this run's state dir).
-  for p in $(pgrep -f '(hc|herdr-core) (serve|hold)'); do
-    env_of "$p" | grep -qx "XDG_STATE_HOME=$BASE/state" && kill "$p"
-  done
-  # Hosts and fake Pis this run started (their command lines name this run's state dir).
-  for p in $(pgrep -f "$STATE"); do kill "$p" 2>/dev/null; done
-  [ -z "$KWIN" ] || stop_kwin
+  python3 - "$APP_PID" "$BASE" "$STATE" "${WL:-}" "${WAYLAND_DISPLAY:-}" "${XDG_RUNTIME_DIR:-}" "$EXTRA_PIDS" <<'PY'
+import os, signal, subprocess, sys, time
+app_pid, base, state, wl, wl_disp, xdg_rt, extra = sys.argv[1:8]
+pids = set()
+for s in [app_pid] + extra.split():
+    if s.isdigit(): pids.add(int(s))
+# Find all processes belonging to this run in one /proc scan (cores, holders, hosts, fakes, KWin).
+state_env = f"XDG_STATE_HOME={base}/state".encode()
+wl_env = f"XDG_RUNTIME_DIR={xdg_rt}".encode() if xdg_rt else None
+wl_arg = f"--socket={wl_disp}".encode() if wl_disp else None
+state_b = state.encode()
+me = os.getpid()
+for name in os.listdir("/proc"):
+    if not name.isdigit(): continue
+    pid = int(name)
+    if pid == me: continue
+    try:
+        cmd = open(f"/proc/{pid}/cmdline", "rb").read()
+        if state_b in cmd or (wl_arg and wl_arg in cmd):
+            pids.add(pid); continue
+        if b"serve" in cmd or b"hold" in cmd or wl_env:
+            env = open(f"/proc/{pid}/environ", "rb").read().split(b"\0")
+            if state_env in env or (wl_env and wl_env in env):
+                pids.add(pid)
+    except OSError:
+        pass
+for pid in pids:
+    try: os.kill(pid, signal.SIGTERM)
+    except OSError: pass
+deadline = time.monotonic() + 2.0
+while pids and time.monotonic() < deadline:
+    alive = set()
+    for pid in pids:
+        try: os.kill(pid, 0); alive.add(pid)
+        except OSError: pass
+    pids = alive
+    if pids: time.sleep(0.02)
+for pid in pids:
+    try: os.kill(pid, signal.SIGKILL)
+    except OSError: pass
+PY
+  [ -z "$KWIN" ] || { cp "$WL/kwin.log" "$ART/kwin.log" 2>/dev/null; rm -rf "$WL"; }
   rm -rf "$ART/final" && mkdir -p "$ART/final"
   cp -R "$STATE" "$ART/final/herdr-chat" 2>/dev/null
   cp "$HERDR_APP_HOME/keys.json" "$ART/final/" 2>/dev/null
@@ -180,9 +207,9 @@ start_kwin() {
     --virtual --width 1280 --height 820 --no-lockscreen --no-global-shortcuts --no-kactivities --socket="$WAYLAND_DISPLAY"' \
     "$WL/bus" >"$WL/kwin.log" 2>&1 </dev/null &
   local i
-  for i in $(seq 80); do
+  for i in $(seq 400); do
     [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && return 0
-    sleep 0.25
+    sleep 0.02
   done
   echo "KWin didn't start, see $WL/kwin.log" >&2
   exit 1
@@ -244,10 +271,11 @@ passed() { if [ "$SKIPS" -gt 0 ]; then step "all passed: $PASSES checks, $SKIPS 
 do_() { "$APP" do "$@" >>"$LOG" 2>&1 || fail "herdr-app do $*"; }
 # Poll a condition (a shell snippet) for up to $2 seconds (default 10).
 until_() {
-  local deadline=$((SECONDS + ${2:-10}))
+  local deadline=$((SECONDS + ${2:-10})) n=0
   until eval "$1" >/dev/null 2>&1; do
     [ $SECONDS -lt $deadline ] || return 1
-    sleep 0.2
+    n=$((n + 1))
+    if [ "$n" -le 25 ]; then sleep 0.025; elif [ "$n" -le 45 ]; then sleep 0.06; else sleep 0.15; fi
   done
 }
 # Now, in seconds with a fraction (for timings).
@@ -375,6 +403,9 @@ active_tab() { "$APP" ls | python3 -c "import json,sys; d=json.load(sys.stdin); 
 # a hidden window, since herdr-app 0.1.16); $2: a moment to settle first.
 LAST_SHOT=
 shot() {
+  if [ -n "${E2E_NO_SHOTS:-}" ] && [ -z "${E2E_NEED_SHOT:-}" ] && [ "$1" != "FAIL" ]; then
+    return 0
+  fi
   sleep "${2:-0.8}"
   "$APP" shot "$ART/$1.png" >/dev/null 2>>"$LOG" || { echo "shot $1.png failed" | tee -a "$LOG"; return 0; }
   local sum
@@ -388,28 +419,36 @@ shot() {
 # and write mods/chat/config.json (what install writes) and the person's
 # settings (data/herdr-chat/settings.json, host/settings.ts) from the JSON in $1.
 install_mods() {
-  local extra="${1:-}"
+  local extra="${1:-}" only_ext="${2:-}"
   [ -n "$extra" ] || extra='{}'
   mkdir -p "$HERDR_APP_HOME/mods"
-  for m in "$REPO"/herdr-app/mods/*/; do
-    [ -f "$m/main.js" ] || continue
-    local name; name=$(basename "$m")
-    # chat-agents / chat-side / chat-menu extend the app's shipped agents list, sheet-side and menu: only once the app
-    # wrote them (it does at start), and only a Herdr that ships them (sheet-side: 0.1.19+).
-    case "$name" in chat-agents) [ -f "$HERDR_APP_HOME/mods/agents/main.js" ] || continue ;; chat-side) [ -f "$HERDR_APP_HOME/mods/sheet-side/main.js" ] || continue ;; chat-menu) [ -f "$HERDR_APP_HOME/mods/menu/main.js" ] || continue ;; esac
-    mkdir -p "$HERDR_APP_HOME/mods/$name"
-    # Files only (no jsconfig/d.ts the app writes); copy then replace keeps reloads atomic enough.
-    (cd "$m" && find . -type f ! -name '*.d.ts' ! -name 'jsconfig.json' ! -name 'config.json' | while read -r f; do
-      mkdir -p "$HERDR_APP_HOME/mods/$name/$(dirname "$f")"; cp "$f" "$HERDR_APP_HOME/mods/$name/$f"; done)
-  done
+  python3 - "$REPO/herdr-app/mods" "$HERDR_APP_HOME/mods" "$only_ext" <<'PY'
+import os, shutil, sys
+src_root, dst_root, only_ext = sys.argv[1:4]
+EXTS = {"chat-agents": "agents", "chat-side": "sheet-side", "chat-menu": "menu"}
+for name in sorted(os.listdir(src_root)):
+    m = os.path.join(src_root, name)
+    if not os.path.isfile(os.path.join(m, "main.js")): continue
+    if only_ext and name not in EXTS: continue
+    if name in EXTS and not os.path.isfile(os.path.join(dst_root, EXTS[name], "main.js")): continue
+    for root, _, files in os.walk(m):
+        rel = os.path.relpath(root, m)
+        out_dir = os.path.join(dst_root, name) if rel == "." else os.path.join(dst_root, name, rel)
+        os.makedirs(out_dir, exist_ok=True)
+        for fn in files:
+            if fn.endswith(".d.ts") or fn in ("jsconfig.json", "config.json"): continue
+            shutil.copy2(os.path.join(root, fn), os.path.join(out_dir, fn))
+PY
   # Their install-time copies of the shipped mods and chat-rules.js (install/mods.ts, as install.sh makes them).
   [ ! -d "$HERDR_APP_HOME/mods/chat-agents" ] || "$NODE" "$REPO/install/mods.ts" bases "$HERDR_APP_HOME/mods" "$HERDR_APP_HOME/mods" >>"$LOG"
-  if [ -d "$HERDR_APP_HOME/mods/chat" ]; then
+  if [ -z "$only_ext" ] && [ -d "$HERDR_APP_HOME/mods/chat" ]; then
     mkdir -p "$STATE"
-    python3 - "$HERDR_APP_HOME/mods/chat/config.json" "$STATE/settings.json" "$REPO/bin/herdr-chat-host" "$NODE" "$extra" "$(command -v hc)" <<'EOF'
+    python3 - "$HERDR_APP_HOME/mods/chat/config.json" "$STATE/settings.json" "$REPO/bin/herdr-chat-host" "$NODE" "$extra" "$(command -v hc)" "${E2E_SWEEP_MS:-}" <<'EOF'
 import json, sys
-path, settings, host, node, extra, hc = sys.argv[1:]
-json.dump({"host": host, "node": node, "hc": hc}, open(path, "w"), indent=1)
+path, settings, host, node, extra, hc, sweep_ms = sys.argv[1:]
+cfg = {"host": host, "node": node, "hc": hc}
+if sweep_ms: cfg["sweepMs"] = int(sweep_ms)
+json.dump(cfg, open(path, "w"), indent=1)
 json.dump(json.loads(extra), open(settings, "w"), indent=1)
 EOF
   fi
@@ -474,7 +513,7 @@ step "private app + core (HERDR_APP_HOME=$HERDR_APP_HOME, HC_SESSION=$HC_SESSION
   elif [ -n "$KWIN" ]; then echo "Linux: $(. /etc/os-release; echo "$PRETTY_NAME") (headless KWin at $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY)"
   else echo "Linux: $(. /etc/os-release; echo "$PRETTY_NAME") (test box, display $DISPLAY)"; fi; } | tee -a "$LOG"
 [ -z "$KWIN" ] || start_kwin
-[ -n "${E2E_NO_INSTALL:-}" ] || install_mods
+[ -n "${E2E_NO_INSTALL:-}" ] || install_mods "${E2E_CONFIG:-}"
 hc server start >>"$LOG" 2>&1
 : >"$BASE/app.log"
 start_app

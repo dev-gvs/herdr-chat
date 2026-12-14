@@ -230,6 +230,7 @@ if want handoff2; then
   cmd click:handoff:show
   expect 'overlay_open layout' "the banner's Show it opens the dialog again" 5
   do_ overlay.close
+  expect '! overlay_open layout' "the dialog closed again" 5
   cmd click:handoff:return
   expect '[ "$(d "d[\"confirmClose\"]")" = true ]' "Return to chat asks first (the TUI still runs)" 5
   shot fix1-9-return-confirm 0.4

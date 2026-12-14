@@ -17,13 +17,14 @@ export class Debug {
     this.chat = chat;
     this.snapshot = snapshot;
     this.writes = 0;
+    this.dirReady = false;
     cx.spawn(async () => {
       this.on = (await readTextFile(`${stateDir()}/debug/enabled`)) !== null;
       this.fps = (await readTextFile(`${stateDir()}/debug/fps`)) !== null; // the FPS HUD (gpui-fps) over the chat
       if (this.on) onEnabled?.();
       this.dirty = true;
     });
-    cx.timer.every(150, (cx) => this.flush(cx));
+    cx.timer.every(20, (cx) => this.flush(cx));
   }
 
   mark() {
@@ -46,8 +47,9 @@ export class Debug {
     }
     cx.spawn(async () => {
       try {
-        await fs.mkdir(`${stateDir()}/debug`, { recursive: true });
-        await fs.writeFile(`${stateDir()}/debug/${this.chat}.json`, body);
+        const dir = `${stateDir()}/debug`;
+        if (!this.dirReady) { await fs.mkdir(dir, { recursive: true }); this.dirReady = true; }
+        await fs.writeFile(`${dir}/${this.chat}.json`, body);
       } catch {
       } finally {
         this.writing = false;

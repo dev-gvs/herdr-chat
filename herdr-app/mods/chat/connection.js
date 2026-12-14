@@ -54,7 +54,8 @@ export async function readConfig() {
         .filter((f) => f && typeof f === "object" && str(f.path) && str(f.agent))
         .map((f) => ({ path: f.path, agent: f.agent, model: str(f.model), effort: str(f.effort) }))
     : [];
-  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, agent, local: { models: localModels }, folders };
+  const sweepMs = Number.isFinite(Number(cfg.sweepMs)) && Number(cfg.sweepMs) > 0 ? Number(cfg.sweepMs) : null;
+  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, sweepMs, agent, local: { models: localModels }, folders };
 }
 
 /** The first `folders` entry whose path holds `cwd`; `*` in a path stands for any characters within one name. */

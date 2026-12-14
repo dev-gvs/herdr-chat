@@ -124,7 +124,7 @@ if want launcher; then
   step "launcher: the installed agents, then Terminal; t opens a shell tab in the focused folder"
   open_launcher "the launcher opens"
   expect '[ "$(cached_installed codex)" != none ]' "knownAgents answered" 15
-  shot launcher-1-all 0.5
+  E2E_NEED_SHOT=1 shot launcher-1-all 0.5
   H4=$(dialog_h "$ART/launcher-1-all.png")
   BEFORE=$(term_panes | awk '{print $3}')
   launcher_key t
@@ -150,7 +150,7 @@ if want launcher; then
     restart_app # knownAgents asks at most once a minute
     open_launcher "the launcher opens"
     expect '[ "$(cached_installed codex)" = false ]' "knownAgents answered: Codex isn't installed" 15
-    shot launcher-3-no-codex 0.5
+    E2E_NEED_SHOT=1 shot launcher-3-no-codex 0.5
     H3=$(dialog_h "$ART/launcher-3-no-codex.png")
     D=$((H4 - H3))
     [ "$D" -ge 34 ] && [ "$D" -le 42 ] && ok "the dialog fits its rows: $H4 px with 4, $H3 px with 3" || fail "the dialog's height: $H4 px with 4 rows, $H3 px with 3"
@@ -356,7 +356,7 @@ if want v3 || want claude; then
 
   step "claude: a subagent's steps nested in its card; the todo list as the plan strip"
   send_text "use an agent"
-  expect '[ "$(phase)" = idle ]' "the agent run settles" 20
+  expect '[ "$(phase)" = idle ] && [ "$(d "any(i[\"kind\"]==\"tool\" and i.get(\"name\") in (\"Agent\",\"Task\") for i in d[\"items\"])")" = true ]' "the agent run settles" 20
   AG=$(d "[i['id'] for i in d['items'] if i['kind']=='tool' and i.get('name') in ('Agent','Task')][-1]")
   [ -n "$AG" ] && ok "an agent card ($AG)" || fail "no agent tool"
   NESTED=$(d "len([i for i in d['items'] if i.get('parent') == '$AG'])")
@@ -375,7 +375,6 @@ if want v3 || want claude; then
   step "claude: a steer mid-run, then Esc on a stalled run"
   send_text "run the long job"
   expect '[ "$(phase)" = working ]' "working" 5
-  sleep 0.5
   send_text "also check the logs"
   expect 'agent_log claude | grep -q "\"priority\":\"next\""' "Enter while working steers (priority next)" 8
   expect '[ "$(phase)" = idle ]' "the run settles" 20
@@ -561,7 +560,7 @@ if want v3 || want codex; then
   shot v3-4-codex-plan 0.4
   plan_open_shot strip-codex-open
   send_text "use an agent"
-  expect '[ "$(phase)" = idle ]' "the agent run settles" 20
+  expect '[ "$(phase)" = idle ] && [ "$(d "any(i.get(\"parent\") for i in d[\"items\"])")" = true ]' "the agent run settles" 20
   AG=$(d "[i['id'] for i in d['items'] if i['kind']=='tool' and (i.get('name') or '').lower().find('agent') >= 0 or i.get('title','').lower().startswith('agent')][-1]" 2>/dev/null || true)
   NESTED=$(d "len([i for i in d['items'] if i.get('parent')])")
   ROWS=$(d "len([r for r in d['rows'] if r['kind']=='item' and r['id'] in [i['id'] for i in d['items'] if i.get('parent')]])")

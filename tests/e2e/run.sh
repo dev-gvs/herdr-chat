@@ -22,11 +22,16 @@ shift || true
 FLOWS="${*:-}"
 # LIVE=1 [PROVIDER=pi|claude|codex]: one flow on that real agent (live, live-claude, live-codex).
 [ -z "${LIVE:-}" ] || FLOWS="${FLOWS:-live$([ "${PROVIDER:-pi}" = pi ] || echo "-$PROVIDER")}"
-. "$(dirname "$0")/lib.sh" "$ART_ARG"
+if [ -n "${E2E_FAST:-}" ]; then
+  export E2E_NO_SHOTS="${E2E_NO_SHOTS:-1}"
+  export E2E_FAKE_SPEED="${E2E_FAKE_SPEED:-8}"
+  export E2E_CLAUDE_POLL_MS="${E2E_CLAUDE_POLL_MS:-30}"
+  export E2E_SWEEP_MS="${E2E_SWEEP_MS:-2500}"
+fi
+REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 FAKE="$REPO/tests/fake-pi"
 SCEN="$FAKE/scenarios"
-want() { [ -z "$FLOWS" ] || [[ " $FLOWS " == *" $1 "* ]]; }
-
+BASE="$(mktemp -d /tmp/pce.XXXX)"
 # The fake TUI for hand-offs: prints its argv, then waits for "q".
 # (Its terminal gets the core's environment, so the log path is written in.)
 export FAKE_TUI_LOG="$BASE/fake-tui.log"
@@ -46,14 +51,18 @@ else
   # Every provider runs on the real host, with a fake agent: fake-pi, fake-claude, fake-codex.
   # Each TUI hand-off runs the fake TUI with the adapter's arguments (`--session <f>`, `--resume <id>`, `resume --no-daemon <id>`).
   TUI='"tui": ["'"$BASE"'/fake-tui.sh"]'
+  SPD="${E2E_FAKE_SPEED:-2}"
+  CPOLL="${E2E_CLAUDE_POLL_MS:-150}"
   CONFIG='{"pi": {"command": "'"$FAKE"'/fake-pi.mjs", '"$TUI"'}, "claude": {"command": "'"$REPO"'/tests/fake-claude/fake-claude.mjs", '"$TUI"'},
     "codex": {"command": "'"$REPO"'/tests/fake-codex/fake-codex.mjs", '"$TUI"'},
-    "env": {"CLAUDE_CONFIG_DIR": "'"$BASE"'/claude-config", "FAKE_CLAUDE_LOG": "'"$BASE"'/fake-claude.log", "FAKE_CLAUDE_SPEED": "2", "HERDR_CHAT_CLAUDE_POLL_MS": "150",
-            "FAKE_CODEX_HOME": "'"$BASE"'/codex-home", "FAKE_CODEX_LOG": "'"$BASE"'/fake-codex.log", "FAKE_CODEX_SPEED": "2", "FAKE_PI_SPEED": "2", "FAKE_PI_SCENARIO": "'"$SCEN"'/tools.json", "FAKE_PI_LOG": "'"$BASE"'/fake-pi.log"}}'
+    "env": {"CLAUDE_CONFIG_DIR": "'"$BASE"'/claude-config", "FAKE_CLAUDE_LOG": "'"$BASE"'/fake-claude.log", "FAKE_CLAUDE_SPEED": "'"$SPD"'", "HERDR_CHAT_CLAUDE_POLL_MS": "'"$CPOLL"'",
+            "FAKE_CODEX_HOME": "'"$BASE"'/codex-home", "FAKE_CODEX_LOG": "'"$BASE"'/fake-codex.log", "FAKE_CODEX_SPEED": "'"$SPD"'", "FAKE_PI_SPEED": "'"$SPD"'", "FAKE_PI_SCENARIO": "'"$SCEN"'/tools.json", "FAKE_PI_LOG": "'"$BASE"'/fake-pi.log"}}'
 fi
-install_mods "$CONFIG"
+E2E_CONFIG="$CONFIG" . "$(dirname "$0")/lib.sh" "$ART_ARG"
+want() { [ -z "$FLOWS" ] || [[ " $FLOWS " == *" $1 "* ]]; }
+# Install extension mods (chat-agents/chat-side/chat-menu) now that the app wrote its shipped bases; never touch chat/ (no hot reload).
+install_mods "$CONFIG" only_ext
 cp "$HERDR_APP_HOME/mods/chat/config.json" "$ART/config.json"; cp "$STATE/settings.json" "$ART/settings.json"
-sleep 1.5
 
 PROJ="$BASE/project"
 mkdir -p "$PROJ/src"
@@ -67,7 +76,8 @@ SPACE=$(echo "$MADE" | python3 -c 'import json,sys; print(json.load(sys.stdin)["
 SHELL_T=$(echo "$MADE" | python3 -c 'import json,sys; print(json.load(sys.stdin)["terminal"])')
 # The app matches script key bindings (the composer's Enter) only after it
 # has taken a key event with a pane focused: a lone Shift primes it.
-sleep 1; do_ pane.focus --terminal "$SHELL_T"; sleep 0.3; keys 56:shift
+until_ '"$APP" do pane.focus --terminal "$SHELL_T"' 5 || fail "pane.focus $SHELL_T"
+keys 56:shift
 
 # E2E_NO_FRAMES=1: minimize the private window, so nothing renders (as with a
 # locked screen): the frame checks must SKIP and the rest still pass.
@@ -131,7 +141,6 @@ ready() {
   expect connected "connected" 25
   expect '[ "$(phase)" = idle ]' "the agent is idle" 15
   until_ '[ "$(d "d[\"hostHidden\"]")" = true ]' 10 || note "the host's pane isn't hidden yet"
-  sleep 0.6
   cmd focus
   until_ '[ "$(d "d[\"composer\"][\"focused\"]")" = true ]' 5 || note "the composer didn't report focus"
 }
@@ -140,11 +149,10 @@ ready() {
 # Setup: whatever it took to send, the checks after it are about the prompt.
 send_text() {
   type_text "$1"; BYCMD_NEXT=
-  sleep 0.3
   keys enter
   until_ '[ "$(d "d[\"composer\"][\"text\"]")" = "" ]' 3 && return 0
   note "Enter didn't send \"$1\": again"
-  cmd focus; sleep 0.3; keys 56:shift enter
+  cmd focus; sleep 0.1; keys 56:shift enter
   until_ '[ "$(d "d[\"composer\"][\"text\"]")" = "" ]' 3 && return 0
   note "Enter dropped again: the send button's code (chat.click:send)"
   cmd click:send

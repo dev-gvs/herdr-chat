@@ -44,8 +44,10 @@ class FakeInput:
         self.buf = b""
         registry = self._new()
         self._req(1, 1, struct.pack("<I", registry))
+        cb = self._new()
+        self._req(1, 0, struct.pack("<I", cb))
         self.fake = None
-        for obj, op, data in self._events(0.3):
+        for obj, op, data in self._events(0.5):
             if obj == registry and op == 0 and self.fake is None:
                 name, n = struct.unpack("<II", data[:8])
                 iface = data[8:8 + n - 1].decode()
@@ -53,9 +55,15 @@ class FakeInput:
                 if iface == "org_kde_kwin_fake_input":
                     self.fake = self._new()
                     self._req(registry, 0, struct.pack("<I", name) + _wl_str(iface) + struct.pack("<II", min(ver, 4), self.fake))
+            elif obj == cb and op == 0:
+                break
         if self.fake is None:
             sys.exit("no org_kde_kwin_fake_input (is this the run's KWin?)")
         self._req(self.fake, REQ_AUTH, _wl_str("herdr-chat e2e") + _wl_str("test"))
+        self._sync(0.5)
+        warmup = float(os.environ.get("E2E_WL_WARMUP_MS", "30")) / 1000.0
+        if warmup > 0:
+            time.sleep(warmup)
 
     def _req(self, obj, op, payload=b""):
         self.s.sendall(struct.pack("<II", obj, ((8 + len(payload)) << 16) | op) + payload)
@@ -63,6 +71,13 @@ class FakeInput:
     def _new(self):
         self.next += 1
         return self.next - 1
+
+    def _sync(self, timeout=0.5):
+        cb = self._new()
+        self._req(1, 0, struct.pack("<I", cb))
+        for obj, op, _ in self._events(timeout):
+            if obj == cb and op == 0:
+                return
 
     def _events(self, timeout):
         self.s.settimeout(timeout)
@@ -96,13 +111,15 @@ class FakeInput:
 
     def close(self):
         # A sync round trip, so every request is handled before the socket closes.
-        self._req(1, 0, struct.pack("<I", self._new()))
-        list(self._events(0.2))
+        self._sync(0.5)
         self.s.close()
 
 
 def press_specs(specs):
     """keys.py's specs, already reduced to `<mac keycode>:<mods>`, as real key presses."""
+    default_hold = float(os.environ.get("E2E_KEY_HOLD_MS", "4"))
+    gap_s = float(os.environ.get("E2E_KEY_GAP_MS", "4")) / 1000.0
+    mod_gap_s = float(os.environ.get("E2E_MOD_GAP_MS", "4")) / 1000.0
     wl = FakeInput()
     for spec in specs:
         code, _, mods = spec.partition(":")
@@ -111,18 +128,22 @@ def press_specs(specs):
             sys.exit(f"no evdev code for macOS keycode {code}")
         tokens = list(filter(None, mods.split(",")))
         # `hold=<ms>`: the key stays down that long, so the client's key repeat runs.
-        hold = next((int(m[5:]) for m in tokens if m.startswith("hold=")), 30)
+        hold = next((int(m[5:]) for m in tokens if m.startswith("hold=")), default_hold)
         held = [MODS[m] for m in tokens if not m.startswith("hold=") and MODS[m] != key]
         for m in held:
             wl.key(m, True)
-            time.sleep(0.012)
+            if mod_gap_s > 0:
+                time.sleep(mod_gap_s)
         wl.key(key, True)
-        time.sleep(hold / 1000)
+        if hold > 0:
+            time.sleep(hold / 1000.0)
         wl.key(key, False)
         for m in reversed(held):
-            time.sleep(0.012)
+            if mod_gap_s > 0:
+                time.sleep(mod_gap_s)
             wl.key(m, False)
-        time.sleep(0.12)
+        if gap_s > 0:
+            time.sleep(gap_s)
     wl.close()
 
 
@@ -131,13 +152,14 @@ def pointer(x, y, action=None, dy=0):
     the maximized window's own (its top-left is 0,0)."""
     wl = FakeInput()
     wl.move(x, y)
-    time.sleep(0.03)
+    wl._sync()
+    time.sleep(0.008)
     if action == "wheel":
         # macOS scroll units: positive DY moves the content down; Wayland's positive axis scrolls down the page.
         wl.axis(0, -dy)
     elif action != "move":
         wl.button(LEFT, True)
-        time.sleep(0.05)
+        time.sleep(0.015)
         wl.button(LEFT, False)
     wl.close()
 
@@ -146,12 +168,13 @@ def drag(x1, y1, x2, y2, steps=12):
     """A press at X1,Y1, moved to X2,Y2 in STEPS, released there: a text selection."""
     wl = FakeInput()
     wl.move(x1, y1)
-    time.sleep(0.05)
+    wl._sync()
+    time.sleep(0.015)
     wl.button(LEFT, True)
-    time.sleep(0.05)
+    time.sleep(0.015)
     for i in range(1, steps + 1):
         wl.move(x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps)
-        time.sleep(0.02)
-    time.sleep(0.05)
+        time.sleep(0.008)
+    time.sleep(0.015)
     wl.button(LEFT, False)
     wl.close()

@@ -158,8 +158,7 @@ if want commands; then
   ready
   cmd "shortcut:model"
   expect '[ "$(d "d[\"picker\"][\"kind\"]")" = model ]' "the model picker on six accounts" 8
-  [ "$(d "len({i.split('/')[0] for i, t in zip(d['picker']['items'], d['picker']['types']) if t == 'model'} | {i.split(':')[2] for i in d['picker']['items'] if i.startswith('section:')}) == 6")" = true ] \
-    && ok "six accounts in Pi's tab: $(d "d['picker']['labels']")" || fail "accounts: $(d "d['picker']['items']")"
+  expect '[ "$(d "len({i.split(\"/\")[0] for i, t in zip(d[\"picker\"][\"items\"], d[\"picker\"][\"types\"]) if t == \"model\"} | {i.split(\":\")[2] for i in d[\"picker\"][\"items\"] if i.startswith(\"section:\")}) == 6")" = true ]' "six accounts in Pi's tab" 8
   I=$(d "d['picker']['items'].index('section:pi:claude-code-2') if 'section:pi:claude-code-2' in d['picker']['items'] else -1")
   [ "$I" -ge 0 ] && cmd "click:picker:$I" && sleep 0.3
   I=$(d "d['picker']['items'].index('claude-code-2/claude-opus-5-5')")

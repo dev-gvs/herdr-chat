@@ -247,7 +247,13 @@ export default class HerdrChat extends View {
     });
     if (!this.cwd) this.cwd = p.cwd ?? null;
     this.updater = new Updater({ sub: Boolean(this.sub), log: (m) => this.log(m) }); // a host older than the install (update.js)
-    cx.spawn(async (cx) => { await this.updater.load(); this.debug.mark(); cx.notify(); });
+    cx.spawn(async (cx) => {
+      const cfg = await readConfig();
+      if (cfg.sweepMs) this.sweepMs = cfg.sweepMs;
+      await this.updater.load();
+      this.debug.mark();
+      cx.notify();
+    });
     this.conn.start(cx);
     this.commands(cx);
     // Data, not animation: where the host pane is, a TUI that finished, a
@@ -580,7 +586,7 @@ export default class HerdrChat extends View {
       }
     }
     if (this.svgWanted?.size) this.loadSizes(cx);
-    if (Date.now() - (this.sweptAt ?? 0) > 30000) this.sweepOrphans(cx);
+    if (Date.now() - (this.sweptAt ?? 0) > (this.sweepMs ?? 30000)) this.sweepOrphans(cx);
     // Elapsed seconds (thinking, the activity line) while Pi works: data, once a second.
     const sec = Math.floor(Date.now() / 1000);
     if ((this.store.working() || this.store.state.dialog) && sec !== this.lastSec) { this.lastSec = sec; changed = true; }
@@ -3297,7 +3303,8 @@ export default class HerdrChat extends View {
   // The banner's Return to chat: a TUI still running is closed first, after a confirm.
   returnToChat(cx) {
     const term = this.store.state.handoff?.terminal ?? this.handoff?.terminal ?? null;
-    const live = term && terminals().some((t) => t.address === term && t.state === "live");
+    const found = term ? terminals().find((t) => t.address === term) : null;
+    const live = Boolean(term && (!found || found.state === "live"));
     if (live) {
       this.confirmClose = Date.now();
       this.debug.mark();
@@ -3310,7 +3317,10 @@ export default class HerdrChat extends View {
   closeTui(cx) {
     const term = this.store.state.handoff?.terminal ?? this.handoff?.terminal ?? null;
     this.confirmClose = null;
-    if (term) run("terminal.kill", { terminal: term });
+    if (term) {
+      if (terminals().some((t) => t.address === term && t.state === "live")) run("terminal.kill", { terminal: term });
+      else cx.spawn(async () => { try { await hc(["kill", term]); } catch {} });
+    }
     if (this.handoff?.overlay) closeOverlay(this.handoff.overlay);
     this.log(`return to chat${term ? `: closed ${term}` : ""}`);
     this.handoff = null;
