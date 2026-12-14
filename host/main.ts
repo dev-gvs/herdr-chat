@@ -31,8 +31,9 @@ const USAGE = `herdr-chat-host serve   --chat <id> --cwd <dir> --state-dir <dir>
   (--model: the model a new chat starts on (no session yet), or with --after-pid the TUI's; a restart of a chat with a session ignores it)
   (--app-home: the Herdr app's home, whose app it asks to close its hidden pane once its chat's pane is gone; default $HERDR_APP_HOME, else ~/.config/herdr-app)
   (--provider defaults to the chat's registered provider, else pi; --pi <cmd> or HERDR_CHAT_PI picks the pi binary)
-herdr-chat-host run     [--provider pi|claude|codex|agy] [--session <file>] [--cwd <dir>] [-- <agent args>]
-  (a sub-agent chat, for \`hc run\`: a fresh chat id, the app's state dir and the chat mod's config.json, labels its own terminal)
+herdr-chat-host run     [--provider pi|claude|codex|agy] [--model <provider/id>] [--thinking <level>] [--session <file>] [--cwd <dir>] [-- <agent args>]
+  (a sub-agent chat, for \`hc run\`: a fresh chat id, the app's state dir and the chat mod's config.json, labels its own terminal;
+   --model and --thinking: what the new chat starts on, e.g. --model antigravity/gemini-4-neon --thinking high)
 herdr-chat-host models  --provider <id> --cwd <dir> --state-dir <dir> [--app-home <dir>] [--<provider> <cmd>] [-- <agent args>]
   (the agent's model catalog: starts it on a new session, lists its models, stops it; writes <state-dir>/models/<id>.json
    and prints it as JSON {v, provider, name, models, at, error}; exit 2 when the agent couldn't list them)
@@ -345,6 +346,10 @@ async function withClient<T>(a: Args, fn: (c: ChatClient) => Promise<T>): Promis
 
 async function main(): Promise<void> {
   const a = parseArgs(process.argv.slice(2));
+  if (a.flags.has("help") || a.rest.includes("-h")) {
+    process.stdout.write(USAGE + "\n");
+    return;
+  }
   switch (a.cmd) {
     case "serve":
       return serve(a);

@@ -9,6 +9,8 @@ export const CHAT_INSTRUCTIONS =
   "![description](/absolute/path/to/image.png) or an http(s) URL (PNG, JPEG, GIF, WebP, BMP or SVG). Video and audio are not shown.\n\n" +
   "To start a Pi, Claude Code, Codex or Antigravity sub-agent, run `hc run --bg --name <name> pi-chat \"<task>\"` " +
   "(or `claude-chat`, `codex-chat`, `agy-chat`), so the person can open it as a chat. " +
+  "To pick its model and effort, run the template's command (`hc templates` lists it) with `--model <provider/id> --thinking <level>`, " +
+  "then send the task: `hc run --bg --name <name> -- <command> --model antigravity/gemini-4-neon --thinking high`, then `hc send <name> \"<task>\"`. " +
   "Use `hc run --bg --name <name> -- pi` (or `-- claude`, `-- codex`, `-- agy`) only when you need its terminal UI. " +
   "Everything else is the same: `hc send`, `hc wait`, `hc read` and `hc kill` by name.";
 

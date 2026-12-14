@@ -54,6 +54,12 @@ export function planSubagent(o: { args: Args; env: NodeJS.ProcessEnv; cwd: strin
   const flags = new Map<string, string[]>([["chat", [o.chat]], ["cwd", [cwd]], ["state-dir", [stateDir]], ["provider", [provider]]]);
   const session = a.flags.get("session")?.[0];
   if (session) flags.set("session", [resolve(o.cwd, session)]);
+  // A template's task can't carry flags, so a caller that picks the model runs the command itself.
+  for (const k of ["model", "thinking"]) {
+    const v = a.flags.get(k)?.[0];
+    if (v === "true") throw new Error(`--${k} needs a value`);
+    if (v) flags.set(k, [v]);
+  }
   // The agent's command: the caller's --<provider>, else the config's (host/settings.ts).
   const settings = config.agent(provider);
   const agent = a.flags.get(provider)?.[0] ?? settings.command;

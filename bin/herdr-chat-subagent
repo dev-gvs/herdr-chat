@@ -1,6 +1,6 @@
 #!/bin/sh
 # herdr-chat-subagent: a chat host as a sub-agent, for `hc run` (herdr-chat-host run).
-#   hc run --bg --name review herdr-chat-subagent --provider pi -- --model <m>
+#   hc run --bg --name review -- herdr-chat-subagent --provider agy --model antigravity/gemini-4-neon --thinking high
 # Node: $HERDR_CHAT_NODE, else the chat mod's config.json "node", else node on PATH.
 self="$0"
 while [ -L "$self" ]; do

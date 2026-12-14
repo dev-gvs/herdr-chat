@@ -44,7 +44,9 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
 - **Continue as chat** - right-click a running Pi, Claude Code, Codex or
   Antigravity terminal → **Continue as chat**: the chat takes over its session.
 - **Sub-agent chats** - your agents start their helpers as chats. Click a
-  helper's row in the agents list to read along or type to it.
+  helper's row in the agents list to read along or type to it. To start one
+  on a given model and effort, run its template's command (`hc templates`)
+  with `--model <provider/id> --thinking <level>`, then `hc send` it the task.
 - **A normal Herdr agent** - each chat has a status in the agents list and
   tab bar, `hc send` reaches it and `hc read` prints its transcript.
 
