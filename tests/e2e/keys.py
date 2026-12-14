@@ -36,31 +36,32 @@ def specs(argv):
             yield spec
 
 
-if sys.platform.startswith("linux"):
-    sys.dont_write_bytecode = True  # no __pycache__ in the checkout
-    import wlinput
+if __name__ == "__main__":
+    if sys.platform.startswith("linux"):
+        sys.dont_write_bytecode = True  # no __pycache__ in the checkout
+        import wlinput
 
-    wlinput.press_specs(list(specs(sys.argv[2:])))
-    sys.exit(0)
+        wlinput.press_specs(list(specs(sys.argv[2:])))
+        sys.exit(0)
 
-import Quartz
+    import Quartz
 
-FLAGS = {
-    "cmd": Quartz.kCGEventFlagMaskCommand,
-    "shift": Quartz.kCGEventFlagMaskShift,
-    "ctrl": Quartz.kCGEventFlagMaskControl,
-    "alt": Quartz.kCGEventFlagMaskAlternate,
-}
+    FLAGS = {
+        "cmd": Quartz.kCGEventFlagMaskCommand,
+        "shift": Quartz.kCGEventFlagMaskShift,
+        "ctrl": Quartz.kCGEventFlagMaskControl,
+        "alt": Quartz.kCGEventFlagMaskAlternate,
+    }
 
-pid = int(sys.argv[1])
-for spec in specs(sys.argv[2:]):
-    code, _, mods = spec.partition(":")
-    flags = 0
-    for mod in filter(None, mods.split(",")):
-        flags |= FLAGS[mod]
-    for down in (True, False):
-        event = Quartz.CGEventCreateKeyboardEvent(None, int(code), down)
-        Quartz.CGEventSetFlags(event, flags)
-        Quartz.CGEventPostToPid(pid, event)
-        time.sleep(0.03)
-    time.sleep(0.12)
+    pid = int(sys.argv[1])
+    for spec in specs(sys.argv[2:]):
+        code, _, mods = spec.partition(":")
+        flags = 0
+        for mod in filter(None, mods.split(",")):
+            flags |= FLAGS[mod]
+        for down in (True, False):
+            event = Quartz.CGEventCreateKeyboardEvent(None, int(code), down)
+            Quartz.CGEventSetFlags(event, flags)
+            Quartz.CGEventPostToPid(pid, event)
+            time.sleep(0.03)
+        time.sleep(0.12)

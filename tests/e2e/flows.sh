@@ -106,8 +106,7 @@ if want commands; then
   # backends, each its models or a heading (modelpicker.js).
   [ "$(d "d['picker']['scopeLabels'][0] == 'Favorites' and d['picker']['tab'] == 'pi'")" = true ] \
     && ok "the rail: Favorites first, Pi's tab open: $(d "d['picker']['scopeLabels']")" || fail "rail: $(d "d['picker']['scopeLabels']"), tab $(d "d['picker']['tab']")"
-  [ "$(d "len({i.split('/')[0] for i, t in zip(d['picker']['items'], d['picker']['types']) if t == 'model'} | {i.split(':')[2] for i in d['picker']['items'] if i.startswith('section:')}) > 1")" = true ] \
-    && ok "Pi's tab lists every account" || fail "Pi's tab: $(d 'd["picker"]["items"]')"
+  expect '[ "$(d "len({i.split(\"/\")[0] for i, t in zip(d[\"picker\"][\"items\"], d[\"picker\"][\"types\"]) if t == \"model\"} | {i.split(\":\")[2] for i in d[\"picker\"][\"items\"] if i.startswith(\"section:\")}) > 1")" = true ]' "Pi's tab lists every account" 8
   shot commands-2a-model-tabs 0.3
   FIRST=$(d 'd["model"]')
   sleep 0.3

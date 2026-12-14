@@ -126,6 +126,7 @@ EXTRA_PIDS=""   # helper processes a script starts (mock hosts, servers): killed
 cleanup() {
   set +e
   stop_pump
+  if [ -n "${HELPER_PID:-}" ]; then kill "$HELPER_PID" 2>/dev/null; HELPER_PID= HELPER_R= HELPER_W=; fi
   python3 - "$APP_PID" "$BASE" "$STATE" "${WL:-}" "${WAYLAND_DISPLAY:-}" "${XDG_RUNTIME_DIR:-}" "$EXTRA_PIDS" <<'PY'
 import os, signal, subprocess, sys, time
 app_pid, base, state, wl, wl_disp, xdg_rt, extra = sys.argv[1:8]
@@ -268,7 +269,13 @@ fail() {
   exit 1
 }
 passed() { if [ "$SKIPS" -gt 0 ]; then step "all passed: $PASSES checks, $SKIPS skipped ($BYCMD by command)"; else step "all passed: $PASSES checks"; fi; }
-do_() { "$APP" do "$@" >>"$LOG" 2>&1 || fail "herdr-app do $*"; }
+do_() {
+  if [ -n "${HELPER_W:-}" ] && [[ "$*" != *$'\n'* ]] && [[ "$*" != *$'\t'* ]]; then
+    helper_call app_do "$@" >>"$LOG" 2>&1 || fail "herdr-app do $*"
+  else
+    "$APP" do "$@" >>"$LOG" 2>&1 || fail "herdr-app do $*"
+  fi
+}
 # Poll a condition (a shell snippet) for up to $2 seconds (default 10).
 until_() {
   local deadline=$((SECONDS + ${2:-10})) n=0
@@ -454,11 +461,45 @@ EOF
   fi
   mkdir -p "$STATE/debug" && touch "$STATE/debug/enabled"
 }
+# Persistent Python helper (coproc): zero-fork dbg/reg/keys/pointer/herdr-app.sock calls.
+HELPER_R= HELPER_W= HELPER_PID=
+start_helper() {
+  [ -n "${E2E_HELPER:-}" ] || return 0
+  coproc E2E_H { python3 -B -u "$E2E/e2e_helper.py" "$HERDR_APP_HOME" "$STATE" "${KWIN:-0}"; }
+  HELPER_R="${E2E_H[0]}" HELPER_W="${E2E_H[1]}" HELPER_PID="$E2E_H_PID"
+  helper_call ping >/dev/null || { HELPER_R= HELPER_W= HELPER_PID=; }
+}
+helper_call() {
+  local IFS=$'\t' hdr n i=0 line
+  printf '%s\n' "$*" >&"$HELPER_W" 2>/dev/null || return 1
+  IFS= read -r hdr <&"$HELPER_R" || return 1
+  case "$hdr" in
+    "OK "*) n="${hdr#OK }" ;;
+    *) return 1 ;;
+  esac
+  while [ "$i" -lt "$n" ]; do
+    IFS= read -r line <&"$HELPER_R" || return 1
+    printf '%s\n' "$line"
+    i=$((i + 1))
+  done
+}
 # The mod's debug dump of a chat (written after each render batch): a python
 # expression over `d`, e.g. dbg c-1234abcd 'd["connection"]'.
-dbg() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); v=eval(sys.argv[2]); print(v if isinstance(v,str) else json.dumps(v))' "$STATE/debug/$1.json" "$2" 2>/dev/null; }
+dbg() {
+  if [ -n "${HELPER_W:-}" ] && [[ "$2" != *$'\n'* ]] && [[ "$2" != *$'\t'* ]]; then
+    helper_call dbg "$1" "$2" 2>/dev/null
+  else
+    python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); v=eval(sys.argv[2]); print(v if isinstance(v,str) else json.dumps(v))' "$STATE/debug/$1.json" "$2" 2>/dev/null
+  fi
+}
 # The chat registry entry: reg c-1234abcd port
-reg() { python3 -c 'import json,sys; v=json.load(open(sys.argv[1])).get(sys.argv[2]); print("" if v is None else v)' "$STATE/chats/$1.json" "$2" 2>/dev/null; }
+reg() {
+  if [ -n "${HELPER_W:-}" ]; then
+    helper_call reg "$1" "$2" 2>/dev/null
+  else
+    python3 -c 'import json,sys; v=json.load(open(sys.argv[1])).get(sys.argv[2]); print("" if v is None else v)' "$STATE/chats/$1.json" "$2" 2>/dev/null
+  fi
+}
 # The host's view of a chat (herdr-chat-host inspect), as JSON.
 inspect_chat() { "$REPO/bin/herdr-chat-host" inspect --chat "$1" --state-dir "$STATE" "${@:2}"; }
 
@@ -513,6 +554,7 @@ step "private app + core (HERDR_APP_HOME=$HERDR_APP_HOME, HC_SESSION=$HC_SESSION
   elif [ -n "$KWIN" ]; then echo "Linux: $(. /etc/os-release; echo "$PRETTY_NAME") (headless KWin at $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY)"
   else echo "Linux: $(. /etc/os-release; echo "$PRETTY_NAME") (test box, display $DISPLAY)"; fi; } | tee -a "$LOG"
 [ -z "$KWIN" ] || start_kwin
+start_helper
 [ -n "${E2E_NO_INSTALL:-}" ] || install_mods "${E2E_CONFIG:-}"
 hc server start >>"$LOG" 2>&1
 : >"$BASE/app.log"

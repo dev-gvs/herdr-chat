@@ -21,11 +21,11 @@ if [ "$OS" = Darwin ]; then
 elif [ -n "${KWIN:-}" ]; then
   PK=ctrl
   # wlinput.py: org_kde_kwin_fake_input in the run's KWin, where the maximized window's points are screen points.
-  keys() { python3 -B "$E2E/keys.py" 0 "$@"; }
-  click() { python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import wlinput; wlinput.pointer(float(sys.argv[2]), float(sys.argv[3]))' "$E2E" "$1" "$2"; }
-  wheel() { python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import wlinput; wlinput.pointer(float(sys.argv[2]), float(sys.argv[3]), "wheel", float(sys.argv[4]))' "$E2E" "${1%%:*}" "$2" "$3"; }
-  hover() { python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import wlinput; wlinput.pointer(float(sys.argv[2]), float(sys.argv[3]), "move")' "$E2E" "$1" "$2"; }
-  drag() { python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import wlinput; wlinput.drag(*map(float, sys.argv[2:6]))' "$E2E" "$1" "$2" "$3" "$4"; }
+  keys() { if [ -n "${HELPER_W:-}" ] && [[ "$*" != *$'\n'* ]] && [[ "$*" != *$'\t'* ]]; then helper_call keys "$@" >/dev/null; else python3 -B "$E2E/keys.py" 0 "$@"; fi; }
+  click() { if [ -n "${HELPER_W:-}" ]; then helper_call pointer "$1" "$2" "" 0 >/dev/null; else python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import wlinput; wlinput.pointer(float(sys.argv[2]), float(sys.argv[3]))' "$E2E" "$1" "$2"; fi; }
+  wheel() { if [ -n "${HELPER_W:-}" ]; then helper_call pointer "${1%%:*}" "$2" wheel "$3" >/dev/null; else python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import wlinput; wlinput.pointer(float(sys.argv[2]), float(sys.argv[3]), "wheel", float(sys.argv[4]))' "$E2E" "${1%%:*}" "$2" "$3"; fi; }
+  hover() { if [ -n "${HELPER_W:-}" ]; then helper_call pointer "$1" "$2" move 0 >/dev/null; else python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import wlinput; wlinput.pointer(float(sys.argv[2]), float(sys.argv[3]), "move")' "$E2E" "$1" "$2"; fi; }
+  drag() { if [ -n "${HELPER_W:-}" ]; then helper_call drag "$1" "$2" "$3" "$4" >/dev/null; else python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import wlinput; wlinput.drag(*map(float, sys.argv[2:6]))' "$E2E" "$1" "$2" "$3" "$4"; fi; }
 else
   PK=ctrl
   keys() { python3 "$E2E/x11input.py" spec "$@"; }

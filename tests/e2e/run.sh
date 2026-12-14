@@ -27,6 +27,7 @@ if [ -n "${E2E_FAST:-}" ]; then
   export E2E_FAKE_SPEED="${E2E_FAKE_SPEED:-8}"
   export E2E_CLAUDE_POLL_MS="${E2E_CLAUDE_POLL_MS:-30}"
   export E2E_SWEEP_MS="${E2E_SWEEP_MS:-2500}"
+  export E2E_HELPER="${E2E_HELPER:-1}"
 fi
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 FAKE="$REPO/tests/fake-pi"
