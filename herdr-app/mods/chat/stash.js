@@ -9,7 +9,7 @@
 // - Images are kept by path: one deleted since comes back as a chip of a missing file, as a dropped one would.
 
 import { div } from "gpui-kit";
-import { h_flex, v_flex, Popover } from "gpui-base";
+import { h_flex, v_flex, Popover, ScrollHandle } from "gpui-base";
 import { icon, relTime } from "./util.js";
 import { parseSent, partText } from "./quote.js";
 
@@ -39,8 +39,11 @@ export function snippet(entry) {
 }
 
 export class Stash {
-  constructor(view) {
+  constructor(view, focus) {
+    this.focus = focus;
     this.v = view;
+    this.scroll = ScrollHandle.new();
+    this.index = 0;
     this.open = false;
   }
 
@@ -83,7 +86,7 @@ export class Stash {
     const have = new Set(c.chips.map((x) => x.path));
     for (const img of entry.images ?? []) if (!have.has(img.path)) c.addChip(img.path, { size: img.size });
     save(list.filter((x) => x.id !== id));
-    if (list.length <= 1) this.open = false;
+    this.open = false;
     c.focus();
     v.debug.mark();
     cx.notify();
@@ -92,13 +95,31 @@ export class Stash {
   remove(id, cx) {
     const list = this.entries().filter((x) => x.id !== id);
     save(list);
-    if (!list.length) this.open = false;
+    if (!list.length) return this.setOpen(false, cx);
+    this.index = Math.min(this.index, list.length - 1);
+    this.scroll.scroll_to_item(this.index);
     this.v.debug.mark();
     cx.notify();
   }
 
   setOpen(on, cx) {
     this.open = on;
+    this.index = 0;
+    if (on) {
+      this.scroll.scroll_to_item(0);
+    }
+    this.v.debug.mark();
+    cx.notify();
+  }
+
+  navigate(action, cx) {
+    const list = this.entries();
+    if (!list.length || action === "escape") return this.setOpen(false, cx);
+    const current = Math.min(this.index, list.length - 1);
+    if (action === "enter") return this.restore(list[current].id, cx);
+    if (action === "delete") return this.remove(list[current].id, cx);
+    this.index = (current + (action === "up" ? -1 : 1) + list.length) % list.length;
+    this.scroll.scroll_to_item(this.index);
     this.v.debug.mark();
     cx.notify();
   }
@@ -112,7 +133,7 @@ export class Stash {
       .when(this.open, (e) => e.bg(t.hover))
       .tooltip(`${list.length} stashed prompt${list.length === 1 ? "" : "s"}`)
       .child(icon("bookmark", 12.5)).child(String(list.length));
-    return Popover.new("stash").anchor("bottom_left").open(this.open)
+    return Popover.new("stash").track_focus(this.focus).anchor("bottom_left").open(this.open)
       .on_open_change((on, cx) => this.setOpen(on, cx))
       .trigger(chip)
       .content(this.menu(t, list));
@@ -120,7 +141,14 @@ export class Stash {
 
   menu(t, list) {
     const now = Date.now();
-    const rows = list.map((x) => h_flex().id(`stash-${x.id}`).min_h(30).px(8).py(4).gap(10).items_center().rounded(7).cursor_pointer()
+    const rows = list.map((x, i) => h_flex().id(`stash-${x.id}`).flex_none().h(44).border_1().border_color(i === this.index ? t.accent : t.popover)
+      .when(i === this.index, e => e.bg(t.hover))
+      .on_mouse_move((_e, cx) => {
+        if (i === this.index) return;
+        this.index = i;
+        this.v.debug.mark();
+        cx.notify();
+      }).px(8).py(4).gap(10).items_center().rounded(7).cursor_pointer()
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.restore(x.id, cx))
       .child(v_flex().flex_1().min_w(0)
         .child(div().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(snippet(x)))
@@ -131,14 +159,19 @@ export class Stash {
         .hover((s) => s.text_color(t.foreground).bg(t.raised)).tooltip("Delete")
         .on_click((_e, cx) => { cx.stop_propagation(); this.remove(x.id, cx); })
         .child(icon("x", 12))));
-    return v_flex().w(360).max_h(360).p(4).gap(1).rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_md().overflow_hidden()
+    return v_flex().id("stash-list").track_focus(this.focus).key_context("HerdrChatStash")
+      .on_action("herdrchat_stash_up", (_e, cx) => this.navigate("up", cx))
+      .on_action("herdrchat_stash_down", (_e, cx) => this.navigate("down", cx))
+      .on_action("herdrchat_stash_restore", (_e, cx) => this.navigate("enter", cx))
+      .on_action("herdrchat_stash_delete", (_e, cx) => this.navigate("delete", cx))
+      .w(360).max_h(360).p(4).gap(1).rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_md().overflow_hidden()
       .child(h_flex().px(8).pt(4).pb(2).text_size(11).text_color(t.dim)
-        .child(div().flex_1().child("Stashed prompts")).child(div().child("Click to put back")))
-      .children(rows);
+        .child(div().flex_1().child("Stashed prompts")).child(div().child("Enter to put back · Ctrl+Backspace to delete")))
+      .child(v_flex().id("stash-scroll").max_h(315).overflow_y_scroll().track_scroll(this.scroll).gap(1).children(rows));
   }
 
   dump() {
-    return { open: this.open, entries: this.entries().map((x) => ({ id: x.id, snippet: snippet(x), images: x.images?.length ?? 0 })) };
+    return { open: this.open, index: this.index, entries: this.entries().map((x) => ({ id: x.id, snippet: snippet(x), images: x.images?.length ?? 0 })) };
   }
 }
 

@@ -324,3 +324,24 @@ if want selectionscroll; then
   expect '[ "$(d "d[\"selection\"][\"shown\"]")" = true ]' "toolbar returns with selection" 4
   check_copy "after a full scroll away and back"
 fi
+
+if want stash-scroll; then
+  step "Reach older stashes by keyboard"
+  CHAT=$(open_chat_p stash-scroll claude selection)
+  ready
+  hover 350 620
+  for i in {1..12}; do cmd "type:draft $i"; cmd shortcut:stash; done
+  cmd shortcut:stash
+  expect '[ "$(d "d[\"stash\"][\"open\"]")" = true ]' "stash menu opens" 5
+  keys up
+  expect '[ "$(d "d[\"stash\"][\"index\"]")" = 11 ]' "Up wraps to the oldest draft" 5
+  shot stash-oldest 0.3
+  keys 51:ctrl
+  expect '[ "$(d "len(d[\"stash\"][\"entries\"])")" = 11 ]' "delete the last row" 5
+  keys esc
+  expect '[ "$(d "d[\"stash\"][\"open\"]")" = false ]' "Escape dismisses" 5
+  cmd shortcut:stash
+  sleep 0.3
+  keys down enter
+  expect '[ "$(d "d[\"composer\"][\"text\"]")" = "draft 11" ]' "Enter restores the selected draft" 5
+fi

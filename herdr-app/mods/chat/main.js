@@ -143,7 +143,7 @@ export default class HerdrChat extends View {
     });
     this.selection = new SelectionBar(this);
     this.minimap = new Minimap(this, cx.focus_handle());
-    this.stash = new Stash(this);
+    this.stash = new Stash(this, cx.focus_handle());
     this.isFork = Boolean(p.fork);
     this.sideOf = !this.sub && typeof p.sideOf === "string" ? p.sideOf : null; // the chat this side chat came from
     this.media = new MediaMenu({ say: (text, cx) => this.flash(text, cx), retry: (id, cx) => this.retryMedia(id, cx) });
