@@ -252,8 +252,7 @@ function skillPill(it, s, i, c) {
 const REPORT_LINES = 10;
 // A message that quotes or replies to answers (quote.js): the reply's card,
 // then its text with each quote's card where its chip was.
-function quotedBody(it, sent, marks, c) {
-  const w = Math.round(c.colW * 0.85) - 2 * SPACE.bubble.x;
+export function quotedBody(it, sent, marks, c, w = Math.round(c.colW * 0.85) - 2 * SPACE.bubble.x) {
   const kids = [];
   if (sent.reply) kids.push(quoteCard(`reply-card-${it.id}`, sent.reply, c.t, c.goTo, w));
   sent.parts.forEach((p, i) => {

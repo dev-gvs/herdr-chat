@@ -137,6 +137,7 @@ export type Queue = {
   steeringIds?: (string | null)[]; followUpIds?: (string | null)[];
   steeringRemovable?: boolean[]; followUpRemovable?: boolean[];
   heldIds?: string[]; editing?: string;
+  attachments?: Record<string, string[]>;
   steeringFrom?: (string | null)[]; followUpFrom?: (string | null)[];
 };
 
@@ -946,6 +947,11 @@ export class Chat {
       steering, followUp, steeringIds, followUpIds,
       steeringRemovable: steeringIds.map((id) => this.removable(id)), followUpRemovable: followUpIds.map((id) => this.removable(id)),
     };
+    for (const id of [...steeringIds, ...followUpIds]) {
+      if (!id) continue;
+      const paths = this.unconfirmed.get(id)?.images ?? this.held.find(h => h.id === id)?.images;
+      if (paths?.length) (q.attachments ??= {})[id] = paths;
+    }
     if (this.held.length) q.heldIds = this.held.map(h => h.id);
     const editing = this.held.find(h => h.editing);
     if (editing) q.editing = editing.id;

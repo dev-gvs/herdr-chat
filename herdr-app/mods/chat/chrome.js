@@ -6,8 +6,9 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, Popup } from "gpui-base";
-import { MOD, alpha, icon, modelIcon, providerIcon, spans, spansText, unwrapHc } from "./util.js";
-import { planProgress, planSteps } from "./cards.js";
+import { MOD, alpha, icon, modelIcon, providerIcon, spans, spansText, unwrapHc, thumbnail, fileChip } from "./util.js";
+import { parseSent, partText } from "./quote.js";
+import { planProgress, planSteps, quotedBody } from "./cards.js";
 import { limitsChip } from "./limits.js";
 import { levelLabel } from "./modelpicker.js";
 
@@ -208,7 +209,21 @@ export function queueLabels(s) {
     ...s.queue.followUp.map((x, i) => label("Follow-up", x, s.queue.followUpFrom?.[i]))];
 }
 
-export function queueChips(v, s, t) {
+const RTL = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+
+function queuedText(text, width) {
+  const el = div().max_w(width);
+  if (!RTL.test(text)) return el.child(text);
+  const prose = text.replace(/(`{1,3}|~~~)[\s\S]*?(?:\1|$)|https?:\/\/\S+/gi, " ");
+  const words = s => s.split(/[\s\u200b–—]+/).map(w => w.match(/\p{L}/u)?.[0]).filter(Boolean).map(l => RTL.test(l) ? 1 : -1);
+  const vote = scores => Math.sign(scores.reduce((a, b) => a + b, 0));
+  const sentences = prose.split(/[.!?؟．！？]\s+|\n+/).map(words).map(w => vote(w) || w[0] || 0);
+  const all = words(prose);
+  const rtl = (vote(sentences) || vote(all) || all[0]) === 1;
+  return rtl ? el.text_right().child(text.split("\n").map(line => "\u2067" + line + "\u2069").join("\n")) : el.child(text);
+}
+
+export function queueChips(v, s, t, c) {
   const q = s.queue ?? {};
   const lane = (kind, texts, ids, removable, from) => (texts ?? []).map((text, i) => ({
     kind, text, id: ids?.[i], can: Boolean(ids?.[i] && removable?.[i]), from: from?.[i],
@@ -227,17 +242,37 @@ export function queueChips(v, s, t) {
       const env = unwrapHc(text);
       const who = from ?? env.from;
       const label = who ? "Report from " + who : steer ? "Steer" : "Follow-up";
-      const body = (env.from ? env.text : text).split("\n<assistant_citations>")[0].trim() || "Attachment";
+      const sent = parseSent(env.from ? env.text : text);
+      const body = sent.parts.map(partText).join("");
+      const width = Math.max(80, v.colW() * 0.8);
+      const files = q.attachments?.[id] ?? [];
+      const expanded = !who || v.expanded.has(key);
+      const summary = body.split(/\r?\n/).find(line => line.trim()) ?? "";
+      const previews = !expanded ? [] : files.map((path, j) => {
+        const name = path.split(/[\\/]/).pop();
+        const thumb = /\.pdf$/i.test(path) ? null : thumbnail(key + "-thumb-" + j, { path }, 32, 32, {
+          ...c, enlarge: (p, size, cx) => { cx.stop_propagation(); c.enlarge(p, size, cx); },
+        });
+        return thumb ?? fileChip(key + "-file-" + j, name, t);
+      });
       const action = (op, tip, glyph, title = "") => h_flex().id(key + "-" + op).h(20).px(4).rounded(5).gap(4)
         .items_center().cursor_pointer().hover(st => st.bg(t.hover).text_color(t.foreground)).tooltip(tip)
         .on_click((_e, cx) => { cx.stop_propagation(); v.queueRow(op, id, cx); })
         .child(icon(glyph, 12)).when(Boolean(title), el => el.child(title));
-      const bubble = div().id(key + "-body").max_w(Math.max(80, v.colW() * 0.8)).rounded(16).border_1()
+      const bubble = v_flex().id(key + "-body").max_w(width).gap(8).rounded(16).border_1()
         .border_color(editing ? alpha(t.accent, 0.6) : alpha(t.muted, 0.4)).px(12).py(8)
         .text_size(14).line_height("20px").text_color(editing ? t.foreground : t.muted)
         .when(can && !editing, e => e.cursor_pointer().tooltip("Edit queued message")
           .on_click((_e, cx) => v.queueRow("edit", id, cx)))
-        .child(div().truncate().child(body.replace(/\s+/g, " ")));
+        .when(Boolean(who), e => e.child(h_flex().id(key + "-fold").items_center().gap(6).cursor_pointer()
+          .on_click((_e, cx) => { cx.stop_propagation(); c.toggle(key, cx); })
+          .child(icon("messages-square", 13)).child(div().font_medium().child(who))
+          .child(div().flex_1().min_w(0).truncate().child(summary)).child(icon(expanded ? "chevron-up" : "chevron-down", 12))))
+        .when(expanded && files.length > 0, e => e.child(h_flex().flex_wrap().gap(4).children(previews)))
+        .when(expanded && Boolean(body || sent.reply || !files.length), e => e.child(
+          sent.reply || sent.parts.some(p => typeof p !== "string")
+            ? quotedBody({ id: key }, sent, null, c, width - 26)
+            : queuedText(body || "Attachment", width - 26)));
       if (bubble.border_dashed) bubble.border_dashed();
       const controls = h_flex().gap(2).pr(4).items_center().text_size(12).text_color(t.dim);
       if (editing) {

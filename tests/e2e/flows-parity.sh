@@ -345,3 +345,21 @@ if want stash-scroll; then
   keys down enter
   expect '[ "$(d "d[\"composer\"][\"text\"]")" = "draft 11" ]' "Enter restores the selected draft" 5
 fi
+
+if want queue-preview; then
+  CHAT=$(open_chat_p queue-preview claude t3fixes)
+  ready
+  send_text "build it"
+  expect '[ "$(phase)" = working ]' "working" 8
+  cmd "drop:$E2E/../../herdr-app/preview.png"
+  expect '[ "$(d "len(d[\"composer\"][\"chips\"])")" = 1 ]' "image attached"
+  cmd $'type:review this\n    keep the indentation'
+  cmd shortcut:followUp
+  expect '[ "$(d "len(d[\"queue\"][\"attachments\"])")" = 1 ]' "queued image" 5
+  expect '[ "$(d "any(box[-2:] == [32,32] for boxes in d[\"thumbsSeen\"].values() for box in boxes)")" = true ]' "32px queued thumbnail" 5
+  cmd "type:تحقق من الملفات قبل تشغيل الاختبار"
+  cmd shortcut:followUp
+  expect '[ "$(d "len(d[\"queue\"][\"followUp\"])")" = 2 ]' "second preview with right-to-left text" 5
+  shot queue-preview 0.3
+  cmd click:stop
+fi
