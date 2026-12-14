@@ -136,6 +136,7 @@ export type Queue = {
   steering: string[]; followUp: string[];
   steeringIds?: (string | null)[]; followUpIds?: (string | null)[];
   steeringRemovable?: boolean[]; followUpRemovable?: boolean[];
+  freshIds?: string[];
   heldIds?: string[]; editing?: string;
   attachments?: Record<string, string[]>;
   steeringFrom?: (string | null)[]; followUpFrom?: (string | null)[];
@@ -180,7 +181,7 @@ export type ChatOptions = {
   startThinking?: string | null;
   /** Model catalog scope from the agent's `envCommand`, or null for the unscoped catalog file. */
   catalogScope?: string | null;
-  /** switch_agent moved the chat to `provider`: the registry names it and each agent's session. */
+  onFreshSession?: () => void;
   onSwitchAgent?: (provider: string) => void;
   onSessionFile?: (file: string | null) => void;
   onVersion?: (v: string | null) => void;
@@ -194,7 +195,7 @@ export type ChatOptions = {
  */
 type Sent = { source: UserSource; from?: string; item?: string; text: string; images: string[] };
 /** A follow-up the host holds until the run settles. */
-type Held = { editing?: boolean; id: string; text: string; images: string[]; from?: string };
+type Held = { freshSession?: boolean; editing?: boolean; id: string; text: string; images: string[]; from?: string };
 const NO_QUEUE: EventOf<"queue_changed"> = { type: "queue_changed", steering: [], followUp: [] };
 /** Unconfirmed messages kept: one whose echo never comes (aborted before its turn started) is dropped after this many newer ones. */
 const MAX_UNCONFIRMED = 100;
@@ -701,7 +702,7 @@ export class Chat {
     const own = t.items.slice(cut);
     const head = d.segments.flatMap((s) => structuredClone(s.items));
     const first = own.find((i): i is Item & { kind: "user" } => i.kind === "user" && !i.parent);
-    if (first) first.modelSwitch = { from: segmentSelection(d.segments.at(-1)!), to: this.agentSelection() };
+    if (first && !d.segments.at(-1)?.boundary) first.modelSwitch = { from: segmentSelection(d.segments.at(-1)!), to: this.agentSelection() };
     t.items = [...head, ...own];
     t.byId = new Map(t.items.map((i) => [i.id, i]));
     for (const it of head) this.frozenIds.add(it.id);
@@ -954,6 +955,8 @@ export class Chat {
       if (paths?.length) (q.attachments ??= {})[id] = paths;
     }
     if (this.held.length) q.heldIds = this.held.map(h => h.id);
+    const fresh = this.held.filter(h => h.freshSession).map(h => h.id);
+    if (fresh.length) q.freshIds = fresh;
     const editing = this.held.find(h => h.editing);
     if (editing) q.editing = editing.id;
     const steeringFrom = steeringIds.map(fromOf);
@@ -1003,7 +1006,8 @@ export class Chat {
       returned = true;
       this.returnToComposer([h.text]);
     };
-    this.send({ text: h.text, images: h.images, mode: "auto", source: "queued", from: h.from }, { onRejected: giveBack })
+    const ready = h.freshSession ? this.freshSession() : Promise.resolve();
+    ready.then(() => this.send({ text: h.text, images: h.images, mode: "auto", source: "queued", from: h.from }, { onRejected: giveBack }))
       .catch((e) => {
         if (!returned) this.notice("error", `Could not send the follow-up: ${errText(e)}`);
         giveBack();
@@ -1466,7 +1470,6 @@ export class Chat {
       case "compact":
         return this.compact(rest || undefined);
       case "new":
-      case "clear":
         return this.newSession();
       case "name":
         if (!rest) throw new Error("Usage: /name <name>");
@@ -1576,6 +1579,7 @@ export class Chat {
     if (to !== "steer" && to !== "followUp") throw new Error("queue_move needs `to`: \"steer\" or \"followUp\"");
     const inLane = to === "steer" ? this.agentQueue.steeringIds?.includes(id) : this.held.some((h) => h.id === id) || this.agentQueue.followUpIds?.includes(id);
     if (inLane) return {};
+    if (this.held.some(h => h.id === id && h.freshSession)) throw new Error("A fresh session starts after the current run");
     if (to === "steer" && !this.state.capabilities.steer) throw new Error(`${this.agent} takes no steers: it gets this after the run.`);
     const m = await this.takeQueued(id);
     const args = { text: m.text, images: m.images, ...(m.from ? { from: m.from } : {}) };
@@ -1609,7 +1613,9 @@ export class Chat {
     const own = this.timeline.items.some((i) => isEarlier(i) && !this.frozenIds.has(i.id));
     const last = this.opts.segments?.data?.segments.at(-1);
     // The first message to this agent after a handoff: the divider names both agents.
-    const sw = !own && last ? { from: segmentSelection(last), to: this.agentSelection() } : earlier ? switchBetween(this.lastSelection, sel) : null;
+    const sw = !own && last
+      ? last.boundary ? null : { from: segmentSelection(last), to: this.agentSelection() }
+      : earlier ? switchBetween(this.lastSelection, sel) : null;
     if (sw) item.modelSwitch = sw;
     this.lastSelection = sel;
   }
@@ -1624,7 +1630,8 @@ export class Chat {
     const d = seg?.data;
     if (!seg || !d?.pending || !d.segments.length) return null;
     const me = this.adapter.id;
-    const lastOwn = d.segments.findLastIndex((s) => s.provider === me);
+    const current = d.segments.slice(d.segments.findLastIndex(s => s.boundary) + 1);
+    const lastOwn = current.findLastIndex((s) => s.provider === me);
     let full = d.pending.full || lastOwn < 0;
     const cap = tokenCap();
     const window = this.state.model?.contextWindow ?? this.state.usage?.contextWindow ?? null;
@@ -1638,7 +1645,7 @@ export class Chat {
       space = room({ userText: message, images, documents, window, native: null });
       this.notice("info", `${this.agent}'s session had no room for what happened since its last turn: it starts a fresh session with the conversation so far.`);
     }
-    const from = full ? d.segments : d.segments.slice(lastOwn + 1);
+    const from = full ? current : current.slice(lastOwn + 1);
     const messages = from.flatMap((s) => historical(s.items, s.name));
     if (!messages.length) {
       this.handoffDelivered();
@@ -1674,7 +1681,7 @@ export class Chat {
     let skip: number | null = null;
     if (own.some((i) => i.kind === "user" && !i.parent)) {
       segments.push({ provider: this.adapter.id, name: this.agent, model: this.agentSelection(), skip: d?.current.skip ?? 0, items: seg.freeze(own, segments.length) });
-    } else if (segments.at(-1)?.provider === provider) skip = segments.pop()!.skip;
+    } else if (!segments.at(-1)?.boundary && segments.at(-1)?.provider === provider) skip = segments.pop()!.skip;
     if (!segments.length) {
       seg.reset();
       this.opts.onSwitchAgent?.(provider);
@@ -1812,6 +1819,22 @@ export class Chat {
     this.set({ usage: null, editorText: null, phase: "idle" });
     this.refreshCommands();
     this.refreshStats();
+  }
+
+  private async freshSession(): Promise<void> {
+    const seg = this.opts.segments;
+    if (!seg || this.busy) throw new Error("Wait for the current run before starting a fresh session.");
+    const segments = [...(seg.data?.segments ?? [])];
+    const own = this.timeline.items.filter(i => !this.frozenIds.has(i.id));
+    const provider = this.adapter.id;
+    const items = seg.freeze(own, segments.length);
+    items.push({ kind: "notice", source: "session", id: randomUUID(), ts: Date.now(), level: "info", text: "New session" });
+    segments.push({ provider, items, name: this.agent, model: this.agentSelection(), skip: seg.data?.current.skip ?? 0, boundary: true });
+    await this.requireAgent().newSession();
+    this.opts.onFreshSession?.();
+    seg.data = { v: 1, segments, current: { provider, skip: 0 }, pending: null };
+    seg.save();
+    await this.afterSessionChange(false, true);
   }
 
   async newSession(): Promise<void> {
@@ -2377,7 +2400,17 @@ export class Chat {
         const text = String(a.text ?? "");
         // A draft the client won't hear was rejected (the failed `send` gives it back otherwise) goes back to the composer.
         const onRejected = own ? (unheard: boolean) => { if (unheard) this.returnToComposer([text]); } : undefined;
-        if (own && a.compactFirst === true) {
+        if (own && a.freshSession === true) {
+          if (!text.trim() && !a.images?.length) throw new Error("Nothing to send");
+          if (this.busy || this.held.length || this.heldSending) {
+            const images = Array.isArray(a.images) ? a.images.map(String) : [];
+            this.held.push({ id: randomUUID(), text, images, freshSession: true });
+            this.publishQueue();
+            this.drainHeld();
+            return { disposition: "queued" };
+          }
+          await this.freshSession();
+        } else if (own && a.compactFirst === true) {
           const agent = this.requireAgent();
           if (!this.state.usage?.compactAt || this.state.usage.compactAt > Date.now() || this.busy || this.held.length) {
             throw new Error("Context changed. Review the message and send again.");

@@ -72,7 +72,7 @@ import { ChipPopover, terminalOffer } from "./contextui.js";
 import { Quotes, citationOf, parseSent, partText, sideDraft } from "./quote.js";
 import { SelectionBar, canSelect } from "./selection.js";
 import { Minimap } from "./minimap.js";
-import { detailsChip, detailsModel, rememberSideChat, toggleSection } from "./details.js";
+import { detailsChip, detailsModel, rememberSideChat, sideChatsOf, toggleSection } from "./details.js";
 import { relatedChip, relatedModel } from "./related.js";
 import { Stash, typedChar } from "./stash.js";
 import { BackgroundWork, presentBackground } from "./background.js";
@@ -445,7 +445,7 @@ export default class HerdrChat extends View {
 
   compactTokens() {
     const s = this.store.state;
-    if (this.pendingHandoff || s.phase !== "idle" || this.editingQueued || s.queue?.heldIds?.length || !s.usage?.compactAt ||
+    if (this.freshSession || this.pendingHandoff || s.phase !== "idle" || this.editingQueued || s.queue?.heldIds?.length || !s.usage?.compactAt ||
         Date.now() < s.usage.compactAt || /^\s*\/(?:compact|new|reload|name)(?:\s|$)/.test(this.composer.value)) return null;
     return s.usage.contextTokens;
   }
@@ -1239,6 +1239,7 @@ export default class HerdrChat extends View {
       this.editingQueued = editing;
       return this.sendWarning("Not connected: message not sent", "Reconnecting to the environment. Try again once it is connected.", cx);
     }
+    const freshSession = Boolean(this.freshSession);
     const compactFirst = Boolean(this.compactTokens() && !this.keepHistory);
     this.keepHistory = false;
     this.sendNotice = null;
@@ -1261,7 +1262,8 @@ export default class HerdrChat extends View {
     const sendTimeout = 90_000; // past the host's wait for a starting agent (2 × 30 s) and its 1.5 s for the reply
     cx.spawn(async (cx) => {
       try {
-        await this.req("send", { text: sent, ...(compactFirst ? { compactFirst } : {}), ...(images.length ? { images } : {}), mode, ...(decline ? { decline: true } : {}) }, cx, { timeout: sendTimeout });
+        await this.req("send", { text: sent, ...(freshSession ? { freshSession } : {}), ...(compactFirst ? { compactFirst } : {}), ...(images.length ? { images } : {}), mode, ...(decline ? { decline: true } : {}) }, cx, { timeout: sendTimeout });
+        if (freshSession) this.freshSession = false;
       } catch (e) {
         const changed = Boolean(this.composer.value.trim() || this.composer.chips.length);
         this.toComposer(recovery, draft.images);
@@ -1303,6 +1305,12 @@ export default class HerdrChat extends View {
   }
 
   clientCommand(name, rest, cx) {
+    if (name === "clear") {
+      this.freshSession = true;
+      this.debug.mark();
+      cx.notify();
+      return;
+    }
     if (name === "rich-text") {
       setRichText(!richText());
       this.composer.syncRichText();
@@ -2462,7 +2470,7 @@ export default class HerdrChat extends View {
       run("tab.new", { name: "Fork", ...(space ? { space } : {}), mod: MOD,
         props: { chat, provider: r.provider, cwd: r.cwd, session: r.session, sideOf: this.chat, fork: true,
           base: r.base, parentSession: this.store.state.sessionFile, ...(hostEnv ? { hostEnv } : {}) } });
-      rememberSideChat(this.chat, chat, "Fork · " + it.text);
+      rememberSideChat(this.chat, chat, "Fork · " + it.text, this.store.state.sessionFile, true);
       this.lastSideChat = chat;
       this.debug.mark();
     });
@@ -2513,7 +2521,7 @@ export default class HerdrChat extends View {
         run("pane.split", { direction: "right", pane: me.pane, mod: MOD,
           props: { chat, provider: r.provider, cwd: r.cwd, session: r.session, draft: sideDraft(cite), sideOf: this.chat, base: r.base, parentSession: this.store.state.sessionFile, ...(hostEnv ? { hostEnv } : {}) } });
         this.lastSideChat = chat;
-        rememberSideChat(this.chat, chat, cite.text);
+        rememberSideChat(this.chat, chat, cite.text, this.store.state.sessionFile);
         for (let i = 0; i < 50; i++) {
           const mine = panes().find((x) => !before.has(x.pane) && x.mod === MOD && x.tab === me.tab);
           if (mine) { run("pane.focus", { pane: mine.pane }); break; }
@@ -2907,6 +2915,10 @@ export default class HerdrChat extends View {
         return what === "selection:cite" ? this.citeSelection(cite, cx) : this.askInSideChat(cite, cx);
       }
       case "latest": this.timeline.toBottom(); break;
+      case "keep-session":
+        this.freshSession = false;
+        this.debug.mark();
+        return cx.notify();
       case "compact-toggle": return this.toggleCompact(cx);
       case "send": return this.send(cx);
       case "peek:tab": return this.openAsTab(cx);
@@ -3411,6 +3423,8 @@ export default class HerdrChat extends View {
       const users = this.store.items.filter((i) => i.kind === "user" && !i.parent).length;
       if (users > this.pendingHandoff.userCount) this.pendingHandoff = null;
     }
+    const created = s.sessionFile ? sideChatsOf(this.chat).filter(x => x.session === s.sessionFile).reverse() : [];
+    if (created.length || this.isFork) s = { ...s, created, forkSource: this.isFork ? this.sideOf : null };
     return this.pendingHandoff ? { ...s, pendingHandoff: this.pendingHandoff } : s;
   }
 
@@ -3455,7 +3469,7 @@ export default class HerdrChat extends View {
       hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
       expanded: [...this.expanded], full: [...this.full.keys()], folds: rows.filter((r) => r.kind === "fold").map((r) => ({ id: r.id, ms: r.ms, stopped: r.stopped === true })),
       sticky: this.timeline.sticky, atEnd: this.timeline.atEnd, turnAnchor: this.timeline.turnAnchor?.id ?? null, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, visibleH: Math.round(this.timeline.viewH - (this.timeline.pad ?? 0)), pad: Math.round(this.timeline.pad ?? 0), scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
-      compactTokens: this.compactTokens(), keepHistory: Boolean(this.keepHistory),
+      freshSession: Boolean(this.freshSession), compactTokens: this.compactTokens(), keepHistory: Boolean(this.keepHistory),
       stopPhase: this.stopPhase,
       questionStop: this.store.working() && this.visibleDialog()?.method === "questions",
       sending: this.sending, sendNotice: this.sendNotice,
@@ -3684,6 +3698,7 @@ export default class HerdrChat extends View {
       mcpCards: this.mcpCards, mcpSignIn: this.caps()?.mcpSignIn === true, agentName: this.providerName(), provider: this.store.state.provider ?? this.provider ?? null,
       childNeedsApproval: (it) => this.childApprovals?.pending?.some?.((p) => p.title && it.title?.includes(p.title)),
       children: this.children, color: (fg) => (fg?.startsWith("#") ? fg : theme()[fg] ?? null),
+      openSource: (id, cx) => this.focusChat(id, cx),
       find: (id) => this.find.marker(id), goTo: (id, cx) => this.find.bring(id, cx),
       promptLink: this.sub ? null : (it, cx) => this.copyPromptLink(it, cx),
       forkAnswer: this.caps()?.sideChat && !this.sub ? (it, cx) => this.forkAnswer(it, cx) : null,
@@ -3810,6 +3825,12 @@ export default class HerdrChat extends View {
       .on_size_change((sz, cx) => { if (sz.height !== this.bottomH) { this.bottomH = sz.height; this.debug.mark(); cx.notify(); } })
       .children([this.childApprovals.view(t, c)].filter(Boolean))
       .when(Boolean(this.visibleDialog()), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), { ...c, room: this.dialogRoom(), stop: question ? stopButton(t, abort, this.colW() < 640 ? 32 : 28, this.stopPhase) : null })))
+      .when(Boolean(this.freshSession), e => e.child(h_flex().gap(8).items_center().bg(t.surface).px(12).py(8).rounded(10)
+        .child(icon("eraser", 15).text_color(t.accent))
+        .child(v_flex().flex_1().min_w(0).text_size(13).text_color(t.foreground).child("Your next message starts a fresh session")
+          .child(div().text_size(12).text_color(t.muted).child("The agent won't see earlier messages in this thread.")))
+        .child(div().id("keep-session").p(4).cursor_pointer().tooltip("Keep the current session")
+          .on_click((_e, cx) => this.control("keep-session", cx)).child(icon("x", 14)))))
       .children([solid(recoveryBanner(this, t), 10, t), solid(widgetTray(this, above, t), 10, t), solid(queueChips(this, s, t, c), 10, t), planStrip(this, s, t), this.bgWork.view(t, c)].filter(Boolean))
       .children([this.quotes.banner(t, { go: (id, cx) => this.find.bring(id, cx), cancel: (cx) => { this.quotes.reply = null; this.debug.mark(); cx.notify(); } })].filter(Boolean))
       .when(Boolean(this.sendNotice), e => e.child(v_flex().w_full().rounded(10).p(12).gap(4).bg(t.raised).text_size(13)

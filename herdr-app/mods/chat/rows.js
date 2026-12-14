@@ -191,6 +191,7 @@ function splitTrailingUnsettled(rows, from) {
 export function buildRows(items, state, isOpen = (_id) => false, visibility = "showAll") {
   const rows = [];
   rows.children = childrenOf(items);
+  if (state.forkSource) rows.push({ id: "fork-source", kind: "fork", source: state.forkSource });
   let group = null;
   const notified = new Set();
   const flush = () => {
@@ -232,6 +233,12 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
     else rows.push({ id: `f-${r.assistants[r.assistants.length - 1].id}`, kind: "footer", footer: foot });
   };
   for (const it of items) {
+    if (it.kind === "notice" && it.source === "session") {
+      flush();
+      endRun(true, false);
+      rows.push({ id: it.id, kind: "session" });
+      continue;
+    }
     if (it.kind === "user") {
       flush();
       endRun(true, false);
@@ -266,6 +273,12 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
   flush();
   const working = state.phase === "working" || state.phase === "compacting";
   endRun(!working, true);
+  for (const child of state.created ?? []) {
+    const next = rows.findIndex(r => r.item?.kind === "user" && r.item.ts > child.at);
+    rows.splice(next < 0 ? rows.length : next, 0, {
+      id: "created-" + child.chat, kind: child.fork ? "fork" : "created", target: child.chat, title: child.text,
+    });
+  }
   // As t3code: "Working for Ns" under the active turn's message, the live tail at the end.
   if (working) {
     let u = -1;

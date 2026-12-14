@@ -56,8 +56,8 @@ export function sideChatsOf(chat) {
   return Array.isArray(list) ? list.filter((x) => x && typeof x.chat === "string") : [];
 }
 
-export function rememberSideChat(chat, side, text) {
-  const list = [{ chat: side, at: Date.now(), text: String(text ?? "").replace(/\s+/g, " ").trim().slice(0, 80) }, ...sideChatsOf(chat).filter((x) => x.chat !== side)];
+export function rememberSideChat(chat, side, text, session, fork = false) {
+  const list = [{ chat: side, session, fork, at: Date.now(), text: String(text ?? "").replace(/\s+/g, " ").trim().slice(0, 80) }, ...sideChatsOf(chat).filter((x) => x.chat !== side)];
   localStorage.setItem(SIDES(chat), JSON.stringify(list.slice(0, SIDES_MAX)));
 }
 

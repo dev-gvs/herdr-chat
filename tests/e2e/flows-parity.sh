@@ -242,12 +242,16 @@ if want forkanswer; then
   CHAT=$(d 'd["sideChat"]')
   ready
   expect '[ "$(count_kind user)" = 1 ] && [ "$(count_kind assistant)" = 1 ]' "fork has only the first turn" 10
+  expect '[ "$(d "any(r[\"kind\"] == \"fork\" for r in d[\"rows\"])")" = true ]' "fork links to the source" 5
+  shot fork-source 0.4
   send_text "a new direction"
   expect '[ "$(phase)" = idle ] && [ "$(count_kind assistant)" -ge 2 ]' "fork response" 15
   cmd click:branch-return
   CHAT=$ORIGINAL
   expect '[ "$(d "d[\"focusedPane\"] == d[\"place\"][\"pane\"]")" = true ]' "parent focused" 6
   expect '[ "$(d "len(d[\"composer\"][\"pills\"])")" = 1 ] && [ "$(d "\"preserved\" in d[\"composer\"][\"text\"]")" = true ]' "merged context into the intact draft" 6
+  expect '[ "$(d "any(r[\"kind\"] == \"fork\" for r in d[\"rows\"])")" = true ]' "source links back to fork" 5
+  shot fork-target 0.3
   cmd clear
   cmd "type:$LINK"; cmd click:send
   expect '[ "$(d "d[\"ops\"][-1][\"op\"]")" = prompt_link ] && [ "$(count_kind user)" = 2 ]' "prompt link navigated without sending" 5
@@ -393,4 +397,40 @@ if want compact-failure; then
   cmd click:send
   expect '[ "$(d "d[\"composer\"][\"text\"]")" = continue ] && [ "$(count_kind user)" = 1 ] && [ "$(phase)" = idle ]' "failure restores the unsent draft" 8
   shot compact-failure 0.3
+fi
+
+if want fresh-session; then
+  step "Arm, cancel and start a fresh session"
+  CHAT=$(open_chat_p fresh-session claude selection)
+  ready
+  send_text "first prompt"
+  expect '[ "$(phase)" = idle ] && [ "$(count_kind assistant)" -ge 1 ]' "first response" 12
+  FIRST=$(d 'd["sessionFile"]')
+  cmd type:/clear
+  cmd click:send
+  expect '[ "$(d "d[\"freshSession\"]")" = true ]' "armed" 5
+  shot fresh-armed 0.3
+  cmd click:keep-session
+  expect '[ "$(d "d[\"freshSession\"]")" = false ] && [ "$(d "d[\"sessionFile\"]")" = "$FIRST" ]' "cancel keeps session" 5
+  cmd type:/clear
+  cmd click:send
+  send_text "next prompt"
+  expect '[ "$(phase)" = idle ] && [ "$(count_kind assistant)" -ge 2 ]' "both responses remain visible" 15
+  expect '[ "$(d "d[\"sessionFile\"]")" != "$FIRST" ] && [ "$(d "any(r[\"kind\"] == \"session\" for r in d[\"rows\"])")" = true ]' "session changed at the divider" 5
+  shot fresh-session 0.3
+fi
+
+if want queued-fresh; then
+  CHAT=$(open_chat_p queued-fresh claude e2e)
+  ready
+  send_text "slow start please"
+  expect '[ "$(phase)" = working ]' "first turn running" 5
+  cmd type:/clear
+  cmd click:send
+  cmd "type:try again"
+  cmd click:send
+  expect '[ "$(d "len(d[\"queue\"][\"freshIds\"])")" = 1 ]' "fresh prompt waits for the current run" 4
+  shot queued-fresh 0.2
+  expect '[ "$(phase)" = idle ] && [ "$(count_kind assistant)" -ge 2 ]' "both turns complete" 20
+  expect '[ "$(d "any(r[\"kind\"] == \"session\" for r in d[\"rows\"])")" = true ]' "queued prompt starts a fresh session" 5
 fi

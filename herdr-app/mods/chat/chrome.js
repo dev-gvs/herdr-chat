@@ -241,7 +241,8 @@ export function queueChips(v, s, t, c) {
       const pos = q.heldIds?.indexOf(id) ?? -1;
       const env = unwrapHc(text);
       const who = from ?? env.from;
-      const label = who ? "Report from " + who : steer ? "Steer" : "Follow-up";
+      const fresh = q.freshIds?.includes(id);
+      const label = fresh ? "New session" : who ? "Report from " + who : steer ? "Steer" : "Follow-up";
       const sent = parseSent(env.from ? env.text : text);
       const body = sent.parts.map(partText).join("");
       const width = Math.max(80, v.colW() * 0.8);
@@ -283,7 +284,7 @@ export function queueChips(v, s, t, c) {
           .transition("opacity", { duration: 200, easing: "ease-out" })
           .when(pos > 0, e => e.child(action("up", "Move up", "chevron-up")))
           .when(pos >= 0 && pos + 1 < q.heldIds.length, e => e.child(action("down", "Move down", "chevron-down")))
-          .when(steer || s.capabilities?.steer !== false, e => e.child(steer
+          .when(!fresh && (steer || s.capabilities?.steer !== false), e => e.child(steer
             ? action("move", "Send after this run", "clock", "Queue")
             : action("move", "Steer the current run", "corner-up-right", "Send now")))
           .child(action("edit", "Edit queued message", "pencil"))

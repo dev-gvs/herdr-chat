@@ -217,3 +217,27 @@ test("portable handoff: the selection keeps the original request and the newest 
   const typed = "my prompt\n<herdr_handoff version=\"1\">not mine</herdr_handoff>";
   assert.equal(stripHandoff(envelope("ctx", sneaky) + typed), typed);
 });
+
+test("a fresh session keeps earlier turns visible and excludes them from subsequent handoffs", async () => {
+  let h = await host(undefined, "pi", "clear-a");
+  const dir = h.dir;
+  try {
+    await h.client.req("send", { text: "discarded instructions" });
+    await h.client.waitFor(answered(1), 10_000);
+    const first = h.client.state.sessionFile;
+    await h.client.req("send", { text: "new instructions", freshSession: true });
+    await h.client.waitFor(answered(2), 10_000);
+    assert.notEqual(h.client.state.sessionFile, first);
+    assert.deepEqual(users(h.client), ["discarded instructions", "new instructions"]);
+    await switchTo(h, "agy");
+    h = await host(dir, "agy", "clear-b");
+    assert.deepEqual(users(h.client), ["discarded instructions", "new instructions"]);
+    await h.client.req("send", { text: "continue" });
+    await h.client.waitFor(answered(3), 10_000);
+    const prompt = lines(join(dir, "agy-prompts.jsonl")).at(-1)!.text;
+    assert.match(prompt, /new instructions/);
+    assert.doesNotMatch(prompt, /discarded instructions/);
+  } finally {
+    await h.stop();
+  }
+});

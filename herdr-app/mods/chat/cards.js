@@ -44,10 +44,18 @@ export function row(r, c) {
 
 function rowBody(r, c) {
   if (r.kind === "group") return group(r, c);
-  if (r.kind === "interrupt") return h_flex().items_center().gap(10).py(6)
-    .child(div().flex_1().h(1).bg(c.line))
-    .child(div().text_size(12).text_color(c.t.dim).child("Run interrupted"))
-    .child(div().flex_1().h(1).bg(c.line));
+  if (r.kind === "created") return h_flex().items_center().gap(8).py(6).text_size(12).text_color(c.t.muted)
+    .child(icon("messages-square", 14)).child(div().min_w(0).truncate().child("Created thread · " + r.title))
+    .child(div().id(r.id).flex_none().cursor_pointer().text_color(c.t.accent)
+      .on_click((_e, cx) => c.openSource(r.target, cx)).child("Open chat"));
+  if (r.kind === "interrupt" || r.kind === "session" || r.kind === "fork") {
+    const [glyph, label] = r.kind === "interrupt" ? ["circle-stop", "Run interrupted"]
+      : r.kind === "session" ? ["eraser", "New session"] : ["git-fork", r.source ? "Forked from conversation" : "Conversation fork"];
+    return h_flex().id(r.id).items_center().gap(8).py(6).text_size(12).text_color(c.t.muted)
+      .when(Boolean(r.source || r.target), e => e.tooltip(r.source ? "Open source conversation" : "Open fork").cursor_pointer().hover(s => s.text_color(c.t.foreground))
+        .on_click((_e, cx) => c.openSource(r.source ?? r.target, cx)))
+      .child(icon(glyph, 14)).child(label);
+  }
   if (r.kind === "footer") return actions(null, r.footer, c);
   if (r.kind === "activity") return activity(c);
   if (r.kind === "fold") return fold(r, c);

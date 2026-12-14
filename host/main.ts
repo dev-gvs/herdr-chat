@@ -139,9 +139,11 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   const handOver = Boolean(afterPid && session && (!previous || pidAlive(afterPid)));
   const sessionKey = localSpec ? `local:${localSpec.id}` : provider;
   const sameLocal = localSpec ? previous?.provider === "local" && previous.localModel === localSpec.id : previous?.provider === provider;
-  const sessionFile = session ?? (sameLocal ? previous?.sessionFile ?? null : previous?.sessions?.[sessionKey] ?? null);
   // The earlier agents' parts of a chat that moved between agents (portable.ts).
   const segments = new Segments(stateDir, chatId);
+  // The tab can still have its launch session after /clear.
+  const remembered = sameLocal ? previous?.sessionFile : previous?.sessions?.[sessionKey];
+  const sessionFile = segments.data?.segments.some(s => s.boundary) ? remembered ?? null : session ?? remembered ?? null;
   if (segments.active) segments.adopt(sessionKey);
   // A new chat's first model: the one picked in its empty chat (the mod's picker), or the one picked for a handoff.
   // A chat with a session otherwise keeps its own.
@@ -205,6 +207,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     startThinking,
     catalogScope: envCatalogScope,
     // From here the registry is the next agent's: this host only shuts down.
+    onFreshSession: () => save({ sessions: {} }),
     onSwitchAgent: (to) => {
       const sessions = { ...entry.sessions, [sessionKey]: entry.sessionFile };
       switched = true;

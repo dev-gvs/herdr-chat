@@ -154,7 +154,7 @@ export function coverage(o: { target: string; cwd: string; agents: string[]; ful
  * One earlier agent's part of the chat. `skip`: the top-level user messages that agent's session held
  * before this part began, so a resumed session shows only what is new. `model`: the selection it ended on.
  */
-export type Segment = { provider: string; name: string; model: Selection | null; skip: number; items: Item[] };
+export type Segment = { boundary?: boolean; provider: string; name: string; model: Selection | null; skip: number; items: Item[] };
 /**
  * `current.skip`: likewise for the agent the chat runs now; null until its history is first loaded.
  * `pending`: the next prompt carries the handoff; `full`: all of it, not only what happened since the

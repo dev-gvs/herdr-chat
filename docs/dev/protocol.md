@@ -219,7 +219,7 @@ type Item =
                                   //     by the file's extension (same bounds as `output`)
       detail: ToolDetail }
   | { id; kind: "notice"; ts; level: "info" | "warning" | "error";
-      source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan";
+      source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan" | "session";
       text: string; spans?: Span[] }
   | { id; kind: "custom"; ts; customType: string; text: string };   // display:true custom messages
 
@@ -301,7 +301,7 @@ type ToolDetail =
 
 | op | args | data | notes |
 |---|---|---|---|
-| `send` | `text`, `compactFirst?: boolean`, `images?: string[]` (abs paths), `mode?: "auto"\|"steer"\|"followUp"` | `{disposition: "started"\|"queued"\|"handled"\|"pending"}` | `compactFirst` waits for successful compaction before sending an idle draft. The optional `usage.compactAt` is the earliest offer time in Unix milliseconds. `auto`: steer while working, else prompt. `followUp` while working: held by the host until the run settles (v3.2). A leading `/name` that is a host built-in runs that built-in. Pi's prompt reply can come late or never (an extension command waiting on a dialog or `custom()`), so the host answers with Pi's `disposition` if it arrives within 1.5 s, else `pending`. Later failures arrive as a toast + notice |
+| `send` | `text`, `compactFirst?: boolean`, `freshSession?: boolean`, `images?: string[]` (abs paths), `mode?: "auto"\|"steer"\|"followUp"` | `{disposition: "started"\|"queued"\|"handled"\|"pending"}` | `/clear` arms the next draft locally. With `freshSession` the host starts a new agent session, preserves prior items for display only and adds a `session` notice. `compactFirst` waits for successful compaction before sending an idle draft. The optional `usage.compactAt` is the earliest offer time in Unix milliseconds. `auto`: steer while working, else prompt. `followUp` while working: held by the host until the run settles (v3.2). A leading `/name` that is a host built-in runs that built-in. Pi's prompt reply can come late or never (an extension command waiting on a dialog or `custom()`), so the host answers with Pi's `disposition` if it arrives within 1.5 s, else `pending`. Later failures arrive as a toast + notice |
 | `abort` | | `{restored: string[]}` | `clear_queue` then `abort`. `restored` is the queued text, for the composer: the steers, then the follow-ups |
 | `dialog_answer` | `dialog`, one of `value` / `confirmed` / `cancelled: true` | `{}` | |
 | `ack_editor_text` | | `{}` | clears `state.editorText` |
@@ -1155,6 +1155,7 @@ historyPending: boolean;   // the agent is starting on a session whose history i
 
 ## v3.19 (fork) — queued revisions, response forks and prompt links
 
+- A draft for a new session waits behind any running turn. Its id is in `state.queue.freshIds` and it cannot steer.
 - For queued messages with attachments, `state.queue.attachments` maps message ids to arrays of local image or PDF paths, in prompt order.
 - When the host has follow-ups, `state.queue.heldIds` lists their ids in order. An active edit has `state.queue.editing` equal to its id. For `queue_revise`, pass `message` and `action` (`begin`, `save`, `cancel`, `up` or `down`). The result is `{text, images}`. The host pauses at an edited row until save or cancel. Save takes `text` and `images` and preserves the id, position and sender. A client can cancel a pending edit after reconnecting. Provider queues still use `queue_edit` when the provider allows withdrawal.
 - `side_chat` accepts an optional `after`, the item id of the last assistant response of a turn. The provider forks through that turn. A missing or ambiguous boundary is an error. The result also has `base`, the inherited user turn count. In the new session, `branch_context` takes `{base, session}` and returns `{messages: [{role, text}]}` for subsequent top-level prompts and replies. The parent composer receives the selection as a removable attachment. The user sends it.

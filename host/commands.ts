@@ -47,7 +47,7 @@ export function builtins(ctx: BuiltinContext): Command[] {
   if (caps.thinkingLevels.length) out.push(B("thinking", "Choose the thinking level (effort)", "client", "[level]"));
   if (caps.compact) out.push(B("compact", "Compact the conversation", "host", caps.compactInstructions ? "[instructions]" : undefined));
   out.push(B("new", "Start a new session", "host"));
-  out.push(B("clear", "Start a new session (alias of /new)", "host"));
+  out.push(B("clear", "Start a fresh session with your next message", "client"));
   if (caps.rename) out.push(B("name", "Name this session", "host", "<name>"));
   out.push(B("resume", "Resume another session", "client"));
   out.push(B("reload", `Restart ${n} on this session (re-reads its login, settings and extensions)`, "host"));

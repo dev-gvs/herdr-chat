@@ -26,7 +26,7 @@ test("menus: Pi keeps its built-ins; Claude Code and Codex get theirs, named for
     await pi.client.waitFor(idle, 10_000);
     const utility = [FAKE_PI, "--no-session"];
     assert.deepEqual(builtins(pi.client.state), [
-      ["model", "client"], ["thinking", "client"], ["compact", "host"], ["new", "host"], ["clear", "host"], ["name", "host"],
+      ["model", "client"], ["thinking", "client"], ["compact", "host"], ["new", "host"], ["clear", "client"], ["name", "host"],
       ["resume", "client"], ["reload", "host"], ["copy", "client"], ["transcript", "client"], ["tui", "client"],
       ["login", "client", utility, { input: "/login" }], ["settings", "client", utility, { input: "/settings" }],
       ["scoped-models", "client", utility, { input: "/scoped-models" }],
@@ -44,7 +44,7 @@ test("menus: Pi keeps its built-ins; Claude Code and Codex get theirs, named for
     const c = claude.client;
     await c.waitFor((x) => idle(x) && x.state.commands.some((y: any) => y.name === "review"), 10_000);
     assert.deepEqual(builtins(c.state), [
-      ["model", "client"], ["thinking", "client"], ["compact", "host"], ["new", "host"], ["clear", "host"], ["name", "host"],
+      ["model", "client"], ["thinking", "client"], ["compact", "host"], ["new", "host"], ["clear", "client"], ["name", "host"],
       ["resume", "client"], ["reload", "host"], ["copy", "client"], ["transcript", "client"], ["tui", "client"],
       ["login", "client", [FAKE_CLAUDE, "auth", "login"]], ["settings", "client", [FAKE_CLAUDE], { input: "/config" }], ["fork", "client"],
       // Its terminal-only commands, through its TUI (those the chat has its own way for left out).
@@ -67,7 +67,7 @@ test("menus: Pi keeps its built-ins; Claude Code and Codex get theirs, named for
     const c = codex.client;
     await c.waitFor(idle, 10_000);
     assert.deepEqual(builtins(c.state), [
-      ["model", "client"], ["thinking", "client"], ["compact", "host"], ["new", "host"], ["clear", "host"], ["name", "host"],
+      ["model", "client"], ["thinking", "client"], ["compact", "host"], ["new", "host"], ["clear", "client"], ["name", "host"],
       ["resume", "client"], ["reload", "host"], ["copy", "client"], ["transcript", "client"], ["tui", "client"],
       ["login", "client", [FAKE_CODEX, "login"]], ["fork", "client"],
       ...["init", "status", "review", "diff", "mcp", "hooks", "export", "statusline", "vim", "ide", "logout"].map((n) => [n, "client", { input: `/${n}` }]),
