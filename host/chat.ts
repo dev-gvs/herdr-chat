@@ -86,7 +86,7 @@ export type ChatState = {
   thinking: string | null;
   /** The agent's current plan (Timeline.plan), shown above the composer; null: none. */
   plan: Plan | null;
-  usage: { contextTokens: number | null; contextWindow: number | null; percent: number | null; cost: number | null } | null;
+  usage: { contextTokens: number | null; compactAt?: number; contextWindow: number | null; percent: number | null; cost: number | null } | null;
   queue: Queue;
   dialog: Dialog | null;
   dialogsPending: number;
@@ -238,6 +238,7 @@ export class Chat {
   private runActive = false;
   private watched = false;
   private runAborted = false;
+  private abortSeq = 0;
   private expectRun = 0;
   private autonomousNotice: string | null = null;
   private autonomousCause: string | null = null;
@@ -1253,6 +1254,7 @@ export class Chat {
         this.set({
           usage: {
             contextTokens: u.contextTokens,
+            ...(u.compactAt ? { compactAt: u.compactAt } : {}),
             contextWindow: u.contextWindow ?? this.state.model?.contextWindow ?? null,
             percent: u.percent,
             cost: u.cost,
@@ -1484,6 +1486,7 @@ export class Chat {
   }
 
   async abort(): Promise<{ restored: string[] }> {
+    this.abortSeq++;
     if (!this.adapter.alive) return { restored: [] };
     // The held follow-ups first: none of them may start a run when this one settles.
     const held = this.held.map((h) => h.text);
@@ -2374,6 +2377,25 @@ export class Chat {
         const text = String(a.text ?? "");
         // A draft the client won't hear was rejected (the failed `send` gives it back otherwise) goes back to the composer.
         const onRejected = own ? (unheard: boolean) => { if (unheard) this.returnToComposer([text]); } : undefined;
+        if (own && a.compactFirst === true) {
+          const agent = this.requireAgent();
+          if (!this.state.usage?.compactAt || this.state.usage.compactAt > Date.now() || this.busy || this.held.length) {
+            throw new Error("Context changed. Review the message and send again.");
+          }
+          if (!text.trim() && !a.images?.length) throw new Error("Nothing to send");
+          const abort = this.abortSeq;
+          const session = this.state.sessionFile;
+          const deadline = Date.now() + 85_000;
+          this.set({ phase: "compacting" });
+          try {
+            await agent.compact();
+          } finally {
+            if (this.state.phase === "compacting") this.set({ phase: "idle" });
+          }
+          // Stop or a client timeout can return the draft while the agent still finishes compaction.
+          if (abort !== this.abortSeq || Date.now() > deadline) throw new Error("Send cancelled during compaction");
+          if (session !== this.state.sessionFile || this.state.phase !== "idle" || this.busy) throw new Error("Session changed during compaction");
+        }
         return this.send({ text: a.text, images: a.images, mode: a.mode, source: own ? "composer" : "external", from, decline: a.decline === true }, { onRejected });
       }
       case "limit_recovery":

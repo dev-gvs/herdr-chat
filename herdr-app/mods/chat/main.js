@@ -443,7 +443,26 @@ export default class HerdrChat extends View {
     else this.composer.focus();
   }
 
+  compactTokens() {
+    const s = this.store.state;
+    if (this.pendingHandoff || s.phase !== "idle" || this.editingQueued || s.queue?.heldIds?.length || !s.usage?.compactAt ||
+        Date.now() < s.usage.compactAt || /^\s*\/(?:compact|new|reload|name)(?:\s|$)/.test(this.composer.value)) return null;
+    return s.usage.contextTokens;
+  }
+
+  toggleCompact(cx) {
+    this.keepHistory = !this.keepHistory;
+    this.debug.mark();
+    cx.notify();
+  }
+
   tick(cx) {
+    const tokens = this.compactTokens();
+    if (tokens !== this.offeredTokens) {
+      this.offeredTokens = tokens;
+      this.debug.mark();
+      cx.notify();
+    }
     // A retained text view can report the selection after the last mouse-up.
     if (this.selection.dirty) this.selection.pointer(null, cx);
     if (!this.peekMode && !this.findPlace()) this.lookupPlace(cx);
@@ -1220,6 +1239,8 @@ export default class HerdrChat extends View {
       this.editingQueued = editing;
       return this.sendWarning("Not connected: message not sent", "Reconnecting to the environment. Try again once it is connected.", cx);
     }
+    const compactFirst = Boolean(this.compactTokens() && !this.keepHistory);
+    this.keepHistory = false;
     this.sendNotice = null;
     this.sending = true;
     const recovery = this.quotes.wrap(draft.text, this.composer);
@@ -1240,7 +1261,7 @@ export default class HerdrChat extends View {
     const sendTimeout = 90_000; // past the host's wait for a starting agent (2 × 30 s) and its 1.5 s for the reply
     cx.spawn(async (cx) => {
       try {
-        await this.req("send", { text: sent, ...(images.length ? { images } : {}), mode, ...(decline ? { decline: true } : {}) }, cx, { timeout: sendTimeout });
+        await this.req("send", { text: sent, ...(compactFirst ? { compactFirst } : {}), ...(images.length ? { images } : {}), mode, ...(decline ? { decline: true } : {}) }, cx, { timeout: sendTimeout });
       } catch (e) {
         const changed = Boolean(this.composer.value.trim() || this.composer.chips.length);
         this.toComposer(recovery, draft.images);
@@ -2886,6 +2907,7 @@ export default class HerdrChat extends View {
         return what === "selection:cite" ? this.citeSelection(cite, cx) : this.askInSideChat(cite, cx);
       }
       case "latest": this.timeline.toBottom(); break;
+      case "compact-toggle": return this.toggleCompact(cx);
       case "send": return this.send(cx);
       case "peek:tab": return this.openAsTab(cx);
       case "peek:close": return this.closePeek();
@@ -3433,6 +3455,7 @@ export default class HerdrChat extends View {
       hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
       expanded: [...this.expanded], full: [...this.full.keys()], folds: rows.filter((r) => r.kind === "fold").map((r) => ({ id: r.id, ms: r.ms, stopped: r.stopped === true })),
       sticky: this.timeline.sticky, atEnd: this.timeline.atEnd, turnAnchor: this.timeline.turnAnchor?.id ?? null, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, visibleH: Math.round(this.timeline.viewH - (this.timeline.pad ?? 0)), pad: Math.round(this.timeline.pad ?? 0), scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
+      compactTokens: this.compactTokens(), keepHistory: Boolean(this.keepHistory),
       stopPhase: this.stopPhase,
       questionStop: this.store.working() && this.visibleDialog()?.method === "questions",
       sending: this.sending, sendNotice: this.sendNotice,
@@ -3770,6 +3793,7 @@ export default class HerdrChat extends View {
     const hintText = this.flashText?.text ?? null;
     const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, shell, question, abort,
       retryAttachment: this.conn.status === "connected" ? (ch, cx) => this.retryAttachment(ch, cx) : null,
+      compactTokens: shell ? null : this.compactTokens(), keepHistory: this.keepHistory, toggleCompact: cx => this.toggleCompact(cx),
       stopPhase: this.stopPhase, guardSend: () => Date.now() < this.stopGuardUntil, promptLengthError: this.promptTooLong, editing: Boolean(this.editingQueued), action: (a, cx) => this.action(a, cx), attach: (cx) => this.pickAttachments(cx) }))
       .anchor("bottom_left").w_full()
       .when(Boolean(menu), (e) => e.content(div().w(this.colW()).pb(8).child(menu)));

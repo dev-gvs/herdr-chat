@@ -149,7 +149,7 @@ type ChatState = {
   thinking: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | null;
   plan: { explanation?: string;  // the agent's current plan, shown above the composer (v3.6); null: none
           steps: { text: string; status: "pending" | "in_progress" | "completed" }[] } | null;
-  usage: { contextTokens: number | null; contextWindow: number | null; percent: number | null;
+  usage: { contextTokens: number | null; compactAt?: number; contextWindow: number | null; percent: number | null;
            cost: number | null } | null;
   queue: { steering: string[]; followUp: string[] };
   dialog: Dialog | null;         // the oldest open extension dialog; answer it to see the next
@@ -301,7 +301,7 @@ type ToolDetail =
 
 | op | args | data | notes |
 |---|---|---|---|
-| `send` | `text`, `images?: string[]` (abs paths), `mode?: "auto"\|"steer"\|"followUp"` | `{disposition: "started"\|"queued"\|"handled"\|"pending"}` | `auto`: steer while working, else prompt. `followUp` while working: held by the host until the run settles (v3.2). A leading `/name` that is a host built-in runs that built-in. Pi's prompt reply can come late or never (an extension command waiting on a dialog or `custom()`), so the host answers with Pi's `disposition` if it arrives within 1.5 s, else `pending`. Later failures arrive as a toast + notice |
+| `send` | `text`, `compactFirst?: boolean`, `images?: string[]` (abs paths), `mode?: "auto"\|"steer"\|"followUp"` | `{disposition: "started"\|"queued"\|"handled"\|"pending"}` | `compactFirst` waits for successful compaction before sending an idle draft. The optional `usage.compactAt` is the earliest offer time in Unix milliseconds. `auto`: steer while working, else prompt. `followUp` while working: held by the host until the run settles (v3.2). A leading `/name` that is a host built-in runs that built-in. Pi's prompt reply can come late or never (an extension command waiting on a dialog or `custom()`), so the host answers with Pi's `disposition` if it arrives within 1.5 s, else `pending`. Later failures arrive as a toast + notice |
 | `abort` | | `{restored: string[]}` | `clear_queue` then `abort`. `restored` is the queued text, for the composer: the steers, then the follow-ups |
 | `dialog_answer` | `dialog`, one of `value` / `confirmed` / `cancelled: true` | `{}` | |
 | `ack_editor_text` | | `{}` | clears `state.editorText` |

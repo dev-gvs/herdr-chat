@@ -363,3 +363,34 @@ if want queue-preview; then
   shot queue-preview 0.3
   cmd click:stop
 fi
+
+if want compact-send; then
+  step "Compact a stale context before sending"
+  CHAT=$(open_chat_p compact-send claude compact-send)
+  ready
+  send_text "open the project"
+  expect '[ "$(d "bool(d[\"compactTokens\"])")" = true ]' "idle large conversation offers compaction" 12
+  cmd click:compact-toggle
+  expect '[ "$(d "d[\"keepHistory\"]")" = true ]' "opt out for the next prompt" 5
+  shot compact-keep 0.3
+  send_text "keep this history"
+  expect '[ "$(phase)" = idle ] && [ "$(count_kind assistant)" -ge 2 ]' "second response" 12
+  expect '[ "$(d "d[\"keepHistory\"]")" = false ] && [ "$(count_kind notice)" = 0 ]' "kept history once" 5
+  cmd type:continue
+  shot compact-send 0.3
+  cmd click:send
+  expect '[ "$(phase)" = compacting ]' "compacts before sending" 5
+  expect '[ "$(phase)" = idle ] && [ "$(count_kind assistant)" -ge 3 ]' "prompt ran after compaction" 12
+  expect '[ "$(d "d[\"compactTokens\"]")" = null ]' "no offer on short context" 5
+fi
+
+if want compact-failure; then
+  CHAT=$(open_chat_p compact-failure claude compact-error)
+  ready
+  send_text "first message"
+  expect '[ "$(d "bool(d[\"compactTokens\"])")" = true ]' "idle context offers compaction" 12
+  cmd type:continue
+  cmd click:send
+  expect '[ "$(d "d[\"composer\"][\"text\"]")" = continue ] && [ "$(count_kind user)" = 1 ] && [ "$(phase)" = idle ]' "failure restores the unsent draft" 8
+  shot compact-failure 0.3
+fi

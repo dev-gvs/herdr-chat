@@ -309,7 +309,7 @@ export type SessionScope = "cwd" | "all";
 export type SessionSource =
   | { kind: "files"; files(current: string | null, scope: SessionScope): string[]; describe(path: string): SessionInfo | null }
   | { kind: "agent"; list(scope: SessionScope): Promise<SessionInfo[]> };
-export type UsageInfo = { contextTokens: number | null; contextWindow: number | null; percent: number | null; cost: number | null };
+export type UsageInfo = { contextTokens: number | null; compactAt?: number; contextWindow: number | null; percent: number | null; cost: number | null };
 
 /** Errors from commands. `agentExited`: the agent went away before answering (the exit is reported separately). */
 export class AgentError extends Error {

@@ -557,11 +557,12 @@ export class Composer {
     const working = c.working;
     const typed = Boolean(this.value.trim() || this.chips.length);
     const shell = Boolean(c.shell);
+    const tokens = c.compactTokens && (c.compactTokens >= 1e6 ? (c.compactTokens / 1e6).toFixed(1) + "M" : Math.round(c.compactTokens / 1000) + "k");
     const send = h_flex().id("send").flex_none().w(32).h(32).rounded(16).items_center().justify_center().cursor_pointer()
       .bg(shell ? t.ansi2 : typed ? t.accent : alpha(t.foreground, 0.12))
       .text_color(typed ? t.background : t.dim)
       .hover((s) => s.opacity(0.85))
-      .tooltip(shell ? "Run (Enter)" : working ? "Steer (Enter)" : "Send (Enter)")
+      .tooltip(shell ? "Run (Enter)" : working ? "Steer (Enter)" : tokens && !c.keepHistory ? `Compact and send\nSummarize ${tokens} tokens of history, then send` : "Send (Enter)")
       .on_click((_e, cx) => { if (!c.guardSend()) c.action("herdrchat_enter", cx); })
       .child(icon("arrow-up", 15));
     const showSend = typed || !working || c.editing || c.question;
@@ -576,6 +577,11 @@ export class Composer {
       .child(h_flex().h(44).pl(8).pr(8).gap(4).items_center()
         .children(c.attach ? [attachButton(t, c.attach)] : [])
         .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden().child(c.footer ?? div())) // clips, never under the button
+        .when(Boolean(tokens), e => e.child(h_flex().id("compact-toggle").h(28).px(8).gap(6).rounded(7).items_center().flex_none()
+          .cursor_pointer().text_size(12).text_color(t.muted).when(!c.keepHistory, b => b.bg(t.hover)).hover(s => s.bg(t.raised))
+          .tooltip(c.keepHistory ? `Next send keeps all ${tokens} tokens.\nClick to compact first` : `Next send compacts ${tokens} tokens first.\nClick to keep full history`)
+          .on_click((_e, cx) => c.toggleCompact(cx)).child(icon("minimize-2", 16))
+          .when(c.colW >= 480, b => b.child(c.keepHistory ? "Keep" : "Compact")).child(tokens)))
         .when(showSend, e => e.child(send))
         .when(showStop, e => e.child(stopButton(t, c.abort, 32, c.stopPhase))));
   }

@@ -3,7 +3,7 @@
 // login; no API keys, no SDK runtime.
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { ClaudeProcess } from "./process.ts";
 import type { ClaudeRecord } from "./process.ts";
 import { ClaudeMapper } from "./mapper.ts";
@@ -416,7 +416,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       const w = this.compactWaiter;
       this.compactWaiter = null;
       if (w) {
-        if (ev.outcome === "failed") w.reject(new Error(ev.error ?? "compaction failed"));
+        if (ev.outcome !== "done") w.reject(new Error(ev.error ?? "Compaction cancelled"));
         else w.resolve();
       }
     }
@@ -715,7 +715,10 @@ export class ClaudeAdapter implements ProviderAdapter {
     const r: Rec = await this.require().control({ subtype: "get_context_usage", detail: "summary" }, 10_000);
     const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
     const cost = this.costBase + this.mapper.totalCost;
-    return { contextTokens: n(r.totalTokens), contextWindow: n(r.maxTokens), percent: n(r.percentage), cost: cost > 0 ? cost : null };
+    const tokens = n(r.totalTokens);
+    const updated = tokens && tokens >= 200_000 && this.file ? statSync(this.file, { throwIfNoEntry: false })?.mtimeMs : null;
+    const compactAt = updated ? updated + 70 * 60_000 : null;
+    return { contextTokens: tokens, ...(compactAt ? { compactAt } : {}), contextWindow: n(r.maxTokens), percent: n(r.percentage), cost: cost > 0 ? cost : null };
   }
 
   /** `get_usage`: the plan's windows, as T3 Code reads them. An API-key account has none. */

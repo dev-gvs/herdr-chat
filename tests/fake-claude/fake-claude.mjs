@@ -3,7 +3,7 @@
 // --output-format stream-json` with the control protocol. No dependencies.
 // Records are shaped like the real CLI's (docs/dev/research/samples/claude/).
 // See README.md for the scenario format and the replay mode.
-import { readFileSync, appendFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { utimesSync, readFileSync, appendFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
@@ -183,7 +183,7 @@ if (resumeId && !argv.includes("--fork-session") && existsSync(transcript)) {
   }
   cost = ids.size * 0.001;
 }
-let contextTokens = 20000;
+let contextTokens = scenario.contextTokens ?? 20000;
 
 function state(s) {
   if (STATES) out({ type: "system", subtype: "session_state_changed", state: s, ...base() });
@@ -525,6 +525,11 @@ async function localCommand(prompt, ctx) {
   if (name === "compact") {
     out({ type: "system", subtype: "status", status: "compacting", ...base() });
     await sleep(scenario.compactMs ?? 200);
+    if (scenario.compactError) {
+      out({ type: "system", subtype: "status", status: null, compact_result: "failed", compact_error: scenario.compactError, ...base() });
+      result(ctx, { num_turns: 0, result: scenario.compactError, is_error: true, local_command: "compact" });
+      return true;
+    }
     const before = contextTokens;
     contextTokens = 3000;
     out({ type: "system", subtype: "status", status: null, compact_result: "success", ...base() });
@@ -824,6 +829,7 @@ async function control(rec) {
       if (request.settings?.effortLevel) effort = request.settings.effortLevel;
       return ok();
     case "get_context_usage":
+      if (scenario.idleMs && existsSync(transcript)) utimesSync(transcript, new Date(), new Date(Date.now() - scenario.idleMs));
       return ok({ totalTokens: contextTokens, maxTokens: 1000000, percentage: Math.round((contextTokens / 1000000) * 100), model: resolved(), categories: [] });
     case "rename_session":
       out({ type: "system", subtype: "session_title_changed", title: request.title, ...base() });
