@@ -3706,7 +3706,7 @@ export default class HerdrChat extends View {
       reply: (it, cx) => this.replyTo(it, cx), quote: (it, cx) => this.quoteClip(it, cx),
       // A Herdr whose TextView reports selections has the toolbar (selection.js); else the clipboard's passage.
       quotable: this.nativeSelect ? null : (it) => this.quotes.clipCitation(it),
-      selected: (it) => (this.nativeSelect && it.kind === "assistant" ? (view, s, cx) => { this.selection.changed(it.id, view, s); cx.notify(); } : null),
+      selected: (it) => (this.nativeSelect && (it.kind === "assistant" || it.kind === "proposed_plan") ? (view, s, cx) => { this.selection.changed(it.id, view, s); cx.notify(); } : null),
       selId: (item, id) => this.selection.idOf(item, id),
     };
   }

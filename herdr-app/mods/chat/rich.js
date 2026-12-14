@@ -73,6 +73,12 @@ const above = (heading, prev) => (prev == null ? 0 : heading ? SPACE.headingAbov
 export function markdown(id, text, onSelect, opts) {
   const src = opts?.linkify === false ? (text || " ") : linkifyMarkdownFiles(text || " ");
   const parts = mdChunks(src);
+  for (const p of parts) {
+    if (p.heading && opts?.headingOffset) {
+      p.text = p.text.replace(/^( {0,3})(#{1,6})(?=\s|$)/, (_, indent, hashes) =>
+        indent + "#".repeat(Math.min(6, hashes.length + opts.headingOffset)));
+    }
+  }
   const onLink = opts?.onLink ?? null;
   const onLinkMenu = opts?.onLinkMenu ?? null;
   const piece = (p, pid) => (p.table ? tableWithMenu(pid, p.table, prose(pid, p.text, onSelect, onLink, onLinkMenu), opts) : prose(pid, p.text, onSelect, onLink, onLinkMenu));

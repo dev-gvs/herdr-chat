@@ -87,3 +87,21 @@ if want quote; then
   shot quote-4-edit 0.6
   expect no_mod_errors "no mod errors" 3
 fi
+
+if want plan-find; then
+  step "Find and cite a passage in a folded proposed plan"
+  CHAT=$(open_chat_p plan-find codex plan-find)
+  ready
+  send_text "make a plan"
+  expect '[ "$(count_kind proposed_plan)" = 1 ] && [ "$(phase)" = idle ]' "plan on the timeline" 12
+  PLAN=$(d 'next(i["id"] for i in d["items"] if i["kind"]=="proposed_plan")')
+  shot plan-folded 0.3
+  cmd shortcut:find
+  cmd find:type:checksum
+  expect '[ "$(d "\"plan:$PLAN\" in d[\"expanded\"] and \"$PLAN\" in d[\"find\"][\"marked\"]")" = true ]' "find opens the plan and marks the match" 8
+  shot plan-match 0.8
+  cmd find:close
+  cmd "cite:$PLAN:final checksum"
+  expect '[ "$(d "len(d[\"quotes\"])")" = 1 ]' "cited the proposed plan" 5
+  shot plan-cite 0.3
+fi

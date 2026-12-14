@@ -48,6 +48,7 @@ export function userSegments(text: string): string[] {
 
 function segments(it: Item): string[] {
   if (it.kind === "user") return userSegments(it.text ?? "");
+  if (it.kind === "proposed_plan") return [it.text];
   if (it.kind !== "assistant" || !it.text) return [];
   return splitBlocks(it.text, it.streaming).flatMap((b) =>
     b.type === "markdown" ? [b.text] : b.type === "code" ? [b.code] : b.type === "mermaid" ? [b.source] : [],

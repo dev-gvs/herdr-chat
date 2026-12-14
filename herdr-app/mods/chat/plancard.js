@@ -142,9 +142,16 @@ export class PlanCards {
         .child(div().flex_none().px(8).py(1).rounded(6).bg(t.raised).text_size(11.5).font_medium().text_color(t.foreground).child("Plan"))
         .child(div().flex_1().min_w(0).truncate().text_size(13.5).font_medium().text_color(t.foreground).child(title)))
       .when(!it.streaming, (e) => e.child(menu));
+    const marks = c.find?.(it.id);
+    const id = `pp-${it.id}${collapsed ? "-c" : ""}`;
+    const hiddenHeading = expanded && marks && text.slice(0, text.trimEnd().length - body.length)
+      .toLowerCase().includes(marks.query.toLowerCase());
+    const content = marks ? marks.markdown(hiddenHeading ? text : body) : body;
     const md = div().relative().mt(16).text_size(14).line_height("22px")
       .when(collapsed, (e) => e.max_h(416).overflow_hidden())
-      .child(markdown(`pp-${it.id}${collapsed ? "-c" : ""}`, body || " "))
+      .child(markdown(c.selId?.(it.id, id) ?? id, content || " ", c.selected?.(it), {
+        owner: c.owner, t, onLink: c.openLink, onLinkMenu: c.openLinkMenu, headingOffset: 3,
+      }))
       .when(collapsed, (e) => e.child(div().absolute().left(0).right(0).bottom(0).h(96).bg(alpha(t.surface, 0.85))));
     const toggle = canCollapse ? h_flex().mt(16).justify_center()
       .child(h_flex().id(`plan-toggle-${it.id}`).h(28).px(12).items_center().rounded(7).border_1().border_color(t.input).cursor_pointer()

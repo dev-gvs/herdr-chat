@@ -367,6 +367,10 @@ export class FindBar {
       else v.expanded.add(`user-fold:${id}`);
       return;
     }
+    if (it.kind === "proposed_plan") {
+      v.expanded.add(`plan:${id}`);
+      return;
+    }
     if (it.kind !== "assistant") return;
     const list = it.blocks?.length ? it.blocks : [{ type: "markdown", text: it.text ?? "" }];
     let seen = 0;

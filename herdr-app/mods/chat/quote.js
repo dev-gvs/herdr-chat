@@ -54,7 +54,7 @@ export function citationLabel(c) {
 // The citation of `clip` (copied text) in answer `it`, or null when it isn't from there.
 export function citationOf(it, clip) {
   const want = flat(clip).trim();
-  if (!want || it?.kind !== "assistant") return null;
+  if (!want || (it?.kind !== "assistant" && it?.kind !== "proposed_plan")) return null;
   const text = readable(it.text);
   let at = text.indexOf(want);
   let quote = want;
