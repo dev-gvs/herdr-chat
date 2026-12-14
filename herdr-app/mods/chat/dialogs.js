@@ -168,9 +168,10 @@ export class DialogCard {
       const fg = allow ? t.solid_foreground : deny ? t.ansi1 : t.foreground;
       return h_flex().id(`dlg-choice-${ch.id}`).h(30).px(12).gap(8).items_center().rounded(10).cursor_pointer()
         .border_1().border_color(allow ? t.solid : deny ? alpha(t.ansi1, 0.45) : t.input).bg(bg).text_color(fg)
-        .text_size(12.5).font_medium().hover((s) => s.opacity(0.88)).tooltip(ch.description ?? ch.label)
+        .text_size(12.5).font_medium().hover((s) => s.opacity(0.88)).tooltip(ch.warning ?? ch.description ?? ch.label)
         .on_click((_e, cx) => answer("choice", this.choiceAnswer(ch), cx))
-        .child(div().text_size(10.5).opacity(0.65).child(String(i + 1))).child(ch.label);
+        .child(div().text_size(10.5).opacity(0.65).child(String(i + 1))).child(ch.label)
+        .when(Boolean(ch.warning), e => e.child(icon("alert", 12).text_color(t.blocked)));
     };
     let wrap = null;
     if (hasDeny && this.field) {

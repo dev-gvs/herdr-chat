@@ -457,14 +457,16 @@ if want v3 || want codex; then
   expect '[ "$(d "\"off\" not in d[\"capabilities\"][\"thinkingLevels\"] and len(d[\"capabilities\"][\"thinkingLevels\"]) > 0")" = true ]' "effort levels from the model, without off ($(d 'd["capabilities"]["thinkingLevels"]'))" 10
   shot v3-6-empty-codex 0.5
   cmd click:chip:thinking
-  expect '[ "$(d "d[\"picker\"][\"kind\"]")" = thinking ]' "the effort picker" 5
+  expect '[ "$(d "d[\"picker\"][\"area\"]")" = effort ]' "the effort picker" 5
   cmd focus; sleep 0.3
-  keys_or "down enter" '[ "$(d "d[\"picker\"]")" = null ]' "key:down;key:enter" "↓ Enter picks the next level (the picker closes)"
+  keys_or "down enter" '[ "$(d "d[\"thinking\"] == d[\"picker\"][\"effort\"][1]")" = true ]' "key:down;key:enter" "↓ Enter applies the next effort level"
+  keys_or esc '[ "$(d "d[\"picker\"]")" = null ]' "key:escape" "Escape closes the model picker"
   expect 'agent_log codex | grep -q "thread/settings/update\|\"effort\""' "the effort reached Codex" 8
 
   step "codex: a command approval (1 = allow), for the session (2), decline with a reason (Esc)"
   send_text "run the tests"
   open_dialog permission "Codex asks before the command"
+  [ "$(d 'd["dialog"]["warnings"]')" = '["acceptForSession"]' ] && ok "only the session grant has a warning" || fail "approval warning scope"
   shot v3-2-codex-permission 0.4
   ask_key "text:1" '[ "$(d "d[\"dialog\"] is None and d[\"lastAnswer\"] is not None")" = true ]' "1 answers the command's card"
   expect '[ "$(phase)" = idle ] && [ "$(last_tool status)" = done ]' "the command ran" 15
@@ -600,20 +602,19 @@ def where(x):
 print(where(sys.argv[2]))
 PY
   }
-  # Thinking $T shows as $1 and the activity line says Working with no timer: one counter on screen.
-  counts_once() { local want=$1; until_ '[ "$(shown $T)" = "$want" ] && [ "$(line)" = "Working -" ]' 3 && ok "$2" || fail "$2: $T $(shown $T), the line $(line)"; }
+  counts_once() { local want=$1; until_ '[ "$(shown $T)" = "$want" ] && [ "$(line)" = "none -" ]' 3 && ok "$2" || fail "$2: $T $(shown $T), the line $(line)"; }
   send_text "think it over"
   until_ 'T=$(thinking_at 0); [ -n "$T" ]' 10 || fail "no top-level thinking streamed"
-  counts_once row "top level: its row is on screen; the activity line says Working, no timer"
+  counts_once row "top level: its row is on screen; no duplicate activity line"
   shot v3-6-codex-thinking 0.2
   until_ 'T=$(thinking_at 1); [ -n "$T" ]' 15 || fail "no subagent thinking streamed"
   P=$(parent_of "$T"); G=$(group_of "$P")
   [ -n "$G" ] || fail "the subagent's card isn't in a work group"
-  counts_once "live row of $P" "a subagent's thinking, its card folded in a closed group: the card's live row counts, the line says Working"
+  counts_once "live row of $P" "a subagent's thinking, its card folded in a closed group: the card's live row counts, no duplicate activity line"
   shot v3-6-codex-thinking-folded-agent 0.2
   cmd "toggle:$G"; cmd "toggle:kids:$P"
   until_ '[ "$(opened $G $P)" = "true true" ]' 3 || fail "the group and the card didn't open: $(opened $G $P)"
-  counts_once "open card $P" "the group and the card opened: its row in the card counts, the line says Working"
+  counts_once "open card $P" "the group and the card opened: its row in the card counts, no duplicate activity line"
   cmd "toggle:$G"
   until_ '[ "$(opened $G $P)" = "false true" ]' 3 || fail "the group didn't close: $(opened $G $P)"
   counts_once "open card $P" "the group closed, the card left open: the group still shows the card, its row counts"

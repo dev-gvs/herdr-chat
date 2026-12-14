@@ -815,7 +815,7 @@ export class CodexAdapter implements ProviderAdapter {
           tool: { name: "fileChange", args: pending?.args ?? { changes: [] }, callId: String(p.itemId) },
           choices: [
             { id: "accept", label: "Allow once", kind: "allow" },
-            { id: "acceptForSession", label: "Always allow (this session)", kind: "allow_always" },
+            { id: "acceptForSession", label: "Always allow (this session)", kind: "allow_always", warning: "Allows matching requests without asking again in this session." },
             { id: "decline", label: "Deny", kind: "deny", description: "Codex continues without it" },
             { id: "cancel", label: "Deny and stop", kind: "deny", description: "Stops the turn" },
           ],
@@ -835,7 +835,7 @@ export class CodexAdapter implements ProviderAdapter {
           id: askId, kind: "permission", title: "Grant Codex more permissions?", ...(msg ? { message: msg } : {}),
           choices: [
             { id: "turn", label: "Allow for this turn", kind: "allow" },
-            { id: "session", label: "Allow for this session", kind: "allow_always" },
+            { id: "session", label: "Allow for this session", kind: "allow_always", warning: "Allows matching requests without asking again in this session." },
             { id: "deny", label: "Deny", kind: "deny" },
           ],
         };
@@ -875,7 +875,7 @@ export class CodexAdapter implements ProviderAdapter {
     };
     list.forEach((d, i) => {
       if (d === "accept") add({ id: "accept", label: "Allow once", kind: "allow" }, d);
-      else if (d === "acceptForSession") add({ id: "acceptForSession", label: "Always allow (this session)", kind: "allow_always" }, d);
+      else if (d === "acceptForSession") add({ id: "acceptForSession", label: "Always allow (this session)", kind: "allow_always", warning: "Allows matching requests without asking again in this session." }, d);
       else if (d === "decline") add({ id: "decline", label: "Deny", kind: "deny", description: "Codex continues without it" }, d);
       else if (d === "cancel") {
         if (!decisions.has("decline")) add({ id: "decline", label: "Deny", kind: "deny", description: "Codex continues without it" }, "decline");
@@ -885,10 +885,10 @@ export class CodexAdapter implements ProviderAdapter {
         if (o.acceptWithExecpolicyAmendment) {
           const cmd = o.acceptWithExecpolicyAmendment.execpolicy_amendment;
           const shown = Array.isArray(cmd) ? cmd.join(" ") : "this command";
-          add({ id: `amend${i}`, label: `Always allow \`${shown.length > 60 ? shown.slice(0, 59) + "…" : shown}\``, kind: "allow_always", description: "Adds a rule to Codex's exec policy" }, d);
+          add({ id: `amend${i}`, label: `Always allow \`${shown.length > 60 ? shown.slice(0, 59) + "…" : shown}\``, kind: "allow_always", warning: `Adds a rule to allow commands starting with ${shown} without asking again.` }, d);
         } else if (o.applyNetworkPolicyAmendment) {
           const a: Rec = o.applyNetworkPolicyAmendment.network_policy_amendment ?? {};
-          add({ id: `net${i}`, label: `Always allow ${a.host ?? "this host"}`, kind: "allow_always" }, d);
+          add({ id: `net${i}`, label: `Always allow ${a.host ?? "this host"}`, kind: "allow_always", warning: "Adds a network rule to allow this host without asking again." }, d);
         }
       }
     });

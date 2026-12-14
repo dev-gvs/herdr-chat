@@ -97,7 +97,7 @@ export type BackgroundTask = {
 // ---------------------------------------------------------------- asks
 
 export type PermissionChoice = {
-  id: string; label: string; kind: "allow" | "allow_always" | "deny" | "other"; description?: string;
+  id: string; label: string; kind: "allow" | "allow_always" | "deny" | "other"; description?: string; warning?: string;
   /** A deny's reason field: the question the typed text answers (the client's default: "Why not?"). */
   reasonPrompt?: string;
 };

@@ -3403,7 +3403,7 @@ export default class HerdrChat extends View {
       background: s.background?.length ? { title: presentBackground(s.background)?.title, ids: s.background.map((x) => x.id), open: Boolean(this.bgWork?.open), outputs: [...(this.bgWork?.outputs.keys() ?? [])] } : null,
       shellMode: Boolean(this.shellMode),
       heldRequest: this.heldRequest,
-      dialog: this.visibleDialog() ? { id: s.dialog.id, method: s.dialog.method, title: s.dialog.title, value: this.dialog.field ? this.dialog.value() : null, commandShown: this.dialog.commandShown ?? null,
+      dialog: this.visibleDialog() ? { id: s.dialog.id, method: s.dialog.method, title: s.dialog.title, value: this.dialog.field ? this.dialog.value() : null, warnings: s.dialog.choices?.filter(x => x.warning).map(x => x.id), commandShown: this.dialog.commandShown ?? null,
         ...this.dialog.form?.debugState() } : null,
       childApprovals: this.childApprovals.debugState(),
       statuses: s.statuses.map((x) => ({ key: x.key, text: x.spans.map((y) => y.text).join("") })),

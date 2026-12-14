@@ -1150,7 +1150,12 @@ export class Chat {
         }
         d = {
           id, method: "permission", title, ...(ask.message !== undefined ? { message: stripAnsi(ask.message) } : {}),
-          ...(tool ? { tool } : {}), choices: ask.choices.map((c) => ({ ...c, label: stripAnsi(c.label) })),
+          ...(tool ? { tool } : {}), choices: ask.choices.map((c) => ({
+            ...c, label: stripAnsi(c.label),
+            ...(c.kind === "allow_always" && !c.warning ? {
+              warning: "Allows matching requests without asking again." + (c.description ? " " + stripAnsi(c.description) : ""),
+            } : {}),
+          })),
         };
         break;
       }
