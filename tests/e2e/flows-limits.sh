@@ -78,7 +78,7 @@ EOF
 
   step "limits: a same-provider model switch draws a quiet note under the user bubble"
   cmd click:chip:model
-  expect '[ "$(d "d[\"picker\"][\"kind\"]")" = model ]' "the model picker" 10
+  expect '[ "$(d "d[\"picker\"][\"kind\"] == \"model\" and len(d[\"picker\"][\"items\"]) > 2")" = true ]' "the model picker" 10
   cmd click:picker:2
   expect 'agent_log claude | grep -q "\"set_model\""' "set_model reached Claude" 8
   cmd key:escape

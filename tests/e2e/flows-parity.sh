@@ -363,6 +363,7 @@ if want queue-preview; then
   cmd "drop:$E2E/../../herdr-app/preview.png"
   expect '[ "$(d "len(d[\"composer\"][\"chips\"])")" = 1 ]' "image attached"
   cmd $'type:review this\n    keep the indentation'
+  expect '[ "$(d "d[\"composer\"][\"text\"].startswith(\"review this\")")" = true ]' "the draft is typed" 5
   cmd shortcut:followUp
   expect '[ "$(d "len(d[\"queue\"][\"attachments\"])")" = 1 ]' "queued image" 5
   expect '[ "$(d "any(box[-2:] == [32,32] for boxes in d[\"thumbsSeen\"].values() for box in boxes)")" = true ]' "32px queued thumbnail" 5
@@ -431,8 +432,11 @@ if want queued-fresh; then
   send_text "slow start please"
   expect '[ "$(phase)" = working ]' "first turn running" 5
   cmd type:/clear
+  expect '[ "$(d "d[\"composer\"][\"text\"]")" = /clear ]' "/clear is typed" 5
   cmd click:send
+  expect '[ "$(d "d[\"composer\"][\"text\"]")" = "" ]' "/clear is taken" 5
   cmd "type:try again"
+  expect '[ "$(d "d[\"composer\"][\"text\"]")" = "try again" ]' "the prompt is typed" 5
   cmd click:send
   expect '[ "$(d "len(d[\"queue\"][\"freshIds\"])")" = 1 ]' "fresh prompt waits for the current run" 4
   shot queued-fresh 0.2

@@ -278,11 +278,10 @@ do_() {
 }
 # Poll a condition (a shell snippet) for up to $2 seconds (default 10).
 until_() {
-  local deadline=$((SECONDS + ${2:-10})) n=0
+  local deadline=$((SECONDS + ${2:-10}))
   until eval "$1" >/dev/null 2>&1; do
     [ $SECONDS -lt $deadline ] || return 1
-    n=$((n + 1))
-    if [ "$n" -le 25 ]; then sleep 0.025; elif [ "$n" -le 45 ]; then sleep 0.06; else sleep 0.15; fi
+    sleep 0.2
   done
 }
 # Now, in seconds with a fraction (for timings).

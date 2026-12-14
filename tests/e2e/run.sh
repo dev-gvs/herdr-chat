@@ -142,6 +142,7 @@ ready() {
   expect connected "connected" 25
   expect '[ "$(phase)" = idle ]' "the agent is idle" 15
   until_ '[ "$(d "d[\"hostHidden\"]")" = true ]' 10 || note "the host's pane isn't hidden yet"
+  sleep 0.6
   cmd focus
   until_ '[ "$(d "d[\"composer\"][\"focused\"]")" = true ]' 5 || note "the composer didn't report focus"
 }
@@ -150,6 +151,7 @@ ready() {
 # Setup: whatever it took to send, the checks after it are about the prompt.
 send_text() {
   type_text "$1"; BYCMD_NEXT=
+  sleep 0.3
   keys enter
   until_ '[ "$(d "d[\"composer\"][\"text\"]")" = "" ]' 3 && return 0
   note "Enter didn't send \"$1\": again"
