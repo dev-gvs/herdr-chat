@@ -70,7 +70,7 @@ test("an extension command's dialog outside a run: handled, blocked status, answ
 });
 
 test("startup dialog: Pi can't read stdin until session_start ends, the host explains it and shows the dialog", async () => {
-  const h = await startHost({ name: "startup-dialog", scenario: "startup-dialog.json", speed: 1 });
+  const h = await startHost({ name: "startup-dialog", scenario: "startup-dialog.json", speed: 1, env: { HERDR_CHAT_STARTUP_HINT_MS: "300" } });
   try {
     const c = h.client;
     await c.waitFor((x) => x.state.dialog !== null, 3000, "dialog shown");
@@ -86,7 +86,7 @@ test("startup dialog: Pi can't read stdin until session_start ends, the host exp
 });
 
 test("startup dialog with a timeout: Pi resolves it itself, then the chat works", async () => {
-  const h = await startHost({ name: "startup-dialog-t", scenario: "startup-dialog-timeout.json", speed: 1 });
+  const h = await startHost({ name: "startup-dialog-t", scenario: "startup-dialog-timeout.json", speed: 8, env: { HERDR_CHAT_STARTUP_HINT_MS: "300" } });
   try {
     const c = h.client;
     await c.waitFor((x) => x.state.dialog !== null, 3000, "dialog shown");

@@ -96,7 +96,7 @@ test("tui-session: Antigravity by the conversation its process tree has open", {
     for (const f of files) writeFileSync(f, "");
     // The TUI: a launcher (sh) whose child holds the files, as a node-launched agy's would.
     const script = `const fs = require("fs"); for (const f of JSON.parse(process.argv[1])) fs.openSync(f, "r"); console.log("open"); setTimeout(() => {}, 30000);`;
-    const tui = spawn("sh", ["-c", `"$0" -e "$1" "$2"; true`, process.execPath, script, JSON.stringify(files)], { stdio: ["ignore", "pipe", "ignore"] });
+    const tui = spawn("sh", ["-c", `"$0" -e "$1" "$2"; true`, process.execPath, script, JSON.stringify(files)], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
     await once(tui.stdout!, "data");
     return tui;
   };
@@ -114,7 +114,7 @@ test("tui-session: Antigravity by the conversation its process tree has open", {
       try {
         check(ask_(tui.pid!), tui.pid!);
       } finally {
-        tui.kill();
+        try { process.kill(-tui.pid!, "SIGKILL"); } catch { tui.kill("SIGKILL"); }
       }
     });
   }

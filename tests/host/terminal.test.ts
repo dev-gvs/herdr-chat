@@ -79,7 +79,7 @@ test("reconnect mid-stream: a client that leaves and returns catches up to the s
 
 test("auth: wrong token, no hello and junk are closed without a reply", async () => {
   const { connect } = await import("node:net");
-  const h = await startHost({ name: "auth", speed: 1 });
+  const h = await startHost({ name: "auth", speed: 1, env: { HERDR_CHAT_HELLO_TIMEOUT_MS: "350" } });
   try {
     const port = h.registry!.port!;
     const tryLine = (line: string | null) =>
@@ -98,7 +98,7 @@ test("auth: wrong token, no hello and junk are closed without a reply", async ()
     assert.equal(junk.data, "");
     const silent = await tryLine(null);
     assert.equal(silent.data, "");
-    assert.ok(silent.closedMs >= 4500 && silent.closedMs < 7000, `closed after ${silent.closedMs} ms`);
+    assert.ok(silent.closedMs >= 300 && silent.closedMs < 2000, `closed after ${silent.closedMs} ms`);
     // The registry is private.
     const { statSync } = await import("node:fs");
     const { registryPath } = await import("../../host/registry.ts");

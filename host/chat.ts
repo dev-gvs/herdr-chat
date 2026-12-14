@@ -48,9 +48,9 @@ export type { ModelInfo, Capabilities };
 export const MAX_SNAPSHOT_ITEMS = 200;
 const MAX_SNAPSHOT_BYTES = 6 * 1024 * 1024;
 const SEND_REPLY_WAIT_MS = 1500;
-const STARTUP_DIALOG_HINT_MS = 10_000;
+const STARTUP_DIALOG_HINT_MS = Number(process.env.HERDR_CHAT_STARTUP_HINT_MS ?? "10000") || 10_000;
 const STARTUP_TIMEOUT_MS = 45_000;
-const COMMAND_HINT_MS = 10_000;
+const COMMAND_HINT_MS = Number(process.env.HERDR_CHAT_COMMAND_HINT_MS ?? "10000") || 10_000;
 // A chat host's own command line (bin/herdr-chat-host or its .mjs, or host/main.ts/.js run by node): not a TUI.
 const CHAT_HOST = /herdr-chat-(host|subagent)(\.mjs)?$|host[\\/]main\.[jt]s$/;
 

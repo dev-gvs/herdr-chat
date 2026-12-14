@@ -22,7 +22,7 @@ async function turn(h: ClaudeHost, text: string, answer?: (d: any) => object, ex
 }
 
 test("claude fixture main.jsonl (no session-state events): text, a bash ask, Write + Edit diffs, a deny", async () => {
-  const h = await startClaude({ name: "claude-fx-main", speed: 4, replay: "main.jsonl" });
+  const h = await startClaude({ name: "claude-fx-main", speed: 30, replay: "main.jsonl" });
   try {
     await h.client.waitFor(idle, 10_000);
     let items = await turn(h, "Reply with exactly the word: hello");
@@ -67,7 +67,7 @@ test("claude fixture main.jsonl (no session-state events): text, a bash ask, Wri
 });
 
 test("claude fixture extra.jsonl: image prompt + summarized thinking, deferred tools, a subagent, a question, web search, a missing tool", async () => {
-  const h = await startClaude({ name: "claude-fx-extra", speed: 4, replay: "extra.jsonl" });
+  const h = await startClaude({ name: "claude-fx-extra", speed: 30, replay: "extra.jsonl" });
   try {
     await h.client.waitFor(idle, 10_000);
     const img = join(h.dir, "red.png");
@@ -114,7 +114,7 @@ test("claude fixture extra.jsonl: image prompt + summarized thinking, deferred t
 });
 
 test("claude fixture v2.jsonl (session-state events, uuids): a steer folded mid-turn, plan-mode asks, /context", async () => {
-  const h = await startClaude({ name: "claude-fx-v2", speed: 4, replay: "v2.jsonl" });
+  const h = await startClaude({ name: "claude-fx-v2", speed: 12, replay: "v2.jsonl" });
   try {
     const c = h.client;
     await c.waitFor(idle, 10_000);

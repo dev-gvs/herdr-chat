@@ -149,7 +149,7 @@ test("a lost agent_settled: the get_state probe settles the run", async () => {
 });
 
 test("a command that never answers: a hint after 10 s, Esc still stops it; the child gets HERDR_CHAT_HOST and HC_TERMINAL_ID", async () => {
-  const h = await startHost({ name: "hung-cmd", speed: 1, env: { HC_TERMINAL_ID: "t42" }, scenario: { extensionCommands: { panel: [{ hang: true }] } } });
+  const h = await startHost({ name: "hung-cmd", speed: 1, env: { HC_TERMINAL_ID: "t42", HERDR_CHAT_COMMAND_HINT_MS: "300" }, scenario: { extensionCommands: { panel: [{ hang: true }] } } });
   try {
     const c = h.client;
     await c.waitFor(idle, 10_000);

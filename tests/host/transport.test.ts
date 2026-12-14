@@ -167,7 +167,7 @@ test("a stalled reader: a WebSocket client that stops ACKing mid-stream keeps it
 });
 
 test("refused: a wrong token, a silent client and a web page get nothing over the WebSocket", async () => {
-  const h = await startHost({ name: "ws-refused", speed: 4 });
+  const h = await startHost({ name: "ws-refused", speed: 4, env: { HERDR_CHAT_HELLO_TIMEOUT_MS: "350" } });
   try {
     const wsPort = h.registry!.wsPort!;
 
@@ -181,7 +181,7 @@ test("refused: a wrong token, a silent client and a web page get nothing over th
     await silent.opened();
     const t0 = Date.now();
     await silent.until(() => silent.closed, 8000, "no hello is closed");
-    assert.ok(Date.now() - t0 >= 4500, `closed after ${Date.now() - t0} ms`);
+    assert.ok(Date.now() - t0 >= 300, `closed after ${Date.now() - t0} ms`);
     assert.deepEqual(silent.records, []);
 
     const page = new WsClient(wsPort, { Origin: "https://example.com" });

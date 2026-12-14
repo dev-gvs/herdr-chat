@@ -39,7 +39,7 @@ function racer(stateDir: string, chat: string, at: number): Racer {
 
 /** CONTENDERS processes claim `chat` at one instant (after their start-up). */
 async function round(stateDir: string, chat: string): Promise<{ racers: Racer[]; results: Result[] }> {
-  const at = Date.now() + 900;
+  const at = Date.now() + 250;
   const racers = Array.from({ length: CONTENDERS }, () => racer(stateDir, chat, at));
   return { racers, results: await Promise.all(racers.map((r) => r.result)) };
 }

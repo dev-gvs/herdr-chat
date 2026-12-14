@@ -7,7 +7,7 @@ import type { Chat, Patch, Sink } from "./chat.ts";
 import { hostBuild } from "./build.ts";
 
 export const PROTOCOL_VERSION = 1;
-const HELLO_TIMEOUT_MS = 5000;
+const HELLO_TIMEOUT_MS = Number(process.env.HERDR_CHAT_HELLO_TIMEOUT_MS ?? "5000") || 5000;
 const MAX_CLIENT_BUFFER = 64 * 1024 * 1024;
 /** Keepalive: a read on Herdr's `net` module fails after ~30 s idle (a mod on the legacy TCP link). */
 const PING_MS = Number(process.env.HERDR_CHAT_PING_MS ?? "15000") || 15000;
