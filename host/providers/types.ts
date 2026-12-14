@@ -85,6 +85,8 @@ export type Capabilities = {
 export type BackgroundTask = {
   id: string;
   kind: "subagent" | "command" | "monitor" | "background_task";
+  progress?: string;
+  updatedAt?: number;
   description?: string;
   command?: string;
   awaited?: boolean;

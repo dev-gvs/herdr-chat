@@ -8,6 +8,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { alpha, icon } from "./util.js";
 import { buildRows } from "./rows.js";
+import { commandLine } from "./cards.js";
 import { outputBox } from "./rich.js";
 
 const KINDS = {
@@ -82,10 +83,11 @@ export class BackgroundWork {
   tick(cx) {
     const tasks = this.tasks();
     if (!tasks.length) {
-      const was = this.open || this.outputs.size || this.stopping.size;
+      const was = this.open || this.outputs.size || this.stopping.size || this.showDetails;
       if (this.open) this.close(cx);
       this.outputs.clear();
       this.stopping.clear();
+      this.showDetails = false;
       if (was) cx.notify();
       return;
     }
@@ -93,6 +95,7 @@ export class BackgroundWork {
     for (const id of [...this.stopping]) if (id !== "*" && !ids.has(id)) this.stopping.delete(id);
     for (const id of [...this.outputs.keys()]) if (!ids.has(id)) this.outputs.delete(id);
     if (this.open) this.poll(tasks.filter((x) => x.output), cx);
+    else if (!this.showDetails && tasks.length === 1 && tasks[0].output && !this.outputs.get(tasks[0].id)?.text) this.poll(tasks, cx);
     cx.notify();
   }
 
@@ -167,17 +170,27 @@ export class BackgroundWork {
     const allCommands = p.items.every((x) => x.task.kind !== "subagent");
     const started = only?.task.startedAt ?? null;
     const stopAll = this.stopping.has("*");
-    const description = only ? null : p.items.map((x) => x.label).join(", ");
-    const head = h_flex().id("bg-strip").min_h(28).px(10).py(4).gap(8).items_center().text_size(12)
-      .child(icon(allCommands ? "terminal" : "circle-dashed", 12).text_color(t.dim))
-      .child(div().flex_none().max_w(only ? 10000 : 260).truncate().text_color(t.foreground)
+    const newest = p.items.filter(x => x.task.progress).sort((a, b) => (b.task.updatedAt ?? 0) - (a.task.updatedAt ?? 0))[0];
+    const progress = newest?.task.progress?.replace(/\s+/g, " ").trim();
+    const description = only ? progress : progress ? `${newest.label}: ${progress}` : p.items.map(x => x.label).join(", ");
+    const onlyDesc = only?.task.description?.trim();
+    const onlyCmd = only?.task.command?.trim();
+    const showDetails = !only || (only.task.kind === "subagent" && Boolean(only.task.item)) ||
+      (Boolean(onlyDesc) && onlyDesc !== onlyCmd && onlyDesc !== only.label) ||
+      (Boolean(onlyCmd) && onlyCmd !== only.label) ||
+      Boolean(this.outputs.get(only.task.id)?.text) ||
+      (p.title.length + (description?.length ?? 0)) * 7 > c.colW - 134;
+    this.showDetails = Boolean(showDetails);
+    const head = h_flex().id("bg-strip").min_h(24).px(4).gap(6).items_center().bg(t.background).text_size(12)
+      .child(icon(allCommands ? "terminal" : "circle-dashed", 14).text_color(t.dim))
+      .child(div().min_w(0).max_w(Math.max(70, c.colW - (showDetails ? 186 : 130))).truncate().text_color(t.muted)
         .when(Boolean(only?.command), (e) => e.font_family(c.mono)).child(p.title))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(description ?? ""))
-      .children(started ? [div().flex_none().text_color(t.dim).child(elapsed(c.now - started))] : [])
-      .child(inlineButton("bg-details", "Details", t, (cx) => this.control("bg:details", cx)))
-      .child(inlineButton("bg-stop", stopAll ? "Stopping..." : "Stop", t, (cx) => this.control("bg:stop", cx), { disabled: stopAll }));
-    return v_flex().w_full().rounded(10).border_1().border_color(t.border).bg(t.surface).overflow_hidden()
-      .child(head);
+      .child(div().flex_1().min_w(0).truncate().text_color(alpha(t.muted, 0.72)).child(description ?? ""))
+      .child(h_flex().flex_none().ml(6).gap(10).items_center()
+        .children(started ? [div().flex_none().text_color(t.dim).child(elapsed(c.now - started))] : [])
+        .when(Boolean(showDetails), e => e.child(inlineButton("bg-details", "Details", t, (cx) => this.control("bg:details", cx))))
+        .child(inlineButton("bg-stop", stopAll ? "Stopping..." : "Stop", t, (cx) => this.control("bg:stop", cx), { disabled: stopAll })));
+    return head.w_full().transition("opacity", { duration: 150, easing: "ease-out" });
   }
 
   details(t, c, height) {
@@ -187,17 +200,22 @@ export class BackgroundWork {
       const desc = x.description?.trim();
       const title = desc && desc !== x.command?.trim() ? desc : x.command ? "Command" : kindOf(x.kind).one;
       const out = this.outputs.get(x.id);
-      const lines = out?.text ? out.text.replace(/\n$/, "").split("\n").map((l) => [{ text: l }]) : null;
+      const lines = out?.text ? (out.lines?.length ? out.lines : out.text.replace(/\n$/, "").split("\n").map((l) => [{ text: l }])) : null;
       const stopping = this.stopping.has(x.id) || this.stopping.has("*");
       return v_flex().id(`bg-task-${x.id}`).gap(6).text_size(12.5)
         .child(h_flex().gap(12).items_center()
           .child(div().flex_1().min_w(0).truncate().font_medium().text_color(t.foreground).child(title))
           .child(div().flex_none().text_size(11.5).text_color(t.muted).child(holds([x]) ? "Waiting" : "Running")))
-        .children(x.command ? [div().rounded(6).border_1().border_color(t.border).bg(alpha(t.foreground, 0.03)).p(8)
-          .font_family(c.mono).text_size(12).text_color(alpha(t.foreground, 0.85)).child(x.command)] : [])
+        .when(Boolean(x.progress), e => e.child(div().text_color(t.muted).child(x.progress)))
+        .children(x.command ? [commandLine(x.command, c)] : [])
         .children(lines ? [div().max_h(200).overflow_y_scroll().child(outputBox(`bg-${x.id}`, lines, c, { cap: OUTPUT_LINES }))] : [])
         .child(h_flex().gap(12).items_center()
-          .children(x.kind === "subagent" && x.item ? [inlineButton(`bg-open-${x.id}`, "Open subagent", t, (cx) => this.control(`bg:open:${x.id}`, cx))] : [])
+          .children(x.kind === "subagent" && x.item ? [
+            div().id(`bg-open-${x.id}`).flex_none().px(10).py(4).rounded(6).border_1().border_color(t.border).bg(t.raised)
+              .text_size(12).font_medium().text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
+              .on_click((_e, cx) => { cx.stop_propagation(); this.control(`bg:open:${x.id}`, cx); })
+              .child("Open subagent"),
+          ] : [])
           .child(inlineButton(`bg-stop-${x.id}`, stopping ? "Stopping..." : "Stop", t, (cx) => this.control(`bg:stop:${x.id}`, cx), { muted: true, disabled: stopping })));
     });
     return v_flex().id("bg-dialog").w_full().max_w(610).max_h(Math.max(100, height - 32))

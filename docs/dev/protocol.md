@@ -765,6 +765,8 @@ background: {                    // what the agent has running in the background
   awaited?: boolean;             // the agent waits on it before it finishes
   startedAt?: number;            // epoch ms, when the host first saw it
   item?: string;                 // the tool card that started it
+  progress?: string;
+  updatedAt?: number;            // Unix milliseconds of the latest progress update
   output?: boolean;              // background_output can read it
 }[];
 ```
@@ -794,7 +796,8 @@ A shell item runs beside the agent's runs: a run's end doesn't close it, only th
 |---|---|---|---|
 | `shell` | `command` (without the `!`) | `{}` | runs it as the person's shell command in the session's folder. Refused without `capabilities.shell`. Claude Code: the CLI's `bash_command` input, beside the conversation (no run); the model doesn't see it, so the next prompt carries each one as its first text blocks, `<bash-input>…</bash-input>` and `<bash-stdout>…</bash-stdout><bash-stderr>…</bash-stderr>[<bash-exit-code>N</bash-exit-code>]` (the TUI's `!` format, 30 000 chars of each stream); history turns them, and the TUI's own `!` rows, back into shell items. Codex: `thread/shellCommand`, unsandboxed, a turn of its own while idle (the core counts it as the person's run, not an autonomous one) |
 | `background_stop` | `task?` | `{}` | stops that task; without `task`, every one listed |
-| `background_output` | `task` | `{text, truncated}` | the end of its output; refused for a task without `output` |
+| `force_stop` | | `{}` | terminate the agent after a pending interrupt. The next send restarts the agent on its session |
+| `background_output` | `task` | `{text, truncated, lines}` | the end of its output; refused for a task without `output` |
 
 ## v3.11 (fork): usage limits, the proposed plan, decline and redirect, model switches (additive)
 

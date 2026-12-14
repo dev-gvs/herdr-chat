@@ -773,10 +773,11 @@ export class Chat {
     this.notice("error", `${msg}\nSend a message or use /reload to restart ${this.agent} on this session.`);
   }
 
-  async stopAgent(): Promise<void> {
+  async stopAgent(force = false): Promise<void> {
     if (!this.adapter.alive) return;
     this.stopping = true;
     this.generation++;
+    if (force) this.killAgent();
     await this.adapter.dispose();
     if (this.runActive) this.timeline.markStopped(Date.now());
     this.runActive = false;
@@ -2193,10 +2194,12 @@ export class Chat {
     return {};
   }
 
-  async backgroundOutput(task: unknown): Promise<{ text: string; truncated: boolean }> {
+  async backgroundOutput(task: unknown) {
     const a = this.requireAgent();
     if (!a.taskOutput || typeof task !== "string" || !this.state.background.some((t) => t.id === task && t.output)) throw new Error("That task has no output to show");
-    return a.taskOutput(task);
+    const result = await a.taskOutput(task);
+    const lines = result.text ? toSpanLines(result.text.replace(/\n$/, "").split("\n")) : [];
+    return { ...result, lines };
   }
 
   toolOutput(itemId: string): { text: string } {
@@ -2447,6 +2450,14 @@ export class Chat {
         return this.savePlan(String(a.item ?? ""), a.to === "downloads" ? null : String(a.path ?? ""));
       case "abort":
         return this.abort();
+      case "force_stop":
+        if ((!this.busy && this.expectRun === 0) || !this.runAborted) throw new Error("The interrupted run has already ended");
+        await this.stopAgent(true);
+        this.runAborted = false;
+        this.set({ phase: "exited", error: null, background: [] });
+        this.terminalState("idle");
+        this.notice("info", "Agent stopped. Send a message to restart it.");
+        return {};
       // `message`, not `id`: `id` is the request's own.
       case "queue_remove":
         return this.queueRemove(String(a.message ?? ""));

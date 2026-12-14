@@ -75,7 +75,7 @@ import { Minimap } from "./minimap.js";
 import { detailsChip, detailsModel, rememberSideChat, sideChatsOf, toggleSection } from "./details.js";
 import { relatedChip, relatedModel } from "./related.js";
 import { Stash, typedChar } from "./stash.js";
-import { BackgroundWork, presentBackground } from "./background.js";
+import { BackgroundWork, elapsed, presentBackground } from "./background.js";
 import { shellChip, shellCommandOf } from "./shell.js";
 import { recoveryBanner, recoveryWords } from "./limits.js";
 import { blocking, solid, topFade } from "./overlay.js";
@@ -174,6 +174,7 @@ export default class HerdrChat extends View {
     this.flashText = null;
     this.sending = false;
     this.stopPhase = null;
+    this.stopRequestedAt = null;
     this.sendNotice = null;
     this.promptTooLong = null; // the oversized-send warning (composer.js), while it stands
     this.ops = [];
@@ -1082,6 +1083,7 @@ export default class HerdrChat extends View {
     const s = this.store.state;
     if (!this.store.working() && this.stopPhase) {
       this.stopPhase = null;
+      this.stopRequestedAt = null;
       this.stopGuardUntil = Date.now() + 500;
     } else if (this.store.working()) this.stopGuardUntil = 0;
     this.syncRequest(cx);
@@ -1280,9 +1282,10 @@ export default class HerdrChat extends View {
   }
 
   abort(cx) {
-    if (this.stopPhase === "pending") return;
+    if (this.stopPhase === "pending" || this.stopPhase === "forcing") return;
     if (this.store.working()) {
       this.stopPhase = "pending";
+      this.stopRequestedAt = Date.now();
       const request = this.stopRequest = {};
       cx.timer.after(10000, cx => {
         if (this.stopRequest !== request || this.stopPhase !== "pending") return;
@@ -2923,6 +2926,18 @@ export default class HerdrChat extends View {
       case "send": return this.send(cx);
       case "peek:tab": return this.openAsTab(cx);
       case "peek:close": return this.closePeek();
+      case "force-stop":
+        if (this.stopPhase !== "timedOut") return;
+        this.stopPhase = "forcing";
+        cx.spawn(async cx => {
+          try { await this.req("force_stop", {}, cx); }
+          catch (e) {
+            if (this.stopPhase === "forcing") this.stopPhase = "timedOut";
+            this.flash(message(e), cx);
+          }
+          cx.notify();
+        });
+        return cx.notify();
       case "stop": return this.abort(cx);
       case "restart":
         if (this.conn.status === "stopped" || this.conn.status === "failed") { this.byeAt = null; this.conn.restart(); }
@@ -3450,7 +3465,7 @@ export default class HerdrChat extends View {
       phase: s.phase, error: s.error, model: s.model ? `${s.model.provider}/${s.model.id}` : null, thinking: s.thinking,
       chipPopup: this.chipPopover.dump(), visibility: this.visibility, sessionFile: s.sessionFile, sessionName: s.sessionName, usage: s.usage, queue: s.queue,
       plan: s.plan?.steps?.length ? { ...planProgress(s.plan), steps: s.plan.steps.map((x) => [x.text, x.status]), open: Boolean(this.planOpen) } : null,
-      background: s.background?.length ? { title: presentBackground(s.background)?.title, ids: s.background.map((x) => x.id), open: Boolean(this.bgWork?.open), outputs: [...(this.bgWork?.outputs.keys() ?? [])] } : null,
+      background: s.background?.length ? { title: presentBackground(s.background)?.title, progress: s.background.map(x => x.progress), details: this.bgWork?.showDetails, ids: s.background.map((x) => x.id), open: Boolean(this.bgWork?.open), outputs: [...(this.bgWork?.outputs.keys() ?? [])] } : null,
       shellMode: Boolean(this.shellMode),
       heldRequest: this.heldRequest,
       dialog: this.visibleDialog() ? { id: s.dialog.id, method: s.dialog.method, title: s.dialog.title, value: this.dialog.field ? this.dialog.value() : null, warnings: s.dialog.choices?.filter(x => x.warning).map(x => x.id), commandShown: this.dialog.commandShown ?? null,
@@ -3823,7 +3838,22 @@ export default class HerdrChat extends View {
         }, flash: (text, cx) => this.flash(text, cx),
       })].filter(Boolean))
       .on_size_change((sz, cx) => { if (sz.height !== this.bottomH) { this.bottomH = sz.height; this.debug.mark(); cx.notify(); } })
-      .children([this.childApprovals.view(t, c)].filter(Boolean))
+      .when(Boolean(this.stopPhase), (e) => {
+        const unresponsive = this.stopPhase === "timedOut" || this.stopPhase === "forcing";
+        const forcing = this.stopPhase === "forcing";
+        const stopAge = this.stopRequestedAt ? elapsed(c.now - this.stopRequestedAt) : null;
+        return e.child(h_flex().id("stop-now").px(4).gap(6).items_center().text_size(12).text_color(t.muted).min_h(24).bg(t.background)
+          .child(icon(unresponsive ? "alert" : "circle-stop", 14).text_color(unresponsive ? t.blocked : t.dim))
+          .child(div().flex_none().child(unresponsive ? "Agent not responding to Stop" : "Stopping"))
+          .child(div().flex_1().min_w(0).truncate().text_color(alpha(t.muted, 0.72))
+            .child(unresponsive ? "It may be short on memory. Force stop kills its processes." : ""))
+          .child(h_flex().flex_none().ml(6).gap(10).items_center()
+            .children(stopAge ? [div().flex_none().text_color(t.dim).child(stopAge)] : [])
+            .when(unresponsive, (a) => a.child(div().id("force-stop").flex_none().text_color(forcing ? t.dim : t.accent)
+              .when(!forcing, (b) => b.cursor_pointer().hover((s) => s.text_decoration_1()).on_click((_e, cx) => this.control("force-stop", cx)))
+              .child(forcing ? "Force stopping..." : "Force stop")))));
+      })
+      .children([this.childApprovals.view(t, c, { hideAttention: Boolean(this.visibleDialog()) })].filter(Boolean))
       .when(Boolean(this.visibleDialog()), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), { ...c, room: this.dialogRoom(), stop: question ? stopButton(t, abort, this.colW() < 640 ? 32 : 28, this.stopPhase) : null })))
       .when(Boolean(this.freshSession), e => e.child(h_flex().gap(8).items_center().bg(t.surface).px(12).py(8).rounded(10)
         .child(icon("eraser", 15).text_color(t.accent))

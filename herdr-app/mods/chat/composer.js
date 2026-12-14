@@ -588,7 +588,7 @@ export class Composer {
 }
 
 export function stopButton(t, abort, size, phase) {
-  const pending = phase === "pending";
+  const pending = phase === "pending" || phase === "forcing";
   const shortcut = keyHint("stop", { inFields: true });
   return h_flex().id("stop").flex_none().w(size).h(size).rounded(size / 2).items_center().justify_center()
     .bg(alpha(t.ansi1, 0.9)).text_color("#ffffff")

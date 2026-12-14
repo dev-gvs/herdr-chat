@@ -430,6 +430,7 @@ async function runSubagent(step, ctx) {
     toolResult(id, `Async agent launched successfully.\nagentId: ${agentId}`, false, { isAsync: true, status: "async_launched", agentId, description: input.description, prompt: input.prompt, outputFile: "" }, accept);
     bgLive.set(agentId, { task_type: "local_agent", description: input.description, tool_use_id: id, timer: null });
     bgChanged();
+    if (s.progress) out({ type: "system", subtype: "task_progress", task_id: agentId, description: s.progress, ...base() });
     const run = subagentSteps(s, id, agentId, agentFile).then(() => {
       if (!bgLive.has(agentId)) return; // stopped
       bgLive.delete(agentId);

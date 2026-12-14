@@ -48,6 +48,9 @@ EOF
   cmd "click:child:$KID:deny"
   expect '[ "$(d "len(d[\"childApprovals\"])")" = 0 ]' "the approval leaves the parent" 10
   expect '[ "$(hc get "$KID" --json | python3 -c "import json,sys; print((json.load(sys.stdin).get(\"status\") or {}).get(\"state\"))")" != blocked ]' "the sub-agent no longer waits" 10
+  hc send "$KID" "ask me" >>"$LOG" 2>&1 || fail "send a question"
+  expect '[ "$(d "any(x[\"method\"] == \"questions\" for x in d[\"childApprovals\"])")" = true ]' "child question in the parent" 15
+  shot child-question
   hc kill "$KID" >>"$LOG" 2>&1
   no_mod_errors && ok "no mod or render errors" || fail "mod or render errors (run.log)"
 fi

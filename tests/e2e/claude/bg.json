@@ -1,10 +1,17 @@
 {
  "turns": [
   {
+   "match": "quiet",
+   "steps": [
+    { "bgTask": { "id": "quiet", "description": "npm test", "command": "npm test", "lines": ["\u001b[32mpassed\u001b[0m"], "everyMs": 6500, "forever": true } },
+    { "text": "Testing." }
+   ]
+  },
+  {
    "match": "dev server",
    "steps": [
     { "bgTask": { "id": "bdev", "command": "npm run dev", "description": "Start the dev server", "lines": ["> vite", "ready on http://localhost:5173", "GET / 200"], "everyMs": 400, "forever": true } },
-    { "subagent": { "description": "Check the e2e flows", "type": "Explore", "prompt": "Check the flows", "background": "outlives", "steps": [{ "sleep": 60000 }] } },
+    { "subagent": { "description": "Check the e2e flows", "type": "Explore", "prompt": "Check the flows", "background": "outlives", "progress": "Checking the assertion helpers", "steps": [{ "sleep": 60000 }] } },
     { "text": "The dev server runs in the background, and the explorer is checking the flows." }
    ]
   }

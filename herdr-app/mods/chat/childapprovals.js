@@ -9,10 +9,10 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Popup } from "gpui-base";
-import { terminals } from "herdr";
+import { terminals, openOverlay } from "herdr";
 import { Connection, runsHost } from "./connection.js";
 import { Store } from "./store.js";
-import { message } from "./util.js";
+import { alpha, message, icon } from "./util.js";
 
 const isChild = (t, parent) => t.parent === parent && t.state === "live" && Boolean(t.labels?.["herdr-chat.chat"]) && runsHost(t);
 
@@ -54,7 +54,7 @@ class Child {
 
   dialog() {
     const d = this.store.state.dialog;
-    return d?.method === "permission" ? d : null;
+    return d?.method === "permission" || d?.method === "questions" ? d : null;
   }
 }
 
@@ -135,14 +135,29 @@ export class ChildApprovals {
   }
 
   debugState() {
-    return this.pending().map((k) => ({ address: k.address, chat: k.chat, title: k.title, dialog: k.dialog().id,
-      choices: k.dialog().choices.map((x) => x.id), connection: k.conn.status, responding: k.responding, error: k.error, moreOpen: k.moreOpen }));
+    return this.pending().map((k) => ({ address: k.address, chat: k.chat, title: k.title, dialog: k.dialog().id, method: k.dialog().method,
+      choices: (k.dialog().choices ?? []).map((x) => x.id), connection: k.conn.status, responding: k.responding, error: k.error, moreOpen: k.moreOpen }));
   }
 
-  view(t, c) {
+  view(t, c, { hideAttention = false } = {}) {
     const list = this.pending();
     if (!list.length) return null;
-    return v_flex().id("child-approvals").gap(8).max_h(320).overflow_y_scroll().children(list.map((k) => this.card(k, t, c)));
+    const items = list.map((k) => {
+      const question = k.dialog().method === "questions";
+      const open = () => openOverlay({ mod: "chat", kind: "dialog", width: 0.8, height: 0.8, props: { chat: k.chat, peek: k.address } });
+      const line = hideAttention ? null : h_flex().px(4).gap(6).items_center().text_size(12).min_h(24).bg(t.background).text_color(t.muted)
+        .child(icon(question ? "message" : "shield", 14).text_color(t.accent))
+        .child(div().flex_none().child(question ? "Subagent needs input" : "Subagent needs approval"))
+        .child(div().flex_1().min_w(0).truncate().text_color(alpha(t.muted, 0.72)).cursor_pointer()
+          .hover((s) => s.text_decoration_1()).on_click(open).child(k.title))
+        .child(div().id("open-child-" + k.chat).flex_none().ml(6).cursor_pointer().text_color(t.accent)
+          .hover((s) => s.text_decoration_1()).on_click(open)
+          .child(question ? "Open question" : "Open approval"));
+      if (question) return line;
+      return line ? v_flex().gap(4).child(line).child(this.card(k, t, c)) : this.card(k, t, c);
+    }).filter(Boolean);
+    if (!items.length) return null;
+    return v_flex().id("child-approvals").gap(8).max_h(320).overflow_y_scroll().children(items);
   }
 
   card(k, t, c) {
@@ -157,13 +172,13 @@ export class ChildApprovals {
     const more = choices.filter((x) => !primary.includes(x));
     const canRespond = k.conn.status === "connected" && !k.responding;
     const id = (s) => `child-${k.address}-${s}`;
-    const button = (ch) => div().id(id(`choice-${ch.id}`)).flex_none().text_size(12).font_medium()
+    const button = (ch) => h_flex().items_center().gap(4).id(id(`choice-${ch.id}`)).flex_none().text_size(12).font_medium()
       .text_color(ch.kind === "allow" ? t.foreground : t.muted)
       .when(canRespond, (e) => e.cursor_pointer().hover((s) => s.underline().text_color(t.foreground))
         .on_click((_e, cx) => this.respond(k.address, ch.id, cx)))
       .when(!canRespond, (e) => e.opacity(0.64))
-      .when(Boolean(ch.description), (e) => e.tooltip(ch.description))
-      .child(ch.label);
+      .when(Boolean(ch.warning || ch.description), (e) => e.tooltip(ch.warning || ch.description))
+      .child(ch.label).when(Boolean(ch.warning), e => e.child(icon("alert", 12).text_color(t.blocked)));
     const trigger = div().id(id("more")).flex_none().text_size(12).font_medium().text_color(t.muted)
       .when(canRespond, (e) => e.cursor_pointer().hover((s) => s.underline().text_color(t.foreground))
         .on_click((_e, cx) => this.control(`${k.address}:more`, cx)))
@@ -172,8 +187,8 @@ export class ChildApprovals {
     const menu = v_flex().id(id("more-menu")).p(4).min_w(160).rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_md()
       .on_mouse_down_out((_e, cx) => { k.moreOpen = false; this.o.onChange(cx); })
       .children(more.map((ch) => h_flex().id(id(`more-${ch.id}`)).px(8).py(5).rounded(6).text_size(12.5).text_color(t.foreground)
-        .cursor_pointer().hover((s) => s.bg(t.hover)).when(Boolean(ch.description), (e) => e.tooltip(ch.description))
-        .on_click((_e, cx) => this.respond(k.address, ch.id, cx)).child(ch.label)));
+        .cursor_pointer().hover((s) => s.bg(t.hover)).when(Boolean(ch.warning || ch.description), (e) => e.tooltip(ch.warning || ch.description))
+        .on_click((_e, cx) => this.respond(k.address, ch.id, cx)).child(ch.label).when(Boolean(ch.warning), e => e.child(icon("alert", 12).text_color(t.blocked)))));
     return v_flex().id(id("card")).p(12).rounded(8).border_1().border_color(t.border).bg(t.background).text_size(12)
       .child(div().mb(8).font_medium().text_color(t.foreground).child(`Approval needed from ${k.title}`))
       .child(div().id(id("detail")).max_h(160).overflow_y_scroll().font_family(c.mono).text_color(t.foreground).child(detail.text))

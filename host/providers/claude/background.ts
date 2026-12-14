@@ -12,7 +12,7 @@ const READABLE = new Set(["local_bash", "monitor_mcp", "monitor_ws"]);
 
 export class ClaudeBackground {
   private live: Rec[] = [];
-  private seen = new Map<string, { at: number; callId?: string }>();
+  private seen = new Map<string, { at: number; callId?: string; progress?: string; updatedAt?: number }>();
 
   /** A system record's `background` event, when it changes the list. `toolName`: the tool a call id belongs to. */
   onSystem(rec: Rec, toolName: (callId: string) => string | undefined): NormalizedEvent | null {
@@ -22,6 +22,14 @@ export class ClaudeBackground {
       for (const id of this.seen.keys()) if (!ids.has(id)) this.seen.delete(id);
       for (const t of this.live) if (!this.seen.has(t.task_id)) this.seen.set(t.task_id, { at: Date.now() });
       return this.event(toolName);
+    }
+    if (rec.subtype === "task_progress" && typeof rec.task_id === "string" && typeof rec.description === "string") {
+      const task = this.seen.get(rec.task_id) ?? { at: Date.now() };
+      task.progress = rec.description;
+      task.updatedAt = Date.now();
+      if (typeof rec.tool_use_id === "string" && !task.callId) task.callId = rec.tool_use_id;
+      this.seen.set(rec.task_id, task);
+      return this.live.some((t) => t.task_id === rec.task_id) ? this.event(toolName) : null;
     }
     if (rec.subtype === "task_started" && typeof rec.task_id === "string") {
       const s = this.seen.get(rec.task_id) ?? { at: Date.now() };
@@ -56,6 +64,7 @@ export class ClaudeBackground {
         id: t.task_id, kind,
         ...(description ? { description } : {}),
         ...(t.awaited === true ? { awaited: true } : {}),
+        ...(s?.progress ? { progress: s.progress, updatedAt: s.updatedAt } : {}),
         ...(s ? { startedAt: s.at } : {}),
         ...(s?.callId ? { callId: s.callId } : {}),
         ...(READABLE.has(type) ? { output: true } : {}),
