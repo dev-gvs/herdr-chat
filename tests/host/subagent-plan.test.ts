@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseArgs } from "../../host/args.ts";
-import { planSubagent } from "../../host/subagent.ts";
+import { ownsTerminal, planSubagent } from "../../host/subagent.ts";
 import type { ChatConfig } from "../../host/settings.ts";
 
 const config = { agent: () => ({ command: null, args: [], env: {} }), node: null, hc: null } as unknown as ChatConfig;
@@ -23,4 +23,11 @@ test("run without --model or --thinking leaves them to serve's defaults", () => 
 
 test("run refuses --model without a value", () => {
   assert.throws(() => plan(["--provider", "agy", "--model"]), /--model needs a value/);
+});
+
+test("a sub-agent labels only its own terminal, never a chat host's", () => {
+  assert.equal(ownsTerminal({ pid: 42, argv: ["node"], labels: {} }, 42), true);
+  assert.equal(ownsTerminal({ pid: 7, argv: ["/x/bin/herdr-chat-subagent.mjs", "--provider", "agy"], labels: {} }, 42), true);
+  assert.equal(ownsTerminal({ pid: 7, argv: ["/x/bin/herdr-chat-host", "serve"], labels: {} }, 42), false);
+  assert.equal(ownsTerminal({ pid: 42, argv: [], labels: { "herdr-chat.role": "host" } }, 42), false);
 });

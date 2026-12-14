@@ -79,14 +79,38 @@ export function planSubagent(o: { args: Args; env: NodeJS.ProcessEnv; cwd: strin
   };
 }
 
+/**
+ * Whether the terminal `hc get` describes is this launcher's own. An inherited HC_TERMINAL_ID isn't proof: an agent
+ * that runs the launcher in its shell tool passes on its chat host's id, and relabeling that host as a sub-agent
+ * makes the app show its hidden pane.
+ */
+export function ownsTerminal(info: { pid?: unknown; argv?: unknown; labels?: Record<string, unknown> }, pid: number): boolean {
+  if (info.labels?.["herdr-chat.role"] === "host") return false;
+  if (info.pid === pid) return true;
+  // Windows' .mjs shim starts node as a child, so the terminal's process is the shim.
+  return Array.isArray(info.argv) && info.argv.some((x) => typeof x === "string" && /herdr-chat-subagent(\.mjs)?$/.test(x));
+}
+
 /** Label the launcher's own terminal. A failure is a warning: the host still serves its parent. */
 export function labelSelf(plan: SubagentPlan): string | null {
-  if (!plan.terminal) return "not in a herdr-core terminal (no HC_TERMINAL_ID): no labels, the agents list shows its TUI peek";
+  const t = plan.terminal;
+  if (!t) return "not in a herdr-core terminal (no HC_TERMINAL_ID): no labels, the agents list shows its TUI peek";
+  const why = (e: unknown) => ((e as { stderr?: Buffer }).stderr?.toString() || (e as Error).message || String(e)).trim();
+  let info;
   try {
-    execFileSyncResolved(plan.hc, ["label", plan.terminal, ...plan.labels], { timeout: 5000, stdio: ["ignore", "ignore", "pipe"] });
+    info = JSON.parse(execFileSyncResolved(plan.hc, ["get", t, "--json"], { timeout: 5000, stdio: ["ignore", "pipe", "pipe"] }));
+  } catch (e) {
+    plan.terminal = null;
+    return `hc get ${t}: ${why(e)}: no labels`;
+  }
+  if (!ownsTerminal(info, process.pid)) {
+    plan.terminal = null;
+    return `terminal ${t} isn't this sub-agent's (HC_TERMINAL_ID was inherited): no labels; start it with \`hc run\``;
+  }
+  try {
+    execFileSyncResolved(plan.hc, ["label", t, ...plan.labels], { timeout: 5000, stdio: ["ignore", "ignore", "pipe"] });
     return null;
   } catch (e) {
-    const err = e as { stderr?: Buffer; message?: string };
-    return `hc label ${plan.terminal}: ${(err.stderr?.toString() || err.message || String(e)).trim()}`;
+    return `hc label ${t}: ${why(e)}`;
   }
 }

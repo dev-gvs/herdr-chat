@@ -367,6 +367,8 @@ async function main(): Promise<void> {
       }
       Object.assign(process.env, plan.env);
       const warning = labelSelf(plan);
+      // Not its own terminal: serve must not claim it or watch its pane.
+      if (!plan.terminal) delete process.env.HC_TERMINAL_ID;
       return serve(plan.serve, { hint: plan.hint, warning });
     }
     case "backend-reap": {

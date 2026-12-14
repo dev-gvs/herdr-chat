@@ -25,7 +25,7 @@ const FAKE_HC = join(ROOT, "tests", "fake-hc", "hc.mjs");
 const LOAD_MS = 45_000;
 const statuses = (s: string) => [...s.matchAll(/\u001b\]7501;state=(\w+):app=(\w+)/g)].map((m) => `${m[1]}:${m[2]}`);
 
-function launch(name: string, opts: { args?: string[]; env?: Record<string, string>; dir?: string } = {}) {
+function launch(name: string, opts: { args?: string[]; env?: Record<string, string>; dir?: string; terminal?: object } = {}) {
   const dir = opts.dir ?? realpathSync(mkdtempSync(join(tmpdir(), `herdr-chat-sub-${name}-`)));
   const app = join(dir, "app");
   const cwd = join(dir, "repo");
@@ -34,6 +34,8 @@ function launch(name: string, opts: { args?: string[]; env?: Record<string, stri
   mkdirSync(join(app, "mods", "chat"), { recursive: true });
   mkdirSync(cwd, { recursive: true });
   mkdirSync(hcDir, { recursive: true });
+  // `hc get` of its terminal: the launcher's own, unless the test passes a terminal it only inherited.
+  writeFileSync(join(hcDir, "t99.json"), JSON.stringify(opts.terminal ?? { state: "live", argv: [LAUNCHER], labels: {} }));
   // What install.sh writes, and the person's settings (test plumbing in "env", as the e2e's).
   writeFileSync(join(app, "mods", "chat", "config.json"), JSON.stringify({
     host: join(ROOT, "bin", WIN ? "herdr-chat-host.mjs" : "herdr-chat-host"), node: process.execPath, hc: FAKE_HC, pi: FAKE_PI,
@@ -178,6 +180,17 @@ test("herdr-chat-subagent: a failed self-label is a warning on the transcript, t
   } finally {
     h.proc.kill("SIGHUP");
     await h.exited;
+  }
+  // An agent that runs the launcher in its shell tool passes on its chat host's HC_TERMINAL_ID.
+  const inherited = launch("inherited", { terminal: { state: "live", pid: 1, argv: ["herdr-chat-host", "serve"], labels: { "herdr-chat.role": "host" } } });
+  try {
+    await inherited.waitStatus(/^idle:pi$/, LOAD_MS, "first status");
+    assert.match(inherited.transcript, /^! terminal t99 isn't this sub-agent's/m);
+    assert.deepEqual(inherited.labelCalls(), []);
+    assert.equal(readRegistry(inherited.stateDir, inherited.chat()!)!.terminal, null);
+  } finally {
+    inherited.proc.kill("SIGHUP");
+    await inherited.exited;
   }
   const bad = launch("chatflag", { args: ["--chat", "c-12345678"] });
   assert.equal(await bad.exited, 2);

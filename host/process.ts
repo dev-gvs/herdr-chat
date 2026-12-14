@@ -298,9 +298,9 @@ export function execFileResolved(command: string, args: string[], opts: ExecFile
   execFile(run.command, run.args, { ...opts, encoding: "utf8" }, (err, stdout, stderr) => cb(err, String(stdout), String(stderr)));
 }
 /** execFileSync, with the command resolved. */
-export function execFileSyncResolved(command: string, args: string[], opts: ExecFileSyncOptions): void {
+export function execFileSyncResolved(command: string, args: string[], opts: ExecFileSyncOptions): string {
   const run = os.resolve(command, args);
-  execFileSync(run.command, run.args, opts);
+  return String(execFileSync(run.command, run.args, opts) ?? "");
 }
 /** Whether the group of a child spawned with ownGroup (its pid) still runs anything. */
 export const groupAlive = (pid: number) => os.groupAlive(pid);
