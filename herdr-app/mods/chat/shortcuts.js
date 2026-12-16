@@ -26,6 +26,8 @@ export const SHORTCUTS = {
   tui: "Continue in the agent's terminal UI",
   resume: "Resume another session",
   latest: "Scroll to the latest message",
+  previousTurn: "Jump to the previous user turn",
+  nextTurn: "Jump to the next user turn",
   focusComposer: "Focus the composer",
   newChat: "New chat in this folder, same agent",
   find: "Find in chat",

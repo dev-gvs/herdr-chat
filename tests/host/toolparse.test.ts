@@ -64,6 +64,26 @@ test("toolparse: parseStructuredArgs, parseQuestionHistory and tokenizeShellComm
   );
   assert.deepEqual(qa, [{ question: "Which framework?", answer: "GPUI" }]);
 
+  const qaEmpty = parseQuestionHistory(
+    "AskUserQuestion",
+    JSON.stringify({ questions: [
+      { id: "q0", question: "Optional extras?", multiSelect: true },
+      { id: "q1", question: "Missing answer?", multiSelect: false },
+    ] }),
+    JSON.stringify({ answers: { q0: [] } }),
+  );
+  assert.deepEqual(qaEmpty, [
+    { question: "Optional extras?", answer: "None selected", emptySelection: true },
+    { question: "Missing answer?", answer: "" },
+  ]);
+
+  const qaQuotedEmpty = parseQuestionHistory(
+    "AskUserQuestion",
+    JSON.stringify({ questions: [{ question: "Optional extras?", multiSelect: true }] }),
+    'User has answered your questions: "Optional extras?"=""',
+  );
+  assert.deepEqual(qaQuotedEmpty, [{ question: "Optional extras?", answer: "None selected", emptySelection: true }]);
+
   const spans = tokenizeShellCommand('NODE_ENV=test npm test -- --grep "find" | head -n 5');
   assert.equal(spans.length, 1);
   assert.ok(spans[0]?.some((s) => s.text === "npm" && s.fg === "syn:title"));

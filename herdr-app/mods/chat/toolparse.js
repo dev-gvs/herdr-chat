@@ -192,12 +192,24 @@ export function parseQuestionHistory(name, argsText, output) {
   }
   const pairs = qs.map((q, idx) => {
     const heading = String(q?.question ?? q?.header ?? `Question ${idx + 1}`).trim();
+    const multiSelect = q?.multiSelect === true;
     let answer = "";
+    let emptySelection = false;
     if (answersMap && typeof answersMap === "object") {
-      const v = answersMap[heading] ?? answersMap[q?.id] ?? answersMap[String(idx)];
-      if (v != null) answer = Array.isArray(v) ? v.join(", ") : String(v);
+      const has = heading in answersMap ? heading : q?.id in answersMap ? q.id : String(idx) in answersMap ? String(idx) : null;
+      if (has != null) {
+        const v = answersMap[has];
+        if (Array.isArray(v)) {
+          if (v.length === 0) { answer = "None selected"; emptySelection = true; }
+          else answer = v.join(", ");
+        } else if (v != null) {
+          const s = String(v);
+          if (!s && multiSelect) { answer = "None selected"; emptySelection = true; }
+          else answer = s;
+        }
+      }
     }
-    return { question: heading, answer };
+    return { question: heading, answer, ...(emptySelection ? { emptySelection: true } : {}), _multiSelect: multiSelect };
   });
   if (!pairs.some((p) => p.answer) && outText) {
     // Parse `"Question"="Answer"` pairs or fall back to raw answer text on the first question.
@@ -205,13 +217,16 @@ export function parseQuestionHistory(name, argsText, output) {
     if (quoted.length) {
       for (const [, q, a] of quoted) {
         const hit = pairs.find((p) => p.question === q) ?? pairs.find((p) => !p.answer);
-        if (hit) hit.answer = a;
+        if (hit) {
+          if (!a && hit._multiSelect) { hit.answer = "None selected"; hit.emptySelection = true; }
+          else hit.answer = a;
+        }
       }
     } else if (pairs.length === 1) {
       pairs[0].answer = outText.replace(/^User has answered your questions?:\s*/i, "").trim();
     }
   }
-  return pairs;
+  return pairs.map(({ _multiSelect, ...rest }) => rest);
 }
 
 const SHELL_TOKEN = /(#.*$)|("(?:\\.|[^"\\])*"|'(?:[^'\\]|\\.)*')|(\|\||&&|;;|[|&;<>()]+)|(\s+)|([^\s|&;<>()"'#]+)/gm;

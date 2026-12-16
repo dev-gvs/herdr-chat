@@ -10,6 +10,8 @@
   "tui": "cmd-alt-t",
   "resume": "cmd-shift-r",
   "latest": "cmd-shift-b",
+  "previousTurn": null,
+  "nextTurn": null,
   "focusComposer": "cmd-l",
   "newChat": "cmd-shift-n",
   "find": "cmd-f",

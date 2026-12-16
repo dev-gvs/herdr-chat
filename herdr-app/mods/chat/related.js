@@ -7,6 +7,7 @@ import { h_flex, v_flex, Popover } from "gpui-base";
 import { alpha, duration, icon, plural, providerIcon, spinner } from "./util.js";
 import { plainLine } from "./plaintext.js";
 import { sideChatsOf } from "./details.js";
+import { levelLabel } from "./modelpicker.js";
 
 function statusLabel(status) {
   if (status === "running" || status === "pending") return "Running";
@@ -51,6 +52,7 @@ export function relatedModel(v) {
         title: plainLine(d?.description) || it.title || it.name || "Subagent",
         agentType: d?.agentType ?? null,
         model: d?.model ?? null,
+        reasoningEffort: d?.reasoningEffort ?? null,
         status: it.status ?? "done",
         steps: kids.length,
         elapsedMs,
@@ -104,6 +106,7 @@ function relatedPanel(v, m, t) {
         const running = a.status === "running" || a.status === "pending";
         const sc = statusColor(a.status, t);
         const provider = v.store.state.provider ?? v.provider ?? null;
+        const modelDisplay = [a.model ? v.modelName(a.model) : null, a.reasoningEffort ? levelLabel(a.reasoningEffort) : null].filter(Boolean).join(" · ");
         return v_flex().id(`related-agent-${a.id}`).px(8).py(5).gap(2).rounded(6).cursor_pointer()
           .hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
             v.expanded.add(`kids:${a.id}`);
@@ -112,7 +115,7 @@ function relatedPanel(v, m, t) {
           .child(h_flex().gap(6).items_center().text_size(12)
             .child(provider ? providerIcon(provider, 13) : icon("bot", 12).text_color(t.dim))
             .child(div().flex_1().min_w(0).truncate().font_medium().text_color(t.foreground).child(a.title))
-            .when(Boolean(a.model), (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(v.modelName(a.model))))
+            .when(Boolean(modelDisplay), (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(modelDisplay)))
             .child(div().flex_none().text_size(11).text_color(sc).child(statusLabel(a.status))))
           .child(h_flex().gap(8).items_center().text_size(11).text_color(t.dim)
             .child(plural(a.steps, "step"))

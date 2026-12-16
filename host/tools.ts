@@ -184,9 +184,15 @@ export function presentTool(map: ToolMap, name: string, args: unknown, cwd: stri
       const description = str(a.description) ?? str(a.prompt) ?? "";
       const agentType = str(a.subagent_type) ?? str(a.agentType);
       const model = str(a.model);
+      const reasoningEffort = str(a.reasoningEffort) ?? str(a.reasoning_effort);
       return {
         title: `Agent ${firstLine(description, 80)}`.trim(),
-        detail: { type: "agent", description, ...(agentType ? { agentType } : {}), ...(model ? { model } : {}) },
+        detail: {
+          type: "agent", description,
+          ...(agentType ? { agentType } : {}),
+          ...(model ? { model } : {}),
+          ...(reasoningEffort ? { reasoningEffort } : {}),
+        },
       };
     }
     case "mcp":

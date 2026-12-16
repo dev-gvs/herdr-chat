@@ -1668,6 +1668,14 @@ export default class HerdrChat extends View {
         return this.startHandoff("session", "tui", cx);
       case "resume": return toggle("sessions", () => this.openSessionsPicker(cx));
       case "latest": this.timeline.toBottom(); break;
+      case "previousTurn":
+      case "nextTurn": {
+        if (this.isEmpty()) return;
+        this.minimap.measure();
+        const target = this.minimap.neighbour(a === "previousTurn" ? -1 : 1);
+        if (target != null) this.minimap.go(target, cx);
+        return;
+      }
       case "focusComposer":
         if (this.picker) this.picker = null;
         this.composer.focus();

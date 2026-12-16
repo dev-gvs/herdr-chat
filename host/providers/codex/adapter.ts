@@ -200,7 +200,8 @@ export class CodexAdapter implements ProviderAdapter {
   private runOpen = false;
   private activeTurn: string | null = null;
   private promptEchoed = false;
-  private continued = false;
+  private lateInterruptAttempts = 0;
+  private modelOutputSinceLateInterrupt = false;
   private continuationTimer: ReturnType<typeof setTimeout> | null = null;
   private turnStarting: Promise<unknown> | null = null;
   private aborting = false;
@@ -467,7 +468,8 @@ export class CodexAdapter implements ProviderAdapter {
     if (this.continuationTimer) clearTimeout(this.continuationTimer);
     this.continuationTimer = null;
     this.promptEchoed = false;
-    this.continued = false;
+    this.lateInterruptAttempts = 0;
+    this.modelOutputSinceLateInterrupt = false;
     this.runOpen = false;
     this.activeTurn = null;
     this.turnStarting = null;
@@ -586,6 +588,10 @@ export class CodexAdapter implements ProviderAdapter {
     if (method === "item/commandExecution/outputDelta") this.bg.onDelta(p.itemId, p.delta);
     if (method === "item/started" || method === "item/agentMessage/delta" || method === "item/reasoning/summaryTextDelta") this.endRetry(true);
     const item: Rec | undefined = p.item;
+    if (mine && (method === "item/agentMessage/delta" || method === "item/reasoning/summaryTextDelta"
+        || ((method === "item/started" || method === "item/completed") && item?.type && item.type !== "userMessage"))) {
+      this.modelOutputSinceLateInterrupt = true;
+    }
     if (mine && method === "item/completed" && item?.type === "userMessage") this.onUserEcho(item);
     if (method === "item/started" && item?.type === "contextCompaction" && mine && this.compacting) {
       // Our manual compaction: its start is already shown.
@@ -663,17 +669,26 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   private retryLateInterrupt(turn: Rec): boolean {
-    if (this.aborting || this.continued || !this.promptEchoed || !this.activeTurn || turn.id !== this.activeTurn) return false;
+    const MAX_ATTEMPTS = 2;
+    if (this.aborting || !this.activeTurn || turn.id !== this.activeTurn) return false;
+    const attempt = this.lateInterruptAttempts + 1;
+    if (attempt > MAX_ATTEMPTS) return false;
+    // Empty continuations have no prompt to echo: the first retry relies on the echoed prompt,
+    // while a second retry requires fresh model output since the previous recovery.
+    const canRetry = attempt === 1 ? this.promptEchoed : this.modelOutputSinceLateInterrupt;
+    if (!canRetry) return false;
     const message = str(turn.error?.message);
     if (!message || (turn.error.codexErrorInfo != null && turn.error.codexErrorInfo !== "other")) return false;
     let failure: Rec;
     try { failure = JSON.parse(message); } catch { return false; }
     if (failure?.type !== "error" || failure.status !== 400 || failure.error?.type !== "invalid_request_error"
         || failure.error.message !== "no active upstream websocket for response.interrupt") return false;
-    this.continued = true;
+    const delayMs = Math.min(2000 * 2 ** (attempt - 1), 30_000);
+    this.lateInterruptAttempts = attempt;
+    this.modelOutputSinceLateInterrupt = false;
     this.activeTurn = null;
-    this.retryAttempt = 1;
-    this.emit({ type: "retry", phase: "start", attempt: 1, maxAttempts: 1, delayMs: 2000, error: message });
+    this.retryAttempt = attempt;
+    this.emit({ type: "retry", phase: "start", attempt, maxAttempts: MAX_ATTEMPTS, delayMs, error: message });
     this.continuationTimer = setTimeout(() => {
       this.continuationTimer = null;
       this.idleSeenAt = 0;
@@ -689,7 +704,7 @@ export class CodexAdapter implements ProviderAdapter {
       }).finally(() => {
         if (this.turnStarting === pending) this.turnStarting = null;
       });
-    }, 2000);
+    }, delayMs);
     return true;
   }
 
@@ -1082,7 +1097,8 @@ export class CodexAdapter implements ProviderAdapter {
     const proc = this.require();
     const threadId = this.requireThread();
     this.promptEchoed = false;
-    this.continued = false;
+    this.lateInterruptAttempts = 0;
+    this.modelOutputSinceLateInterrupt = false;
     const params: Rec = { threadId, input: this.buildInput(m, images), clientUserMessageId: id, ...this.turnOverrides };
     // Thinking is invisible unless a summary is asked for; ask once (it sticks), unless the user chose one.
     if (!this.settings.summary) params.summary = "auto";

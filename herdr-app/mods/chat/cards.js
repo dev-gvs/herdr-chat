@@ -24,6 +24,7 @@ import { modelSwitchNote, switchRow } from "./switchrow.js";
 import { questionAnswerPreview, shellCommandBlock, toolBodyView } from "./toolresults.js";
 import { subagentPreview } from "./related.js";
 import { withA11y } from "./announcer.js";
+import { levelLabel } from "./modelpicker.js";
 
 const MAX_LINES = 400;
 
@@ -600,9 +601,11 @@ function agentCard(it, d, c) {
   const title = plainLine(d.description) || it.title || it.name;
   const preview = !open ? subagentPreview(it, c.children) : "";
   const statusWord = needsApproval ? "Needs approval" : running ? "Running" : it.status === "error" ? "Failed" : it.status === "declined" ? "Stopped" : "Finished";
+  const effortLabel = d.reasoningEffort ? levelLabel(d.reasoningEffort) : null;
+  const modelDisplay = [d.model ? c.modelName?.(d.model) ?? d.model : null, effortLabel].filter(Boolean).join(" · ");
   const tipParts = [
     title,
-    [d.agentType, d.model ? c.modelName?.(d.model) ?? d.model : null, statusWord, elapsedMs != null && elapsedMs >= 100 ? duration(elapsedMs) : null, plural(kids.length, "step")].filter(Boolean).join(" · "),
+    [d.agentType, modelDisplay || null, statusWord, elapsedMs != null && elapsedMs >= 100 ? duration(elapsedMs) : null, plural(kids.length, "step")].filter(Boolean).join(" · "),
     preview && preview !== title ? preview : null,
   ].filter(Boolean);
   const avatar = c.provider
@@ -619,7 +622,7 @@ function agentCard(it, d, c) {
     .when(needsApproval, (e) => e.child(div().flex_none().text_size(12).font_medium().text_color(t.blocked).child("Needs approval")))
     .when(!needsApproval && Boolean(preview) && preview !== title, (e) => e.child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(preview)))
     .when(Boolean(d.agentType), (e) => e.child(chip(d.agentType, t.muted, t)))
-    .when(Boolean(d.model), (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(c.modelName?.(d.model) ?? d.model)))
+    .when(Boolean(modelDisplay), (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(modelDisplay)))
     .child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.dim).child(plural(kids.length, "step")))
     .when(elapsedMs != null && elapsedMs >= 100, (e) => e.child(div().flex_none().font_family(c.mono).text_size(11).text_color(t.dim).child(duration(elapsedMs))))
     .child(statusIcon(needsApproval ? "declined" : it.status, t))

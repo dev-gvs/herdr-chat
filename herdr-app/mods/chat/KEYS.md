@@ -46,6 +46,8 @@ Konsole's Ctrl+Alt+T).
 | `tui` | ⌥⌘T (`cmd-alt-t`) | Continues the chat in the agent's own terminal UI (`/tui`). |
 | `resume` | ⇧⌘R (`cmd-shift-r`) | Opens the sessions picker (`/resume`). |
 | `latest` | ⇧⌘B (`cmd-shift-b`) | Scrolls to the latest message. |
+| `previousTurn` | none | Jumps to the previous user turn in the timeline. |
+| `nextTurn` | none | Jumps to the next user turn in the timeline. |
 | `focusComposer` | ⌘L (`cmd-l`) | Puts the keyboard back in the composer and closes an open picker. |
 | `newChat` | ⇧⌘N (`cmd-shift-n`) | Opens a new chat tab with the same agent in the same folder. |
 | `find` | ⌘F (`cmd-f`) | Opens the find bar over the chat, or puts the keyboard back in it with its text selected. In the field, Enter goes to the next match, Shift+Enter to the previous one, Esc closes it. |

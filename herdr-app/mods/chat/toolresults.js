@@ -5,7 +5,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { alpha, codeLine, count, icon, plural } from "./util.js";
+import { alpha, codeLine, count, icon, plural, spans } from "./util.js";
 import { diffView, outputBox } from "./rich.js";
 import {
   buildSearchMatcher,
@@ -47,14 +47,38 @@ function clickablePath(id, path, line, c, { openDiff = null } = {}) {
     .child(shown);
 }
 
-// Syntax-highlighted shell command block (T3's ShellCommandBlock).
-export function shellCommandBlock(command, c) {
+const CMD_COLLAPSE_LINES = 4;
+
+function commandHeaderEl(command, c, { id = null, exitCode = null, framed = false } = {}) {
   const t = c.t;
-  const lines = tokenizeShellCommand(command);
-  return h_flex().gap(8).items_start().px(10).py(6).rounded(8).border_1().border_color(alpha(t.border, 0.55)).bg(t.surface)
+  const trimmed = String(command ?? "").replace(/\n$/, "");
+  const lines = tokenizeShellCommand(trimmed);
+  const cols = Math.max(40, Math.floor(((c.colW ?? 700) - 96) / 7.2));
+  const visualLines = trimmed.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / cols)), 0);
+  const cmdKey = id ? `cmd:${id}` : null;
+  const canCollapse = Boolean(cmdKey && (lines.length > CMD_COLLAPSE_LINES || visualLines > CMD_COLLAPSE_LINES));
+  const expanded = !canCollapse || Boolean(c.expanded?.has(cmdKey));
+  const shown = expanded ? lines : lines.slice(0, CMD_COLLAPSE_LINES);
+  const body = v_flex().flex_1().min_w(0)
+    .child(v_flex().w_full().min_w(0)
+      .when(!expanded, (e) => e.max_h(CMD_COLLAPSE_LINES * 18).overflow_hidden())
+      .children(shown.map((l) => (l.length ? spans(l, t, t.foreground) : div().h(18).child(" ")))))
+    .when(canCollapse, (e) => e.child(div().id(`cmd-toggle-${id}`).mt(4).text_size(11.5).text_color(t.muted).cursor_pointer()
+      .hover((s) => s.text_color(t.foreground).text_decoration_1())
+      .on_click((_e, cx) => { cx.stop_propagation(); c.toggle?.(cmdKey, cx); })
+      .child(expanded ? "Show less" : "Show more")));
+  return h_flex().gap(8).items_start().px(10).py(6)
+    .when(framed, (e) => e.rounded(8).border_1().border_color(alpha(t.border, 0.55)).bg(t.surface))
+    .when(!framed, (e) => e.bg(alpha(t.foreground, 0.05)))
     .font_family(c.mono).text_size(12).line_height("18px")
     .child(div().flex_none().text_color(t.dim).child("$"))
-    .child(v_flex().flex_1().min_w(0).overflow_x_scroll().children(lines.map((l) => codeLine(l, t, t.foreground))));
+    .child(body)
+    .when(exitCode != null && exitCode !== 0, (e) => e.child(div().id(id ? `cmd-exit-${id}` : "cmd-exit").flex_none().text_size(11.5).text_color(t.ansi1).child(`exit ${exitCode}`)));
+}
+
+// Syntax-highlighted shell command block (T3's ShellCommandBlock).
+export function shellCommandBlock(command, c) {
+  return commandHeaderEl(command, c, { framed: true });
 }
 
 function truncationBar(it, c) {
@@ -67,21 +91,22 @@ function truncationBar(it, c) {
 
 function bashBody(it, d, out, truncated, fullText, c) {
   const t = c.t;
-  const parts = [];
-  if (d.command) parts.push(shellCommandBlock(d.command, c));
+  const hasHead = Boolean(d.command) || (d.exitCode != null && d.exitCode !== 0);
+  let outputEl = null;
   if (out) {
     const lines = fullText == null && it.outputLines?.length ? it.outputLines : asLines(out);
-    parts.push(v_flex().w_full().rounded(8).border_1().border_color(alpha(t.border, 0.55)).bg(alpha(t.surface, 0.7)).px(10).py(6).gap(4)
+    outputEl = v_flex().w_full().px(10).py(6).gap(4)
+      .when(hasHead, (e) => e.border_t_1().border_color(alpha(t.border, 0.55)))
       .when(Boolean(truncated), (e) => e.child(truncationBar(it, c)))
-      .child(outputBox(it.id, lines, c, { cap: MAX_LINES, maxH: CMD_MAX_H, color: t.muted })));
+      .child(outputBox(it.id, lines, c, { cap: MAX_LINES, maxH: CMD_MAX_H, color: t.muted }));
   } else if (it.status !== "running" && it.status !== "pending") {
-    parts.push(div().text_size(11.5).text_color(t.dim).italic().child("No output."));
+    outputEl = div().w_full().px(10).py(6).text_size(11.5).text_color(t.dim).italic()
+      .when(hasHead, (e) => e.border_t_1().border_color(alpha(t.border, 0.55)))
+      .child("No output.");
   }
-  // T3 shows exit code in expanded details only when non-zero.
-  if (d.exitCode != null && d.exitCode !== 0) {
-    parts.push(div().text_size(11.5).font_family(c.mono).text_color(t.ansi1).child(`exit ${d.exitCode}`));
-  }
-  return v_flex().w_full().gap(6).children(parts);
+  return frame(t)
+    .when(hasHead, (e) => e.child(commandHeaderEl(d.command ?? "", c, { id: it.id, exitCode: d.exitCode ?? null })))
+    .children(outputEl ? [outputEl] : []);
 }
 
 function fileReadBody(it, d, out, truncated, fullText, c) {
@@ -175,7 +200,7 @@ function questionHistoryView(it, pairs, c) {
   return frame(t).child(v_flex().px(10).py(8).gap(8).children(pairs.map((p, i) => v_flex().gap(2)
     .when(i > 0, (e) => e.pt(6).border_t_1().border_color(alpha(t.border, 0.5)))
     .child(div().text_size(12).text_color(t.muted).child(p.question))
-    .child(div().text_size(12.5).font_medium().text_color(p.answer ? t.foreground : t.dim).child(p.answer || "No answer recorded")))));
+    .child(div().text_size(12.5).font_medium().text_color(p.answer && !p.emptySelection ? t.foreground : t.dim).child(p.answer || "No answer recorded")))));
 }
 
 function textDiff(id, text, c) {

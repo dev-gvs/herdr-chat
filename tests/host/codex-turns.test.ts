@@ -408,3 +408,19 @@ test("codex stops after one unsuccessful continuation", async () => {
     assert.equal(h.requests("turn/start").length, 2);
   } finally { await h.stop(); }
 });
+
+test("codex recovers a second late interrupt after fresh model output and caps at two retries", async () => {
+  const h = await codexHost({ name: "cx-late-twice", scenario: { prompts: [
+    { match: "^hello", once: true, steps: [{ fail: lateInterrupt, failInfo: "other" }] },
+    { match: "^$", once: true, steps: [{ text: "Halfway there." }, { fail: lateInterrupt, failInfo: "other" }] },
+    { match: "^$", once: true, steps: [{ text: "Finished." }] },
+  ] } });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10000);
+    await c.req("send", { text: "hello" });
+    await c.waitFor(answered(/Finished/), 15000);
+    assert.equal(h.requests("turn/start").length, 3);
+    assert.equal(c.items.filter((i) => i.kind === "user" && i.text === "hello").length, 1);
+  } finally { await h.stop(); }
+});
