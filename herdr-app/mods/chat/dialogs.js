@@ -184,8 +184,9 @@ export class DialogCard {
       .children(head ? [head] : [])
       .children(cmd ? [cmd] : [])
       .children(diff ? [diff] : [])
-      // A plan to approve (Claude's ExitPlanMode) is markdown: render it as such, scrolling when long.
-      .when(Boolean(d.message), (e) => e.child(/\n|^#|\*\*/.test(d.message)
+      // A plan to approve (Claude's ExitPlanMode) is markdown: render it as such, scrolling when long,
+      // unless a matching ProposedPlanCard is already shown in the timeline above.
+      .when(Boolean(d.message) && !c.hideDialogMessage, (e) => e.child(/\n|^#|\*\*/.test(d.message)
         ? div().id("dlg-message").max_h(260).overflow_y_scroll().px(10).py(8).rounded(8).bg(t.background).text_size(13).child(TextView.markdown(`dlg-md-${d.id}`, d.message))
         : div().text_size(12.5).text_color(t.muted).child(d.message)))
       .children(args ? [args] : [])

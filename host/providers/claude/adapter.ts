@@ -252,9 +252,13 @@ export class ClaudeAdapter implements ProviderAdapter {
       m = this.models.find((x) => x.value === live) ?? this.models.find((x) => x.resolvedModel === withoutContext(live) && x.value !== "default");
     }
     const id = opusplan ? OPUSPLAN : m ? String(m.value) : live ?? want;
+    const resolvedId = typeof m?.resolvedModel === "string" ? m.resolvedModel : undefined;
+    const concrete = resolvedId && id === "default" ? this.models.find((x) => x.value !== "default" && x.resolvedModel === resolvedId) : undefined;
+    const resolvedName = concrete ? displayName(concrete) : undefined;
     return {
       provider: "anthropic", id, name: opusplan ? this.opusplanName(m) : m ? displayName(m) : id,
       reasoning: m ? m.supportsEffort === true : true, contextWindow: this.mapper.contextWindow, input: ["text", "image"],
+      ...(resolvedId ? { resolvedId } : {}), ...(resolvedName ? { resolvedName } : {}),
     };
   }
 

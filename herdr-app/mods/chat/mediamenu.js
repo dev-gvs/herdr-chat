@@ -64,7 +64,7 @@ export function menuItems(src) {
 }
 
 const FAILED = {
-  "copy-full-path": "Could not copy full path", "copy-relative-path": "Could not copy relative path", "copy-url": "Could not copy url",
+  "copy-full-path": "Could not copy full path", "copy-relative-path": "Could not copy relative path", "copy-url": "Could not copy URL",
   open: "Could not open in default app", save: "Could not save image", "copy-image": "Could not copy image",
 };
 

@@ -13,6 +13,10 @@ export const CLAUDE_TOOLS: ToolMap = {
     WebSearch: "web_search",
     Agent: "agent", Task: "agent",
   },
+  present(name) {
+    if (name === "ExitPlanMode") return { title: "Proposed plan", detail: { type: "generic", tool: name } };
+    return null;
+  },
   exitCode(result, isError, output) {
     if (typeof result.exitCode === "number") return result.exitCode; // a `!command` (shell.ts)
     const m = /^Exit code (\d+)/.exec(output);

@@ -168,6 +168,7 @@ export default class HerdrChat extends View {
     this.picker = null;
     this.catalogs = new Map(); // agent → its model catalog (catalog.js), for the picker while the agent is still open
     this.catalogScopes = new Map(); // agent → envCommand catalog scope (null when unscoped)
+    this.modelNames = new Map(); // model id / provider/id / resolvedId → display name (for turn footers)
     this.agents = null; // the installed agents, once read
     this.handoff = null;
     this.transcript = false;
@@ -476,6 +477,13 @@ export default class HerdrChat extends View {
     if (this.undecided() && !this.catalogsAsked) {
       this.catalogsAsked = true;
       this.loadCatalogs(cx);
+    }
+    if (this.conn.status === "connected" && this.store.loaded && !this.catalogWarmed) {
+      const ag = this.providerId();
+      if (ag && !this.catalogs.has(ag)) {
+        this.catalogWarmed = true;
+        this.warmCatalog(ag, cx);
+      }
     }
     this.applyZoom();
     if (this.store.loaded && !this.sub) this.renameTab();
@@ -1490,6 +1498,7 @@ export default class HerdrChat extends View {
       this.req("models", {}, cx).then((r) => {
         if (!r?.models?.length) return;
         this.liveModels = { agent: ag, list: r.models };
+        this.rememberModels(r.models);
         if (this.composer.menu === menu) {
           const files = menu.items.filter((x) => typeof x === "string" || x?.type !== "model");
           menu.items = [...this.mentionModels(menu.query), ...files];
@@ -1823,6 +1832,7 @@ export default class HerdrChat extends View {
         try {
           const d = await this.req("models", {}, cx);
           this.liveModels = { agent, list: d?.models ?? [] };
+          this.rememberModels(this.liveModels.list);
         } catch (e) {
           this.liveModels = null;
           this.flash(`models: ${message(e)}`, cx);
@@ -1956,7 +1966,47 @@ export default class HerdrChat extends View {
     });
   }
 
+  // Reads the cached catalog on disk for the active agent (no probe) so turn footers can show display names.
+  warmCatalog(ag, cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const cwd = this.cwd ?? home();
+        const { cfg } = await installedAgents();
+        const scope = await resolveCatalogScope(cfg, ag, cwd, { log: (m) => this.log(m) });
+        this.catalogScopes.set(ag, scope);
+        const cat = await readCatalog(ag, cfg, scope);
+        if (cat?.models?.length) {
+          this.catalogs.set(ag, cat);
+          this.rememberModels(cat.models);
+          this.debug.mark();
+          cx.notify();
+        }
+      } catch {}
+    });
+  }
+
+  rememberModels(list) {
+    if (!Array.isArray(list)) return;
+    for (const m of list) {
+      if (!m?.name || m.id === "default") continue;
+      if (m.id) {
+        this.modelNames.set(m.id, m.name);
+        if (m.provider) this.modelNames.set(`${m.provider}/${m.id}`, m.name);
+        const noCtx = String(m.id).replace(/\[[^\]]+\]$/, "");
+        if (noCtx && noCtx !== m.id) this.modelNames.set(noCtx, m.name);
+      }
+      if (m.resolvedId) {
+        this.modelNames.set(m.resolvedId, m.name);
+        if (m.provider) this.modelNames.set(`${m.provider}/${m.resolvedId}`, m.name);
+        const noCtx = String(m.resolvedId).replace(/\[[^\]]+\]$/, "");
+        if (noCtx && noCtx !== m.resolvedId) this.modelNames.set(noCtx, m.name);
+      }
+    }
+  }
+
   catalogsChanged(cx) {
+    for (const cat of this.catalogs.values()) this.rememberModels(cat?.models);
+    if (this.liveModels?.list) this.rememberModels(this.liveModels.list);
     if (this.picker instanceof ModelPicker) this.picker.refresh();
     this.debug.mark();
     cx.notify();
@@ -3769,13 +3819,31 @@ export default class HerdrChat extends View {
   }
 
   modelName(m) {
+    const raw = String(m ?? "");
+    if (!raw) return "";
     const s = this.store.state.model;
-    if (s && (`${s.provider}/${s.id}` === m || s.id === m)) return s.name || s.id;
-    // An alias resolved by the agent ("haiku" → "claude-haiku-5-5", "claude-fable-5-2[1m]" → "claude-fable-5-2"): the current model's name.
-    const base = s?.id ? String(s.id).replace(/\[[^\]]+\]$/, "").toLowerCase() : "";
-    if (base && s?.name && String(m).toLowerCase().includes(base)) return s.name;
-    const known = this.modelNames?.get(m);
-    return known ?? String(m).split("/").pop();
+    const bare = raw.includes("/") ? raw.slice(raw.indexOf("/") + 1) : raw;
+    const noCtx = bare.replace(/\[[^\]]+\]$/, "");
+    if (s) {
+      if (s.name && s.id !== "default") {
+        this.rememberModels([s]);
+        const sResolved = s.resolvedId ? String(s.resolvedId).replace(/\[[^\]]+\]$/, "") : "";
+        if (`${s.provider}/${s.id}` === raw || s.id === raw || s.id === bare || (sResolved && sResolved === noCtx)) return s.name;
+        // An alias resolved by the agent ("haiku" → "claude-haiku-5-5", "claude-fable-5-2[1m]" → "claude-fable-5-2"): the current model's name.
+        const base = s.id ? String(s.id).replace(/\[[^\]]+\]$/, "").toLowerCase() : "";
+        if (base && bare.toLowerCase().includes(base)) return s.name;
+      } else if (s.resolvedId && s.resolvedName) {
+        const sResolved = String(s.resolvedId).replace(/\[[^\]]+\]$/, "");
+        if (sResolved === noCtx) return s.resolvedName;
+      }
+    }
+    const known = this.modelNames.get(raw) ?? this.modelNames.get(bare) ?? this.modelNames.get(noCtx);
+    if (known) return known;
+    const low = noCtx.toLowerCase();
+    for (const [k, name] of this.modelNames) {
+      if (!k.includes("/") && k.length >= 4 && k !== "default" && low.includes(k.toLowerCase())) return name;
+    }
+    return raw.split("/").pop();
   }
 
   render(cx) {
@@ -3870,7 +3938,7 @@ export default class HerdrChat extends View {
       .anchor("bottom_left").w_full()
       .when(Boolean(menu), (e) => e.content(div().w(this.colW()).pb(8).child(menu)));
     // Its height is in the dump: an open menu must not change it (an overlay, not the flow).
-    const bottom = v_flex().id("chat-bottom").w_full().gap(8).pb(4)
+    const bottom = v_flex().id("chat-bottom").w_full().gap(8)
       .children([terminalOffer(t, { tab: this.place?.tab,
         add: (entry, cx) => {
           this.quotes.addContext(this.composer, entry);
@@ -3896,7 +3964,11 @@ export default class HerdrChat extends View {
               .child(forcing ? "Force stopping..." : "Force stop")))));
       })
       .children([this.childApprovals.view(t, c, { hideAttention: Boolean(this.visibleDialog()) })].filter(Boolean))
-      .when(Boolean(this.visibleDialog()), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), { ...c, room: this.dialogRoom(), stop: question ? stopButton(t, abort, this.colW() < 640 ? 32 : 28, this.stopPhase) : null })))
+      .when(Boolean(this.visibleDialog()), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), {
+        ...c, room: this.dialogRoom(),
+        hideDialogMessage: Boolean(s.dialog?.method === "permission" && s.dialog.message?.trim() && this.store.items.some((it) => it.kind === "proposed_plan" && it.text?.trim() === s.dialog.message.trim())),
+        stop: question ? stopButton(t, abort, this.colW() < 640 ? 32 : 28, this.stopPhase) : null,
+      })))
       .when(Boolean(this.freshSession), e => e.child(h_flex().gap(8).items_center().bg(t.surface).px(12).py(8).rounded(10)
         .child(icon("eraser", 15).text_color(t.accent))
         .child(v_flex().flex_1().min_w(0).text_size(13).text_color(t.foreground).child("Your next message starts a fresh session")
@@ -3908,18 +3980,21 @@ export default class HerdrChat extends View {
       .when(Boolean(this.sendNotice), e => e.child(v_flex().w_full().rounded(10).p(12).gap(4).bg(t.raised).text_size(13)
         .child(div().font_medium().child(this.sendNotice.title))
         .when(Boolean(this.sendNotice.detail), b => b.child(div().text_color(t.muted).child(this.sendNotice.detail)))))
-      .child(composer)
-      .children([solid(widgetTray(this, below, t), 10, t)].filter(Boolean))
-      // A flash message and the branch, under the card. It has the page's color when there's
-      // something on it, as T3 Code's context strip under the card, so the timeline doesn't show through.
-      .child(h_flex().h(16).mt(-4).px(6).gap(10).items_center().rounded(6).when(Boolean(hintText) || Boolean(s.git?.name) || !this.sub, (e) => e.bg(t.background))
-        .child(empty && !hintText ? folderChip(this, t) : div().flex_1().min_w(0).text_size(11).truncate().text_color(this.flashText ? t.blocked : t.dim).child(hintText ?? ""))
-        .when(Boolean(this.sideOf && Number.isInteger(props()?.base)), e => e.child(h_flex().id("branch-return").gap(4).items_center()
-          .text_size(11.5).text_color(t.muted).cursor_pointer().hover(s => s.text_color(t.foreground))
-          .tooltip("Attach this conversation to the parent’s next message")
-          .on_click((_e, cx) => this.returnToParent(cx))
-          .child(icon(props().fork ? "git-branch" : "plus", 12)).child(props().fork ? "Merge back" : "Add to chat")))
-        .children([this.sub ? null : relatedChip(this, t), this.sub ? null : detailsChip(this, t), branchChip(this, t, { width: this.colW() })].filter(Boolean)));
+      .child(v_flex().relative().w_full().gap(8).pb(4)
+        // Paint the page background from below the composer's top radius all the way to the pane's
+        // bottom edge so scrolled timeline text never peeks under the context strip or bottom corners.
+        .child(div().absolute().left(0).right(0).top(16).bottom(0).bg(t.background))
+        .child(composer)
+        .children([solid(widgetTray(this, below, t), 10, t)].filter(Boolean))
+        // A flash message and the branch, under the card.
+        .child(h_flex().h(16).mt(-4).px(6).gap(10).items_center().rounded(6).when(Boolean(hintText) || Boolean(s.git?.name) || !this.sub, (e) => e.bg(t.background))
+          .child(empty && !hintText ? folderChip(this, t) : div().flex_1().min_w(0).text_size(11).truncate().text_color(this.flashText ? t.blocked : t.dim).child(hintText ?? ""))
+          .when(Boolean(this.sideOf && Number.isInteger(props()?.base)), e => e.child(h_flex().id("branch-return").gap(4).items_center()
+            .text_size(11.5).text_color(t.muted).cursor_pointer().hover(s => s.text_color(t.foreground))
+            .tooltip("Attach this conversation to the parent’s next message")
+            .on_click((_e, cx) => this.returnToParent(cx))
+            .child(icon(props().fork ? "git-branch" : "plus", 12)).child(props().fork ? "Merge back" : "Add to chat")))
+          .children([this.sub ? null : relatedChip(this, t), this.sub ? null : detailsChip(this, t), branchChip(this, t, { width: this.colW() })].filter(Boolean))));
     const rootCtx = this.selection.shown?.() && !this.selection.focused?.() ? `HerdrChat ${SELECTION_READY_KEY}` : "HerdrChat";
     let root = this.corners(v_flex().id("herdr-chat").key_context(rootCtx).size_full().min_h(0).bg(t.background)).text_color(t.foreground).text_size(13)
       .on_action("herdrchat_sel_focus", (_e, cx) => this.selection.focusFirst(cx))

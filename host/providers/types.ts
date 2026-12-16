@@ -33,7 +33,7 @@ export type SkillRef = { name: string; command: string; path?: string; body?: st
  */
 export type SkillLead = { skills: SkillRef[]; rest: string };
 
-export type ModelInfo = { provider: string; id: string; name: string; reasoning: boolean; contextWindow: number | null; input: string[]; icon?: string };
+export type ModelInfo = { provider: string; id: string; name: string; reasoning: boolean; contextWindow: number | null; input: string[]; icon?: string; resolvedId?: string; resolvedName?: string };
 
 export type PermissionMode = { id: string; label: string; description?: string };
 

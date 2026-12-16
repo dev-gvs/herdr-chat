@@ -246,7 +246,7 @@ function skillPill(it, s, i, c) {
   const t = c.t;
   const key = skillKey(it, i);
   const open = c.expanded.has(key);
-  const tip = [s.path ? s.path.replace(/^(\/Users\/[^/]+|[A-Za-z]:[\\/]Users[\\/][^\\/]+)/, "~") : `/${s.command}`, s.body ? (open ? "click to hide it" : "click to read it") : null].filter(Boolean).join(" · ");
+  const tip = [s.path ? s.path.replace(/^(\/(?:Users|home)\/[^/]+|[A-Za-z]:[\\/]Users[\\/][^\\/]+)/, "~") : `/${s.command}`, s.body ? (open ? "click to hide it" : "click to read it") : null].filter(Boolean).join(" · ");
   return h_flex().id(`skill-pill-${it.id}-${i}`).flex_none().h(22).px(7).gap(5).items_center().rounded(6)
     .bg(alpha(t.accent, 0.14)).text_color(t.accent).text_size(12).font_medium().tooltip(tip)
     .when(Boolean(s.body), (e) => e.cursor_pointer().hover((x) => x.bg(alpha(t.accent, 0.22))).on_click((_e, cx) => c.toggle(key, cx)))
@@ -447,12 +447,22 @@ export function lineOf(d) {
   return 1;
 }
 
+// The suffix after a file tool's path (a Read range `:10-40`, a multi-file `(+2)`).
+function fileToolRest(it, d, cwd) {
+  const afterVerb = (it.title ?? "").replace(/^\S+\s+/, "");
+  const shown = shortPath(d.path, cwd);
+  const rest = afterVerb.startsWith(shown) ? afterVerb.slice(shown.length)
+    : afterVerb.startsWith(String(d.path)) ? afterVerb.slice(String(d.path).length)
+    : "";
+  return rest.trim();
+}
+
 // A tool's one-line title, detail-aware: "$ cmd", "Read <path link> :10-40",
 // "mcp server · tool". `it`: a tool item, or a permission dialog's `tool`.
 export function toolTitle(it, d, c) {
   const t = c.t;
   if (VERB[d.type] && d.path) {
-    const rest = (it.title ?? "").replace(/^\S+\s+/, "").slice(String(d.path).length);
+    const rest = fileToolRest(it, d, c.cwd);
     const shown = shortPath(d.path, c.cwd);
     return h_flex().flex_1().min_w(0).gap(6).items_center()
       .child(div().flex_none().text_size(12.5).text_color(t.muted).child(VERB[d.type]))
@@ -463,7 +473,7 @@ export function toolTitle(it, d, c) {
           path: d.path, line: lineOf(d),
         }, cx)))
         .child(shown))
-      .when(Boolean(rest) && !/^\s*$/.test(rest), (e) => e.child(div().flex_none().font_family(c.mono).text_size(12).text_color(t.dim).child(rest.trim())));
+      .when(Boolean(rest), (e) => e.child(div().flex_none().font_family(c.mono).text_size(12).text_color(t.dim).child(rest)));
   } else {
     return div().flex_1().min_w(0).truncate().font_family(c.mono).text_size(12.5).text_color(t.foreground).child(it.title || it.name);
   }
@@ -480,15 +490,30 @@ export function tool(it, c) {
   const running = it.status === "running" || it.status === "pending";
   const failed = it.status === "error";
   const program = (cmd) => (oneLine(cmd).split(" ").find((w) => w && !/^\w+=/.test(w)) ?? "").split("/").pop();
+  const isFileTool = Boolean(VERB[d.type] && d.path);
+  const fileShown = isFileTool ? shortPath(d.path, c.cwd) : "";
+  const fileRest = isFileTool ? fileToolRest(it, d, c.cwd) : "";
   const label = running && d.type === "bash" && program(d.command) ? `Running ${program(d.command)}`
     : d.type === "bash" ? oneLine(d.command ?? String(it.title ?? "").replace(/^\$\s*/, "")) || it.name
-    : VERB[d.type] && d.path ? `${VERB[d.type]} ${shortPath(d.path, c.cwd)}` : oneLine(it.title) || it.name;
+    : isFileTool ? `${VERB[d.type]} ${fileShown}${fileRest}` : oneLine(it.title) || it.name;
   const qaPreview = !open ? questionAnswerPreview(it) : null;
+  const titleEl = isFileTool
+    ? h_flex().min_w(0).gap(4).items_center().text_color(failed ? t.ansi1 : t.muted)
+      .child(div().flex_none().child(VERB[d.type]))
+      .child(div().id(`tool-path-${it.id}`).min_w(0).truncate().cursor_pointer()
+        .hover((s) => s.text_color(t.accent).text_decoration_1()).tooltip(`Open ${fileShown}`)
+        .on_click((_e, cx) => { cx.stop_propagation(); c.openFile?.(d.path, lineOf(d), cx); })
+        .when(Boolean(c.openFileMenu), (e) => e.on_mouse_down("right", (ev, cx) => c.openFileMenu(`tool-path-${it.id}`, ev, {
+          path: d.path, line: lineOf(d),
+        }, cx)))
+        .child(fileShown))
+      .when(Boolean(fileRest), (e) => e.child(div().flex_none().font_family(c.mono).text_size(12).text_color(t.dim).child(fileRest)))
+    : div().min_w(0).truncate().text_color(failed ? t.ansi1 : t.muted)
+      .when(d.type === "bash" && !running, (e) => e.font_family(c.mono).text_size(13)).child(label);
   const head = workButton(h_flex().id(`tool-${it.id}`).min_h(ROW_H).gap(6).items_center().cursor_pointer().text_size(14), it.id, c)
     .when(Boolean(d.path && c.openFileMenu), (e) => e.on_mouse_down("right", (ev, cx) => c.openFileMenu(`tool-${it.id}`, ev, { path: d.path, line: lineOf(d) }, cx)))
     .child(workIcon(TOOL_ICON[d.type] ?? "wrench", c, failed ? alpha(t.ansi1, 0.6) : it.status === "declined" ? alpha(t.blocked, 0.7) : null))
-    .child(shine(div().min_w(0).truncate().text_color(failed ? t.ansi1 : t.muted)
-      .when(d.type === "bash" && !running, (e) => e.font_family(c.mono).text_size(13)).child(label), running))
+    .child(shine(titleEl, running))
     .when(Boolean(qaPreview), (e) => e.child(div().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(`· ${qaPreview}`)))
     .when(d.type === "edit" && (added != null || removed != null), (e) => e.child(h_flex().flex_none().gap(6).font_family(c.mono).text_size(12)
       .child(div().text_color(t.ansi2).child(`+${added ?? 0}`)).child(div().text_color(t.ansi1).child(`−${removed ?? 0}`))))
@@ -583,8 +608,12 @@ function agentCard(it, d, c) {
   const avatar = c.provider
     ? div().w(24).h(ROW_H).flex_none().flex().items_center().justify_center().child(providerIcon(c.provider, 15))
     : workIcon("bot", c);
-  const head = workButton(h_flex().id(`agent-${it.id}`).min_h(ROW_H).gap(6).items_center().cursor_pointer()
-    .text_size(14).text_color(t.muted).hover((s) => s.text_color(t.foreground)).tooltip(tipParts.join("\n")), `kids:${it.id}`, c)
+  const expandable = kids.length > 0;
+  const headBase = h_flex().id(`agent-${it.id}`).min_h(ROW_H).gap(6).items_center()
+    .text_size(14).text_color(t.muted).tooltip(tipParts.join("\n"));
+  const head = (expandable
+    ? workButton(headBase.cursor_pointer().hover((s) => s.text_color(t.foreground)), `kids:${it.id}`, c)
+    : headBase.rounded(6).on_hover((h, cx) => c.setHover(`w:kids:${it.id}`, h, cx)))
     .child(avatar)
     .child(div().flex_none().max_w(260).truncate().font_medium().text_color(t.foreground).child(title))
     .when(needsApproval, (e) => e.child(div().flex_none().text_size(12).font_medium().text_color(t.blocked).child("Needs approval")))
@@ -594,7 +623,7 @@ function agentCard(it, d, c) {
     .child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.dim).child(plural(kids.length, "step")))
     .when(elapsedMs != null && elapsedMs >= 100, (e) => e.child(div().flex_none().font_family(c.mono).text_size(11).text_color(t.dim).child(duration(elapsedMs))))
     .child(statusIcon(needsApproval ? "declined" : it.status, t))
-    .child(workTail(`kids:${it.id}`, it.ts, c, open));
+    .child(workTail(`kids:${it.id}`, it.ts, c, expandable ? open : null));
   let body = null;
   if (open && kids.length) {
     body = v_flex().ml(12).border_l_1().border_color(c.line).pl(12).py(4).gap(6)

@@ -66,6 +66,9 @@ export function footerControls(v, t, { width }) {
   const provider = v.providerId();
   const small = tiny || tier === "sm";
   const effort = !undecided && (caps?.thinkingLevels?.length > 0 || model?.efforts?.length > 0);
+  const shownName = tier === "sm" ? shortModel(name) : name;
+  const effortLabel = effort ? levelLabel(thinking ?? "default") : null;
+  const showEffort = Boolean(effortLabel) && effortLabel.toLowerCase() !== String(shownName).toLowerCase();
   const open = v.picker?.kind === "model";
   let trigger = h_flex().id("chip-model").h(28).px(tiny ? 6 : 8).gap(6).items_center().flex_none().rounded(8).cursor_pointer()
     .text_size(14).font_medium().text_color(open ? t.foreground : alpha(t.foreground, 0.8))
@@ -74,11 +77,11 @@ export function footerControls(v, t, { width }) {
     .when(!undecided, (e) => e.child(model?.icon ? modelIcon(model.icon, provider, 16) : providerIcon(provider, 16)))
     // The effort sits a word space after the name (T3's -ms-0.5 on the trigger's 6 px gap).
     .when(!tiny || undecided, (e) => e.child(h_flex().flex_none().gap(4).items_center()
-      .child(div().flex_none().max_w(tier === "sm" ? 72 : tier === "md" ? 120 : 224).truncate().child(tier === "sm" ? shortModel(name) : name))
-      .when(effort, (x) => x.child(div().id("chip-thinking").flex_none().max_w(96).truncate().text_color(t.muted).child(levelLabel(thinking ?? "default"))))));
+      .child(div().flex_none().max_w(tier === "sm" ? 72 : tier === "md" ? 120 : 224).truncate().child(shownName))
+      .when(showEffort, (x) => x.child(div().id("chip-thinking").flex_none().max_w(96).truncate().text_color(t.muted).child(effortLabel)))));
   if (open) trigger = trigger.bg(t.hover);
   drawn.push("model");
-  if (effort) drawn.push("thinking");
+  if (showEffort) drawn.push("thinking");
   // The trigger sits right-aligned next to the send button, so pinning the popup's right edge keeps it
   // horizontally still as the trigger's label or effort chip changes width.
   left.push(open ? Popup.new("model-picker-anchor", trigger).flex_none().anchor("bottom_right")

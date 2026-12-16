@@ -214,23 +214,25 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
     if (visibility === "zen") {
       for (const i of commentaryRows(rows, r.from)) rows.splice(i, 1);
     } else if (visibility === "showAll") foldRun(rows, r.from, ms, isOpen, r.stopped === true, latest);
+    let tailIdx = rows.length;
+    while (tailIdx > r.from && rows[tailIdx - 1]?.kind === "item" && rows[tailIdx - 1].item.shell) tailIdx--;
     const changed = changedFiles(r.tools ?? [], state.cwd);
     if (changed && visibility !== "zen") {
       // Under the answer, above its footer and actions (T3 Code); after the run's last row when that isn't an answer.
-      const end = rows[rows.length - 1];
+      const end = rows[tailIdx - 1];
       const ch = { id: `cf-${r.assistants[r.assistants.length - 1]?.id ?? r.user}`, ...changed };
       if (end?.kind === "item" && end.item.kind === "assistant") end.changed = ch;
-      else rows.push({ id: ch.id, kind: "changed", changed: ch });
+      else { rows.splice(tailIdx, 0, { id: ch.id, kind: "changed", changed: ch }); tailIdx++; }
     }
     if (r.stopped) {
-      const closed = rows.slice(r.from).some((row) => row.kind === "fold" && !row.open);
-      if (!closed) rows.push({ id: `interrupt-${r.user}`, kind: "interrupt" });
+      const closed = rows.slice(r.from, tailIdx).some((row) => row.kind === "fold" && !row.open);
+      if (!closed) { rows.splice(tailIdx, 0, { id: `interrupt-${r.user}`, kind: "interrupt" }); tailIdx++; }
       if (foot && ms != null) foot.ms = ms;
     }
     if (!foot) return;
-    const last = rows[rows.length - 1];
+    const last = rows[tailIdx - 1];
     if (last?.kind === "item" && last.item.kind === "assistant") last.footer = foot;
-    else rows.push({ id: `f-${r.assistants[r.assistants.length - 1].id}`, kind: "footer", footer: foot });
+    else rows.splice(tailIdx, 0, { id: `f-${r.assistants[r.assistants.length - 1].id}`, kind: "footer", footer: foot });
   };
   for (const it of items) {
     if (it.kind === "notice" && it.source === "session") {
@@ -244,8 +246,8 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
       endRun(true, false);
       run = { assistants: [], from: rows.length, stopped: it.stopped, user: it.id, start: it.ts, end: it.ts + (it.durationMs ?? 0) };
     }
-    if (run && it.kind === "tool") (run.tools ??= []).push(it);
-    if (run && typeof it.ts === "number") run.end = Math.max(run.end ?? it.ts, it.ts + (it.kind === "tool" || it.kind === "thinking" ? it.durationMs ?? 0 : 0));
+    if (run && it.kind === "tool" && !it.shell) (run.tools ??= []).push(it);
+    if (run && !it.shell && typeof it.ts === "number") run.end = Math.max(run.end ?? it.ts, it.ts + (it.kind === "tool" || it.kind === "thinking" ? it.durationMs ?? 0 : 0));
     if (it.parent) continue; // nested under its agent card
     // An extension's notify that repeats an earlier one word for word (a startup
     // warning again after a resume): the first one says it.
