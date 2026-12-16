@@ -206,6 +206,21 @@ function isImageLink(href: string): boolean {
 export class Renderer {
   theme: Theme = DEFAULT_THEME;
   private themeKey = hash(JSON.stringify(DEFAULT_THEME));
+  private partial = new Lru<{ prefix: string; lines: Span[][] }>(8);
+
+  private streamingLines(key: string, code: string, lang: string | null): Span[][] {
+    const prefix = code.slice(0, code.lastIndexOf("\n") + 1);
+    const cached = this.partial.get(key);
+    const prev = cached && prefix.startsWith(cached.prefix) ? cached : { prefix: "", lines: [] };
+    let lines = prev.lines;
+    if (lines.length < MAX_LINES && prefix.length > prev.prefix.length) {
+      const added = highlight(prefix.slice(prev.prefix.length, -1), lang, false).lines;
+      lines = lines.concat(added.slice(0, MAX_LINES - lines.length));
+      if (warm) this.partial.set(key, { prefix, lines });
+    }
+    return lines.length >= MAX_LINES ? lines : [...lines, ...plainLines(code.slice(prefix.length))];
+  }
+
   private code = new Lru<Span[][]>(CACHE_MAX);
   private mermaid = new Lru<{ svg?: string; ascii?: Span[][]; error?: string }>(CACHE_MAX);
   private seen = new WeakMap<Item, Seen>();
@@ -276,13 +291,13 @@ export class Renderer {
       : new Map();
     const srcs = new Set<string>();
     const image = (im: MdImage) => this.image(item, im, srcs);
-    item.blocks = raw.flatMap((b): Block | Block[] => {
+    item.blocks = raw.flatMap((b, index): Block | Block[] => {
       if (b.type === "markdown") {
         if (!this.media) return b;
         return splitImages(b.text, defs).map((p): Block => (p.type === "markdown" ? p : p.type === "images" ? { ...p, images: p.images.map(image) } : { ...p, nodes: mapTree(p.nodes, image) }));
       }
       if (b.type === "code") {
-        if (b.open) return { ...b, lines: highlight(b.code, b.lang, false).lines };
+        if (b.open) return { ...b, lines: this.streamingLines(`${item.id}:${index}:${b.lang ?? ""}`, b.code, b.lang) };
         const key = hash(b.lang ?? "", b.code);
         let lines = this.code.get(key);
         if (!lines) {

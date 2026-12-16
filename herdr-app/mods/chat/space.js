@@ -4,6 +4,7 @@
 
 export const SPACE = {
   first: 8, // above the timeline's first row
+  grouped: 4,
   turn: 28, // above a user message (from an answer, a notice, a footer, anything)
   reply: 16, // a user message → what follows it
   block: 12, // an answer's paragraphs, lists, code, tables, diagrams
@@ -14,7 +15,7 @@ export const SPACE = {
   slot: 20, // the row under a turn's answer: hover actions and the run's footer
   slotGap: 4, // the answer → that row
   lineH: 22, // prose line height at 14 px
-  bubble: { x: 16, y: 10, r: 16 }, // the user's bubble
+  bubble: { x: 12, y: 12, r: 16 }, // the user's bubble
 };
 
 // What a row's own bottom holds below its content: the slot (actions and
@@ -46,6 +47,7 @@ export function space(rows) {
     let want;
     if (k === "switch") want = SPACE.turn; // a model switch's divider opens the turn
     else if (isUser(r) && pk === "switch") want = SPACE.work;
+    else if (r.groupedWithPrevious) want = SPACE.grouped;
     else if (isUser(r)) want = SPACE.turn;
     else if (WORKISH.has(k) && WORKISH.has(pk)) want = 0;
     else if (pk === "user") want = SPACE.reply;

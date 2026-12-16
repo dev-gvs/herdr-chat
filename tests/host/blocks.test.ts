@@ -181,3 +181,35 @@ test("blocks: standard CommonMark fence rules still hold (longer fences, tildes,
     { type: "code", lang: "text", code: "    ```kotlin\n    x()\n    ```", open: false },
   ]);
 });
+
+test("fence metadata separates titles and filenames from language", () => {
+  for (const [info, lang, title] of [
+    ['ts title="My file"', "ts", "My file"], ["js file='one two'", "js", "one two"],
+    ['ts title=" " filename=a.ts', "ts", "a.ts"], ["ts src/app.ts", "ts", "src/app.ts"],
+    ["Dockerfile", null, "Dockerfile"], ["title=Example", null, "Example"],
+  ]) {
+    assert.deepEqual(splitBlocks("~~~" + info + "\nx\n~~~", false)[0], { type: "code", lang, title, code: "x", open: false });
+  }
+});
+
+test("open fences reuse completed highlights and replace the partial line", async () => {
+  const { Renderer, warmRender } = await import("../../host/render.ts");
+  await warmRender();
+  const renderer = new Renderer(null);
+  const item: import("../../host/timeline.ts").AssistantItem = {
+    kind: "assistant", id: "a", ts: 0, streaming: true, text: "~~~ts\nconst a = 1;\ncon",
+  };
+  function lines() {
+    renderer.prepare(item);
+    const b = item.blocks![0]!;
+    assert.ok(b.type === "code" && b.lines);
+    return b.lines;
+  }
+  const first = lines();
+  assert.ok(first[0]!.some(s => s.fg));
+  item.text += "st b = 2;\n";
+  const next = lines();
+  assert.equal(next[0], first[0]);
+  assert.ok(next[1]!.some(s => s.fg));
+  assert.deepEqual(first[1], [{ text: "con" }]);
+});

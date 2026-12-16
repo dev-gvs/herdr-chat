@@ -13,19 +13,19 @@ import { imagesRow } from "./mdimages.js";
 import { treeView } from "./mdtree.js";
 import { splitTables } from "./mdtable.js";
 import { tableWithMenu } from "./tablemenu.js";
-import { isWrapped, runInTerminal, runnableCommand, sliceSpans, toggleWrap, wrapRows } from "./codeactions.js";
+import { codePage, fenceIcon, maskMarkdownFrontmatter, isWrapped, runInTerminal, runnableCommand, sliceSpans, toggleWrap, wrapRows } from "./codeactions.js";
 import { owners } from "./codeview.js";
 import { linkifyMarkdownFiles } from "./mdlinks.js";
 import { applyIgnoreWhitespace, applyIntraLine, buildSplitRows } from "./diffmath.js";
 
 export const CODE_CAP = 30; // lines shown before "Show all N lines"
-const RENDER_MAX = 600; // lines ever built for one block (the rest: copy it)
 export const LINE_H = 19;
 
 // `onSelect(viewId, selection, cx)`: what the person selects in it (selection.js), where the app reports it.
 // `onLink(url, cx)`: intercepts clicks on local file links and web URLs where TextView supports it.
-export const prose = (id, text, onSelect, onLink = null, onLinkMenu = null) => {
+export const prose = (id, text, onSelect, onLink = null, onLinkMenu = null, marks = null) => {
   let el = TextView.markdown(id, text).selectable(true);
+  if (marks) el = marks.apply(el, text, md => TextView.markdown(id, md).selectable(true));
   if (onSelect && typeof el.on_selection_change === "function") el = el.on_selection_change((s, cx) => onSelect(id, s, cx));
   if (onLink && typeof el.on_link_click === "function") el = el.on_link_click((url, cx) => onLink(url, cx));
   if (onLinkMenu && typeof el.on_link_context_menu === "function") el = el.on_link_context_menu((url, pos, cx) => onLinkMenu(url, pos, cx));
@@ -81,7 +81,7 @@ export function markdown(id, text, onSelect, opts) {
   }
   const onLink = opts?.onLink ?? null;
   const onLinkMenu = opts?.onLinkMenu ?? null;
-  const piece = (p, pid) => (p.table ? tableWithMenu(pid, p.table, prose(pid, p.text, onSelect, onLink, onLinkMenu), opts) : prose(pid, p.text, onSelect, onLink, onLinkMenu));
+  const piece = (p, pid) => (p.table ? tableWithMenu(pid, p.table, prose(pid, p.text, onSelect, onLink, onLinkMenu, opts?.marks), opts) : prose(pid, p.text, onSelect, onLink, onLinkMenu, opts?.marks));
   if (parts.length === 1) return piece(parts[0], id);
   return v_flex().min_w(0).children(parts.map((p, j) => div().pt(above(p.heading, parts[j - 1])).child(piece(p, `${id}-${j}`))));
 }
@@ -105,33 +105,32 @@ export function blocks(it, c) {
     prev = e;
     let el;
     if (b.type === "code") {
-      const find = marks?.codeHighlights(b.code ?? "") ?? null;
-      el = (!b.open && !find && c.codeView?.(key)) || codeCard(key, b.lang, b.code ?? "", b.lines, b.open, c, find);
+      const preview = !b.open && !b.unclosed && !it.streaming && /^(markdown|md)$/i.test(b.lang) && c.expanded.has(`preview:${key}`);
+      const find = preview ? null : marks?.codeHighlights(b.code ?? "") ?? null;
+      const rendered = preview ? markdown(c.selId?.(it.id, `preview-${key}`) ?? `preview-${key}`, maskMarkdownFrontmatter(b.code ?? "", marks), c.selected?.(it),
+        { owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu }) : null;
+      el = (!preview && !b.open && !find && c.codeView?.(key)) ||
+        codeCard(key, b.lang, b.code ?? "", b.lines, b.open, c, find, b.title, it.streaming || b.unclosed, rendered);
     } else if (b.type === "mermaid") el = mermaid(key, b, c, marks);
     else if (b.type === "images") {
       marks?.skip(b.text ?? ""); // the host counts the images' markdown as prose (find.ts)
       el = imagesRow(key, b, it, c);
     } else if (b.type === "tree") el = treeView(key, b, it, c, marks);
     else {
-      const md = marks ? marks.markdown(b.text) : b.text;
+      const md = b.text;
       // The retained view draws the block's own text, so a block with marks is drawn here instead.
-      el = (md === b.text && c.codeView?.(key)) || markdown(c.selId ? c.selId(it.id, `md-${it.id}-${i}`) : `md-${it.id}-${i}`, md + (b.defs ? `\n\n${b.defs}` : ""), c.selected?.(it), { owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
+      el = (!marks && c.codeView?.(key)) || markdown(c.selId ? c.selId(it.id, `md-${it.id}-${i}`) : `md-${it.id}-${i}`, md + (b.defs ? `\n\n${b.defs}` : ""), c.selected?.(it), { marks, owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
     }
     return div().pt(gap).child(el);
   }));
 }
 
-function plainLines(code) {
-  return code.replace(/\n$/, "").split("\n").map((l) => [{ text: l }]);
-}
-
-// A copy button that shows ✓ for 1.5 s after copying.
 export function copyButton(id, text, c, { size = 12, label = null } = {}) {
   const t = c.t;
   const done = c.copied(id);
   return h_flex().id(`copy-${id}`).h(24).px(6).gap(5).items_center().rounded(6).cursor_pointer()
     .text_size(11.5).text_color(done ? t.ansi2 : t.dim).hover((s) => s.bg(t.hover).text_color(done ? t.ansi2 : t.foreground))
-    .tooltip(done ? "Copied" : "Copy").on_click((_e, cx) => c.copy(id, text, cx))
+    .tooltip(done ? "Copied" : id.startsWith("code:") ? "Copy code" : "Copy").on_click((_e, cx) => c.copy(id, text, cx))
     .child(icon(done ? "check" : "copy", size)).when(Boolean(label), (e) => e.child(done ? "Copied" : label));
 }
 
@@ -163,11 +162,11 @@ const runButton = (key, lang, command, c) => iconButton(`run-${key}`, "play", "R
   if (error) chat?.flash?.(`Could not open a terminal: ${error}`, cx);
 });
 
-export function applyCodeHighlights(lines, find) {
+export function applyCodeHighlights(lines, find, offset = 0) {
   if (!find?.byLine?.size) return lines;
   const [idleBg, activeBg] = find.colors;
   return lines.map((spans, lineIdx) => {
-    const ranges = find.byLine.get(lineIdx);
+    const ranges = find.byLine.get(lineIdx + offset);
     if (!ranges?.length) return spans;
     const out = [];
     let pos = 0;
@@ -191,41 +190,45 @@ export function applyCodeHighlights(lines, find) {
   });
 }
 
-export function codeCard(key, lang, code, lines, open, c, find = null) {
+export function codeCard(key, lang, code, lines, open, c, find = null, title = null, streaming = false, rendered = null) {
   const t = c.t;
-  // Streaming (open fence): plain lines, one text run each, far cheaper to
-  // rebuild every flush; highlighting arrives when the fence closes.
-  const all = lines?.length && !open ? lines : plainLines(code);
-  const n = all.length;
   const full = c.expanded.has(`code:${key}`);
-  const shown = full ? all.slice(0, RENDER_MAX) : all.slice(0, CODE_CAP);
-  const highlighted = find ? applyCodeHighlights(shown, find) : shown;
-  const more = n - shown.length;
+  const { n, start, end, visible: texts, spans, move, reset } = codePage(c.owner, key, code, lines, full, CODE_CAP, find);
+  const highlighted = applyCodeHighlights(spans, find, start);
   const wrapped = isWrapped(c.owner, key);
-  const command = runnableCommand(lang, code, open);
-  const head = h_flex().h(30).pl(12).pr(6).gap(8).items_center().border_b_1().border_color(c.line)
-    .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(lang || "text"))
+  // A closing fence consumes the final newline in splitBlocks.
+  const command = runnableCommand(lang, code + "\n", open || streaming);
+  const label = title || lang || "text";
+  const head = h_flex().h(30).pl(12).pr(6).gap(8).items_center().text_color(t.dim)
+    .child(icon(fenceIcon(lang, title), 14))
+    .child(div().id(`lang-${key}`).flex_1().min_w(0).truncate().text_size(11.5).tooltip(label).child(label))
     .when(Boolean(open), (e) => e.child(spinner(11, t.dim)))
     .child(h_flex().flex_none().gap(2).items_center()
-      .child(wrapButton(key, wrapped, c))
+      .when(!open && !streaming && /^(md|markdown)$/i.test(lang), e => e.child(iconButton(`md-preview-${key}`,
+        rendered ? "code" : "eye", rendered ? "Show markdown source" : "Show rendered markdown", !!rendered, c,
+        (_e, cx) => c.toggle(`preview:${key}`, cx))))
+      .when(!rendered, e => e.child(wrapButton(key, wrapped, c)))
       .when(Boolean(command), (e) => e.child(runButton(key, lang, command, c)))
       .when(!open && HTML.test(lang ?? "") && Boolean(c.previewHtml), (e) => e.child(previewButton(key, code, c)))
       .child(copyButton(`code:${key}`, code, c)));
-  const texts = code.replace(/\n$/, "").split("\n").slice(0, shown.length);
   const cols = wrapped && c.colW ? Math.max(10, Math.floor((c.colW - 26) / 7.5)) : Infinity;
-  const body = (c.codeBody ? c.codeBody(highlighted, texts, wrapped)
+  const body = rendered ? div().px(12).py(8).child(rendered) : (c.codeBody ? c.codeBody(highlighted, texts, wrapped, start)
     : wrapped ? v_flex().px(12).py(8).overflow_hidden().children(wrapRows(texts, cols).map((row) =>
         codeLine(row.c0 === 0 && row.last ? highlighted[row.r] : sliceSpans(highlighted[row.r], row.c0, row.c0 + row.len), t, t.foreground)))
       : v_flex().px(12).py(8).overflow_hidden().children(highlighted.map((l) => codeLine(l, t, t.foreground))))
     .font_family(c.mono).text_size(12.5).line_height(`${LINE_H}px`).text_color(t.foreground);
-  const foot = more > 0 || (full && n > CODE_CAP)
-    ? h_flex().id(`code-more-${key}`).h(28).px(12).items_center().gap(6).border_t_1().border_color(c.line).cursor_pointer()
-      .text_size(11.5).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .on_click((_e, cx) => c.toggle(`code:${key}`, cx))
-      .child(icon(full ? "chevron-up" : "chevron-down", 12))
-      .child(full ? (more > 0 ? `Showing ${shown.length} of ${n} lines · copy for the rest` : "Show less") : `Show all ${n} lines`)
+  const pageButton = (delta, label) => h_flex().id(`page-${key}-${delta}`).cursor_pointer().px(6)
+    .hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { move(delta); cx.notify(); }).child(label);
+  const foot = !rendered && n > CODE_CAP
+    ? h_flex().h(28).px(12).items_center().gap(6).border_t_1().border_color(c.line).text_size(11.5).text_color(t.muted)
+      .when(full && n > end - start, e => e.child(`${start + 1}–${end} of ${n}`)
+        .when(start > 0, row => row.child(pageButton(-1, "Previous")))
+        .when(end < n, row => row.child(pageButton(1, "Show more"))))
+      .child(h_flex().id(`code-more-${key}`).items_center().gap(6).cursor_pointer().hover(s => s.text_color(t.foreground))
+        .on_click((_e, cx) => { reset(); c.toggle(`code:${key}`, cx); })
+        .child(icon(full ? "chevron-up" : "chevron-down", 12)).child(full ? "Show less" : `Show all ${n} lines`))
     : null;
-  return v_flex().w_full().rounded(10).overflow_hidden().border_1().border_color(t.border).bg(c.codeBg)
+  return v_flex().w_full().rounded(8).overflow_hidden().border_1().border_color(t.border).bg(c.codeBg)
     .child(head).child(body).children(foot ? [foot] : []);
 }
 

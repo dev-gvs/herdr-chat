@@ -291,6 +291,15 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
     rows.push({ id: "ms-pending", kind: "switch", sw: state.pendingHandoff });
   }
   if (working || state.dialog) rows.push({ id: "activity", kind: "activity" });
+  const ordinary = rows.map(({ item }) => item?.kind === "user" && !item.from && !item.modelSwitch &&
+    !/^\s*<hc from="[^"]+"[^>]*>[\s\S]*<\/hc>\s*$/.test(item.text));
+  for (const [i, row] of rows.entries()) {
+    if (row.item?.kind !== "user") continue;
+    Object.assign(row, {
+      groupedWithPrevious: ordinary[i] && Boolean(ordinary[i - 1]),
+      groupedWithNext: ordinary[i] && Boolean(ordinary[i + 1]),
+    });
+  }
   return rows;
 }
 

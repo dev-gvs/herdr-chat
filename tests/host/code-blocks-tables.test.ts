@@ -16,6 +16,7 @@ function stub(name) {
       const proxy = new Proxy(node, {
         get(t, p) {
           if (p in t) return t[p];
+          if (p === "highlight_range") return (...args) => { (t._ranges ??= []).push(args); return proxy; };
           if (p === "id") return (v) => { t._id = v; return proxy; };
           if (p === "tooltip") return (v) => { t._tip = v; return proxy; };
           if (p === "content") return (c) => { t._content = c; return proxy; };
@@ -33,6 +34,7 @@ function stub(name) {
   if (name === "gpui-kit") return el + "export class View {} export const div = () => make('div'); export const svg = (p) => make('svg', { _path: p }); export const image = (p) => make('image', { _path: p });";
   if (name === "gpui-base") {
     return el + [
+      "export const InputState = {}, Input = {};",
       "export const v_flex = () => make('v_flex');",
       "export const h_flex = () => make('h_flex');",
       "export const Popover = { new: (id) => make('Popover', { _id: id }) };",
@@ -235,4 +237,73 @@ test("wrap boundaries preserve surrogate pairs", () => {
     assert.deepEqual(segments, ["a", "😀", "b"]);
   }
   assert.equal(actions.runnableCommand("constructor", "ls", false), null);
+});
+
+const { Marker, FindBar }: any = await import("../../herdr-app/mods/chat/findbar.js");
+const { passageRange }: any = await import("../../herdr-app/mods/chat/passage.js");
+
+test("Find paints UTF-16 ranges in each original Markdown chunk", () => {
+  const marks = new Marker("hit", 2, ["idle", "active"]);
+  const md = "# hit\n\n😀 `hit` [hit](url)\n\n| name |\n| --- |\n| **hit** |";
+  const views = all(rich.markdown("test", md, null, { marks })).filter(n => n._kind === "TextView");
+  assert.deepEqual(views.map((v: any) => v._ranges), [
+    [[2, 5, "idle"]], [[4, 7, "idle"], [10, 13, "active"]], [[21, 24, "idle"]],
+  ]);
+  assert.equal(views.map(v => v._md).join("\n\n"), md);
+});
+
+test("Citation editor tint takes precedence over pulse and clears on close", () => {
+  assert.deepEqual(passageRange("😀 a  b\nc", "a b c"), { start: 3, end: 9 });
+  assert.deepEqual(passageRange("a  b a b", "a b"), { start: 5, end: 8 });
+  const view: any = { chipPopover: {}, quotes: { cited: new Map([["q", { messageId: "a", text: "edit" }]]) } };
+  const bar = new FindBar(view);
+  bar.pulse = { id: "a", text: "jump", until: Date.now() + 1600 };
+  const marker = () => bar.marker("a", "#112233");
+  assert.equal(marker().tint.text, "jump");
+  view.chipPopover.open = { kind: "comment", token: "q" };
+  bar.pulse.until = 0;
+  assert.equal(marker().tint.text, "edit");
+  view.chipPopover.open = null;
+  assert.equal(marker(), null);
+});
+
+test("Find preserves activity preferences and temporarily relaxes zen", () => {
+  for (const visibility of ["showAll", "hideAll", "hideSuccessful", "zen"]) {
+    const bar = new FindBar({ visibility });
+    bar.open = true;
+    assert.equal(bar.visibility, visibility === "zen" ? "hideAll" : visibility);
+    bar.open = false;
+    assert.equal(bar.visibility, visibility);
+  }
+});
+
+test("Markdown preview masks frontmatter and keeps source available", () => {
+  for (const sep of ["---", "+++"]) {
+    const code = sep + "\nsecret\n" + sep + "\n# Title";
+    assert.equal(actions.maskMarkdownFrontmatter(code), "   \n      \n   \n# Title");
+    const it = { id: "a", blocks: [{ type: "code", lang: "MD", title: "guide.md", code }] };
+    const c = ctx();
+    const id = "md-preview-a:0";
+    assert.equal(byId(rich.blocks(it, c), id)?._tip, "Show rendered markdown");
+    c.expanded.add("preview:a:0");
+    const view = rich.blocks(it, c);
+    assert.equal(byId(view, id)?._tip, "Show markdown source");
+    assert.ok(all(view).some(n => typeof n._md === "string" && n._md.includes("Title") && !n._md.includes("secret")));
+    assert.equal(byId(rich.blocks({ ...it, streaming: true }, c), id), null);
+  }
+});
+
+test("paging and Find reach plain lines beyond highlighted spans", () => {
+  const code = Array.from({ length: 2103 }, (_, i) => String(i)).join("\n");
+  const page = (find?: unknown) => actions.codePage("big", "block", code, [[]], true, 30, find);
+  const seen = [];
+  for (;;) {
+    const current = page();
+    seen.push(...current.visible);
+    if (current.end === current.n) break;
+    current.move(1);
+  }
+  assert.equal(seen.join("\n"), code);
+  assert.equal(page({ byLine: new Map([[900, [{ active: true }]]]) }).start, 900);
+  assert.equal(actions.runnableCommand("bash", "ls\r\n", false), "ls");
 });

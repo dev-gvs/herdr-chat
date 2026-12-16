@@ -6,6 +6,7 @@
 // messages, fenced code, mermaid source and folded content are highlighted,
 // the current one stronger; stepping to a match in a folded block expands it.
 
+import { passageRange, sourceTint, positionFraction } from "./passage.js";
 import { div } from "gpui-kit";
 import { h_flex, InputState, Input } from "gpui-base";
 import { settings } from "herdr";
@@ -93,10 +94,36 @@ export class Marker {
     this.active = active; // occurrence in this message to draw stronger, or -1
     this.colors = colors;
     this.n = 0;
+    this.reveal = null;
+    this.tint = null;
     this.drew = false; // a mark went into drawn markdown (the e2e reads it)
   }
 
-  // Markdown with its matches marked.
+  apply(el, text, fallback) {
+    if (typeof el.highlight_range !== "function") {
+      const md = this.markdown(text);
+      return md === text ? el : fallback(md);
+    }
+    if (this.tint) {
+      const range = passageRange(text, this.tint.text);
+      if (range) {
+        el.highlight_range(range.start, range.end, this.tint.color);
+        this.tint = null;
+      }
+    }
+    for (const start of occurrences(text, this.query)) {
+      const active = this.n++ === this.active;
+      const end = start + this.query.length;
+      el.highlight_range(start, end, this.colors[active ? 1 : 0]);
+      this.drew = true;
+      if (active && this.reveal && typeof el.reveal_range === "function") {
+        el.reveal_range(start, end);
+        this.reveal();
+      }
+    }
+    return el;
+  }
+
   markdown(text) {
     const at = occurrences(text, this.query);
     if (!at.length) return text;
@@ -321,8 +348,30 @@ export class FindBar {
       const now = this.current();
       const text = this.view.store.get(now?.id)?.text ?? "";
       const at = now && occurrences(text, this.searched)[now.occurrence];
-      return at == null || !text.length ? 0 : at / text.length;
+      return positionFraction(text, at);
     }, m.occurrence);
+  }
+
+  jump(id, cx, text) {
+    this.bring(id, cx, () => {
+      if (!text) return 0;
+      const source = this.view.store.get(id)?.text ?? "";
+      const pulse = this.pulse = { id, text, until: Date.now() + 1600 };
+      cx.spawn(async ctx => {
+        while (this.pulse === pulse) {
+          await ctx.sleep(40);
+          if (this.pulse !== pulse) return;
+          if (Date.now() >= pulse.until) this.pulse = null;
+          ctx.notify();
+        }
+      });
+      return positionFraction(source, passageRange(source, text)?.start);
+    });
+  }
+
+  get visibility() {
+    const mode = this.view.visibility;
+    return this.open && mode === "zen" ? "hideAll" : mode;
   }
 
   // Brings message `id` on screen (a match, a quoted answer): pages history
@@ -407,6 +456,7 @@ export class FindBar {
       }
     }
     this.expandForMatch(id, occurrence, cx);
+    this.pendingReveal = occurrence == null ? null : id;
     v.timeline.reveal(id, frac);
     v.debug.mark();
   }
@@ -435,12 +485,15 @@ export class FindBar {
   }
 
   // For the rows (cards.js, rich.js): the marks of message `id`, or null.
-  marker(id) {
-    if (!this.open || !this.searched || !this.result) return null;
-    if (!this.result.matches.some((m) => m.id === id)) return null;
-    const cur = this.current();
+  marker(id, accent) {
+    const tint = sourceTint(this.view, id, this.pulse, accent);
+    const found = this.open && this.searched && this.result?.matches.some(m => m.id === id);
+    if (!found && !tint) return null;
+    const cur = found && this.current();
     const colors = MARKS[settings()?.dark === false ? "light" : "dark"];
-    const m = new Marker(this.searched, cur?.id === id ? cur.occurrence : -1, colors);
+    const m = new Marker(found ? this.searched : "", cur?.id === id ? cur.occurrence : -1, colors);
+    m.tint = tint;
+    if (this.pendingReveal === id) m.reveal = () => { this.pendingReveal = null; };
     this.marked?.push([id, m]);
     return m;
   }

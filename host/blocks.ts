@@ -4,7 +4,7 @@
 
 export type RawBlock =
   | { type: "markdown"; text: string }
-  | { type: "code"; lang: string | null; code: string; open: boolean }
+  | { type: "code"; title?: string; unclosed?: boolean; lang: string | null; code: string; open: boolean }
   | { type: "mermaid"; source: string; open: boolean };
 
 const OPEN_RE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
@@ -32,6 +32,19 @@ function dedent(line: string, n: number): string {
     i++;
   }
   return line.slice(i);
+}
+
+function fenceInfo(info: string) {
+  const filename = /^(?:[\w@][\w@./-]*\.[a-z0-9]+|Dockerfile|Makefile|Gemfile|Procfile)$/i;
+  const tokens = info.trim().split(/\s+/);
+  const first = tokens[0]!;
+  const lang = filename.test(first) || /^(?:title|file(?:name)?)=/i.test(first) ? null : langOf(info);
+  for (const m of info.matchAll(/(?:^|\s)(?:title|file(?:name)?)=(?:"([^"]*)"|'([^']*)'|([^\s"']\S*))/gi)) {
+    const title = (m[1] ?? m[2] ?? m[3])?.trim();
+    if (title) return { lang, title };
+  }
+  const title = tokens.find(token => filename.test(token));
+  return title ? { lang, title } : { lang };
 }
 
 function langOf(info: string): string | null {
@@ -150,10 +163,13 @@ export function splitBlocks(text: string, streaming: boolean): RawBlock[] {
     if (md.length) out.push({ type: "markdown", text: md.join("\n") });
     md = [];
   };
-  const emitFence = (lang: string | null, body: string[], open: boolean) => {
+  const emitFence = (info: string, body: string[], missing: boolean) => {
+    const meta = fenceInfo(info);
+    const lang = meta.lang;
+    const open = missing && streaming;
     const code = body.join("\n");
     if (lang?.toLowerCase() === "mermaid") out.push({ type: "mermaid", source: code, open });
-    else out.push({ type: "code", lang, code, open });
+    else out.push({ type: "code", ...meta, code, open, ...(missing && !streaming ? { unclosed: true } : {}) });
   };
 
   const lines = text.split(/\r?\n/);
@@ -173,7 +189,7 @@ export function splitBlocks(text: string, streaming: boolean): RawBlock[] {
         const end = close === -1 ? lines.length : close;
         const body: string[] = [];
         for (let j = i + 1; j < end; j++) body.push(dedent(lines[j]!, indent));
-        emitFence(langOf(info), body, close === -1 && streaming);
+        emitFence(info, body, close === -1);
         if (close === -1) break;
         i = close;
         continue;

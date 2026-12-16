@@ -14,6 +14,7 @@ import { v_flex, h_flex, TextView } from "gpui-base";
 import { absTime, alpha, baseName, count, duration, fileChip, icon, money, plural, providerIcon, relTime, shortPath, skillsOf, spinner, thumbnail, typedText, unwrapHc } from "./util.js";
 import { blocks, copyButton, diffView, outputBox, prose, textDiff } from "./rich.js";
 import { cardLive, groupCards, groupSummary } from "./rows.js";
+import { collageRows, corners, fileList, imageCount, messageSurface } from "./usermedia.js";
 import { SPACE } from "./space.js";
 import { userFileCards } from "./attach.js";
 import { changedCard } from "./changed.js";
@@ -63,6 +64,7 @@ function rowBody(r, c) {
   if (r.kind === "working") return workingRow(r, c);
   if (r.kind === "changed") return changedCard(r.changed, c);
   if (r.kind === "switch") return switchRow(r, c);
+  if (r.item.kind === "user") return user(r.item, c, r);
   return item(r.item, c, r.footer, r.slot, r.changed);
 }
 
@@ -169,7 +171,40 @@ function userBottomFade(bg) {
     .children(stops.map((a) => div().flex_1().bg(alpha(bg, a))));
 }
 
-function user(it, c) {
+function sentImages(it, c, width, above, below) {
+  const paths = it.imagePaths;
+  const tile = (i, w, h) => {
+    const path = paths[i], size = it.imageSizes?.[i];
+    const scale = size && Math.max(w / size.w, h / size.h);
+    const id = `img-${it.id}-${i}`;
+    const thumb = thumbnail(id, { path, size }, scale ? size.w * scale : w, scale ? size.h * scale : h, c);
+    return h_flex().w(w).h(h).flex_none().overflow_hidden().justify_center().items_center()
+      .child(thumb ? thumb.rounded(0).border_0() : fileChip(id, baseName(path), c.t).max_w(w)
+        .cursor_pointer().on_click((_e, cx) => c.enlarge(path, size, cx)));
+  };
+  const frame = corners(v_flex().gap(1).overflow_hidden().border_1().border_color(c.t.border).bg(c.t.border), paths.length === 1 ? 16 : 12, above, below);
+  if (paths.length === 1) {
+    const size = it.imageSizes?.[0] ?? { w: 320, h: 200 };
+    const k = Math.min(1, (width - 2) / size.w, 192 / size.h);
+    return frame.child(tile(0, size.w * k, size.h * k));
+  }
+  return frame.w(width).children(collageRows(paths.length, width - 2).map((row, i) =>
+    h_flex().gap(1).children(row.map(([w, h], j) => paths.length === 3 && j === 1
+      ? v_flex().gap(1).child(tile(1, w, h)).child(tile(2, w, h))
+      : tile(i * 2 + j, w, h)))));
+}
+
+function sentFiles(it, c, width) {
+  const key = `user-files:${it.id}`;
+  const { visible, label } = fileList(it.files, c.expanded.has(key));
+  return v_flex().items_end().gap(4).max_w(width)
+    .child(userFileCards(visible, it.id, c.t, c.openAttachment).max_w(width).rounded(14).bg(c.t.raised))
+    .when(Boolean(label), (e) => e.child(div().id(key).cursor_pointer().px(8).py(4).rounded(6)
+      .text_size(12).text_color(c.t.muted).hover((s) => s.bg(c.t.hover))
+      .on_click((_e, cx) => { cx.stop_propagation(); c.toggle(key, cx); }).child(label)));
+}
+
+function user(it, c, row = { groupedWithPrevious: false, groupedWithNext: false }) {
   const t = c.t;
   const env = unwrapHc(it.text);
   const from = it.from ?? env.from;
@@ -181,12 +216,12 @@ function user(it, c) {
   else if (it.source === "external") tags.push(div().child("from outside"));
   else if (it.source === "extension") tags.push(div().child("from an extension"));
   else if (it.source === "queued") tags.push(div().child("queued"));
-  if (it.images) tags.push(h_flex().gap(4).items_center().child(icon("image", 11)).child(plural(it.images, "image")));
+  if (imageCount(it)) tags.push(h_flex().gap(4).items_center().child(icon("image", 11)).child(plural(it.images, "image")));
   // The actions sit left of the bubble, on its last line: no extra height.
   const b = SPACE.bubble;
   const marks = c.find?.(it.id);
   const quoted = sent && (sent.reply || sent.parts.length > 1);
-  const body = (key) => quoted ? quotedBody(it, sent, marks, c) : div().text_size(14).line_height(`${SPACE.lineH}px`).child(prose(`md-${it.id}${key}`, marks ? marks.markdown(text || " ") : text || " ", null, c.openLink, c.openLinkMenu));
+  const body = (key) => quoted ? quotedBody(it, sent, marks, c) : div().text_size(14).line_height(`${SPACE.lineH}px`).child(prose(`md-${it.id}${key}`, text || " ", null, c.openLink, c.openLinkMenu, marks));
   const skills = skillsOf(it);
   // What the agent got for each skill opened, under the pills.
   const skillBody = skills.flatMap((s, i) => (s.body && c.expanded.has(skillKey(it, i))
@@ -196,14 +231,18 @@ function user(it, c) {
   // else under them (as the bubble's own rows: a nested column sizes the text too narrow).
   const pills = () => h_flex().gap(6).flex_wrap().items_center().children(skills.map((s, i) => skillPill(it, s, i, c)));
   let content;
-  if (!skills.length) content = text || !it.files?.length ? [body("")] : [];
+  if (!skills.length) content = text || quoted ? [body("")] : [];
   else if (!text) content = [pills(), ...skillBody];
   // One pill sits beside a short line; several wrap as a row of their own (beside the text, it can't size itself).
   else if (skills.length === 1 && !text.includes("\n") && text.length <= 80) content = [h_flex().gap(8).items_center().child(skillPill(it, skills[0], 0, c)).child(body("-i").flex_1().min_w(0)), ...skillBody];
   else content = [pills(), ...skillBody, body("-s")];
   const foldKey = `user-fold:${it.id}`;
-  const maxBubbleW = Math.round(c.colW * 0.85);
-  // Until it folds, the estimate decides: the bubble's own height counts its images, which never fold.
+  const maxBubbleW = c.colW * 0.80;
+  const bg = messageSurface(t);
+  const hasImages = Boolean(it.imagePaths?.length);
+  const hasFiles = Boolean(it.files?.length);
+  const hasBubble = Boolean(content.length || tags.length);
+  const { groupedWithPrevious, groupedWithNext } = row;
   const measured = c.userBodyH?.(it.id) ?? 0;
   const est = content.length ? estimateUserHeight(text, maxBubbleW - 2 * b.x) : 0;
   const canFold = content.length > 0 && (measured > 0 ? measured : est) >= USER_FOLD_AT;
@@ -214,7 +253,7 @@ function user(it, c) {
       .when(collapsed, (e) => e.max_h(USER_FOLD_H).overflow_hidden())
       .child(v_flex().w_full().min_w(0).gap(6).children(content)
         .when(!collapsed && Boolean(c.measureUserBody), (e) => e.on_size_change((sz, cx) => c.measureUserBody(it.id, sz.height, cx))))
-      .when(collapsed, (e) => e.child(userBottomFade(t.raised)))
+      .when(collapsed, (e) => e.child(userBottomFade(bg)))
     : null;
   const foldBtn = canFold
     ? h_flex().mt(2).justify_end()
@@ -223,17 +262,20 @@ function user(it, c) {
         .on_click((_e, cx) => { cx.stop_propagation(); c.toggle(foldKey, cx); })
         .child(isExpanded ? "Show less" : "Show full message"))
     : null;
-  const bubble = v_flex().max_w(maxBubbleW).when(canFold, (e) => e.w(maxBubbleW)).gap(6).px(b.x).py(b.y).rounded(b.r).bg(t.raised)
+  const bubble = corners(v_flex(), b.r, groupedWithPrevious || hasImages || hasFiles, groupedWithNext)
+    .max_w(maxBubbleW).when(canFold, (e) => e.w(maxBubbleW)).gap(6).px(b.x).py(b.y).bg(bg)
     .when(tags.length > 0, (e) => e.child(h_flex().gap(8).text_size(11).text_color(t.dim).children(tags)))
     .children(bodyWrap ? [bodyWrap] : content)
-    .children(foldBtn ? [foldBtn] : [])
-    .children([images(it.imagePaths, it.imageSizes, it.id, c)].filter(Boolean))
-    .children(it.files?.length ? [userFileCards(it.files, it.id, t, c.openAttachment)] : []);
+    .children(foldBtn ? [foldBtn] : []);
+  const stack = v_flex().items_end().gap(SPACE.grouped).max_w(maxBubbleW)
+    .when(hasImages, (e) => e.child(sentImages(it, c, Math.min(320, maxBubbleW), groupedWithPrevious, hasFiles || hasBubble || groupedWithNext)))
+    .when(hasFiles, (e) => e.child(sentFiles(it, c, maxBubbleW)))
+    .when(hasBubble, (e) => e.child(bubble));
   const speakerHeading = withA11y(div().id(`spk-u-${it.id}`).w(0).h(0).overflow_hidden(), { role: "heading", level: 3, label: "You" });
   const bubbleRow = withA11y(hoverable(h_flex().gap(6).items_end().justify_end(), it, c), { role: "article", label: "You" })
     .child(speakerHeading)
     .child(div().flex_none().pb(2).child(actions(it, null, c, { align: "end", text: typedText(it, text) })))
-    .child(bubble);
+    .child(stack);
   const note = modelSwitchNote(it.modelSwitch, c, `ms-${it.id}`);
   return note ? v_flex().items_end().gap(4).child(bubbleRow).child(note) : bubbleRow;
 }
@@ -261,14 +303,13 @@ function skillPill(it, s, i, c) {
 const REPORT_LINES = 10;
 // A message that quotes or replies to answers (quote.js): the reply's card,
 // then its text with each quote's card where its chip was.
-export function quotedBody(it, sent, marks, c, w = Math.round(c.colW * 0.85) - 2 * SPACE.bubble.x) {
+export function quotedBody(it, sent, marks, c, w = c.colW * 0.80 - 2 * SPACE.bubble.x) {
   const kids = [];
   if (sent.reply) kids.push(quoteCard(`reply-card-${it.id}`, sent.reply, c.t, c.goTo, w));
   sent.parts.forEach((p, i) => {
     if (p.context) return kids.push(contextCard(`context-${it.id}-${i}`, p.context, c.t));
     if (typeof p !== "string") return kids.push(quoteCard(`quote-card-${it.id}-${i}`, p.quote, c.t, c.goTo, w));
-    const md = marks ? marks.markdown(p) : p;
-    if (p.trim()) kids.push(div().text_size(14).line_height(`${SPACE.lineH}px`).child(prose(`md-${it.id}-q${i}`, md.trim())));
+    if (p.trim()) kids.push(div().text_size(14).line_height(`${SPACE.lineH}px`).child(prose(`md-${it.id}-q${i}`, p.trim(), null, null, null, marks)));
   });
   // Cards fill their width, so the bubble is as wide as a bubble gets.
   return v_flex().w(w).min_w(0).gap(6).children(kids);
@@ -281,7 +322,7 @@ function report(it, from, text, c) {
   const open = !long || c.expanded.has(`report:${it.id}`);
   const shown = open ? text : lines.slice(0, REPORT_LINES).join("\n").slice(0, 1000).trimEnd() + "\n\n…";
   const marks = c.find?.(it.id);
-  const body = marks ? marks.markdown(shown || " ") : (shown || " ");
+  const body = shown || " ";
   // Its actions sit in the header (a click there doesn't fold the card): no row under it.
   const acts = h_flex().id(`report-acts-${it.id}`).flex_none().on_click((_e, cx) => cx.stop_propagation()).child(actions(it, null, c, { text }));
   return hoverable(v_flex(), it, c)
@@ -295,7 +336,7 @@ function report(it, from, text, c) {
         .when(long, (e) => e.child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.dim)
           .child(open ? "Fold" : plural(lines.length, "line")).child(icon(open ? "chevron-up" : "chevron-down", 11)))))
       .child(div().border_t_1().border_color(c.line).px(12).py(8).text_size(13.5).line_height("20px")
-        .child(prose(`rp-${it.id}-${open ? 1 : 0}`, body, null, c.openLink, c.openLinkMenu)))
+        .child(prose(`rp-${it.id}-${open ? 1 : 0}`, body, null, c.openLink, c.openLinkMenu, marks)))
       .when(long && !open, (e) => e.child(div().id(`report-more-${it.id}`).px(12).pb(8).text_size(11.5).text_color(t.accent).cursor_pointer()
         .on_click((_e, cx) => c.toggle(`report:${it.id}`, cx)).child("Show all"))));
 }

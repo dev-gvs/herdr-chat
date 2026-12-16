@@ -181,8 +181,12 @@ export class CodeView extends View {
       copy: (id, text, cx) => owner()?.copy(id, text, cx),
       previewHtml: (code, cx) => owner()?.previewHtml(code, cx),
       toggle: (id, cx) => owner()?.toggle(id, cx),
-      codeBody: (spans, texts, wrapped) => this.body(spans, texts, wrapped, t),
+      codeBody: (spans, texts, wrapped, start) => {
+        if (this.pageStart !== start) this.sel = null;
+        this.pageStart = start;
+        return this.body(spans, texts, wrapped, t);
+      },
     };
-    return codeCard(key, p.lang, p.code ?? "", p.lines, false, c);
+    return codeCard(key, p.lang, p.code ?? "", p.lines, false, c, null, p.title, p.streaming);
   }
 }

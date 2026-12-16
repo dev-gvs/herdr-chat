@@ -18,8 +18,7 @@
 // the SVG with width/height × 2, 4, 8 (viewBox kept) to data/herdr-chat/zoom and
 // draws the smallest one at least as big as the zoom, within RASTER_MAX (past
 // that the bitmap stretches). The bucket below stays under the new one while
-// it loads, so a switch never shows a blank frame. Pinch: GPUI has
-// PinchEvent, but gpui-kit gives mods no on_pinch, so a pinch does nothing.
+// it loads, so a switch never shows a blank frame.
 //
 // Commands (`chat.viewer:<c>`, for the E2E): zoom:<pct>[:x:y] (around a
 // frame point, default the center) · wheel:<dx>:<dy>[:cmd][:x:y] (the wheel
@@ -340,6 +339,12 @@ export class Viewer {
         this.debug.mark();
         cx.notify();
       })
+      .when(true, el => typeof el.on_pinch !== "function" ? el : el.on_pinch((e, cx) => {
+        const p = e.local_position || e.bounds ? local(e) : null;
+        this.zoomTo(this.z * (1 + e.delta), p?.x, p?.y);
+        cx.stop_propagation();
+        cx.notify();
+      }))
       .on_scroll_wheel((e, cx) => {
         const p = local(e);
         const k = uiScale();

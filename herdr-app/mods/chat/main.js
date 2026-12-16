@@ -183,7 +183,7 @@ export default class HerdrChat extends View {
     this.loadingOlder = false;
     this.editorAcked = null;
     this.hover = null; // the message under the pointer (its action row shows)
-    this.copiedAt = new Map(); // copy button id → when (✓ for 1.5 s)
+    this.copiedAt = new Map();
     this.groups = new Map(); // work group id → open (the person's choice)
     this.groupAnims = new Map(); // work group id → {target, step, h} while it slides
     this.groupH = new Map(); // work group id → its cards' natural height (layout px)
@@ -598,7 +598,7 @@ export default class HerdrChat extends View {
     // Elapsed seconds (thinking, the activity line) while Pi works: data, once a second.
     const sec = Math.floor(Date.now() / 1000);
     if ((this.store.working() || this.store.state.dialog) && sec !== this.lastSec) { this.lastSec = sec; changed = true; }
-    if (this.copiedAt.size) for (const [k, at] of this.copiedAt) if (Date.now() - at > 1500) {
+    if (this.copiedAt.size) for (const [k, at] of this.copiedAt) if (Date.now() - at >= (k.startsWith("code:") ? 1200 : 1500)) {
       this.copiedAt.delete(k);
       changed = true;
       if (k.startsWith("code:")) this.setCodeProps(k.slice(5), null, cx);
@@ -968,7 +968,7 @@ export default class HerdrChat extends View {
     const block = b ?? cur?.block;
     if (!block) return;
     const props = block.type === "markdown" ? { owner: this.uid, key, markdown: block.text ?? "", id: this.selection.idOf(key.slice(0, key.lastIndexOf(":")), `md-${key.replace(":", "-")}`), item: key.slice(0, key.lastIndexOf(":")) }
-      : { owner: this.uid, key, lang: block.lang ?? null, code: block.code ?? "", lines: block.lines ?? null,
+      : { owner: this.uid, key, title: block.title, streaming: block.unclosed || this.store.get(key.slice(0, key.lastIndexOf(":")))?.streaming, lang: block.lang ?? null, code: block.code ?? "", lines: block.lines ?? null,
         full: this.expanded.has(`code:${key}`), copied: this.copiedAt.has(`code:${key}`) };
     if (!cur) {
       if (!cx?.new) return;
@@ -976,7 +976,7 @@ export default class HerdrChat extends View {
       return;
     }
     const p = cur.props;
-    if (p.markdown === props.markdown && p.id === props.id && p.code === props.code && p.lang === props.lang && p.full === props.full && p.copied === props.copied && (p.lines?.length ?? 0) === (props.lines?.length ?? 0)) return;
+    if (p.title === props.title && p.streaming === props.streaming && p.markdown === props.markdown && p.id === props.id && p.code === props.code && p.lang === props.lang && p.full === props.full && p.copied === props.copied && (p.lines?.length ?? 0) === (props.lines?.length ?? 0)) return;
     cur.props = props;
     cur.block = block;
     cur.entity.set_props(props);
@@ -3549,7 +3549,7 @@ export default class HerdrChat extends View {
     const me = this.myPane();
     const m = this.composer.menu;
     // Built here too, not taken from the last render: a window that isn't drawn (locked screen) doesn't render.
-    const rows = buildRows(this.store.items, this.rowState(s), (id) => this.expanded.has(id), this.find.open ? "showAll" : this.visibility);
+    const rows = buildRows(this.store.items, this.rowState(s), (id) => this.expanded.has(id), this.find.visibility);
     const group = (r) => {
       const open = this.groups.get(r.id) ?? false;
       return { items: r.items.map((x) => x.id), open, cards: groupCards(r, open, rows.children).map((x) => x.id) };
@@ -3814,7 +3814,7 @@ export default class HerdrChat extends View {
       childNeedsApproval: (it) => this.childApprovals?.pending?.some?.((p) => p.title && it.title?.includes(p.title)),
       children: this.children, color: (fg) => (fg?.startsWith("#") ? fg : theme()[fg] ?? null),
       openSource: (id, cx) => this.focusChat(id, cx),
-      find: (id) => this.find.marker(id), goTo: (id, cx) => this.find.bring(id, cx),
+      find: (id) => this.find.marker(id, t.accent), goTo: (id, cx, text) => this.find.jump(id, cx, text),
       promptLink: this.sub ? null : (it, cx) => this.copyPromptLink(it, cx),
       forkAnswer: this.caps()?.sideChat && !this.sub ? (it, cx) => this.forkAnswer(it, cx) : null,
       rewind: this.sub ? null : (it, cx) => this.askRewind(it, cx),
@@ -3913,7 +3913,7 @@ export default class HerdrChat extends View {
     const t = theme();
     const s = this.store.state;
     this.find.watch(cx);
-    const rows = (this.rows = space(buildRows(this.store.items, this.rowState(s), (id) => this.expanded.has(id), this.find.open ? "showAll" : this.visibility)));
+    const rows = (this.rows = space(buildRows(this.store.items, this.rowState(s), (id) => this.expanded.has(id), this.find.visibility)));
     this.children = rows.children;
     const c = this.ctx(t);
     const empty = this.isEmpty();
@@ -3984,7 +3984,7 @@ export default class HerdrChat extends View {
         .child(div().id("keep-session").p(4).cursor_pointer().tooltip("Keep the current session")
           .on_click((_e, cx) => this.control("keep-session", cx)).child(icon("x", 14)))))
       .children([solid(recoveryBanner(this, t), 10, t), solid(widgetTray(this, above, t), 10, t), solid(queueChips(this, s, t, c), 10, t), planStrip(this, s, t), this.bgWork.view(t, c)].filter(Boolean))
-      .children([this.quotes.banner(t, { go: (id, cx) => this.find.bring(id, cx), cancel: (cx) => { this.quotes.reply = null; this.debug.mark(); cx.notify(); } })].filter(Boolean))
+      .children([this.quotes.banner(t, { go: (id, cx, text) => this.find.jump(id, cx, text), cancel: (cx) => { this.quotes.reply = null; this.debug.mark(); cx.notify(); } })].filter(Boolean))
       .when(Boolean(this.sendNotice), e => e.child(v_flex().w_full().rounded(10).p(12).gap(4).bg(t.raised).text_size(13)
         .child(div().font_medium().child(this.sendNotice.title))
         .when(Boolean(this.sendNotice.detail), b => b.child(div().text_color(t.muted).child(this.sendNotice.detail)))))

@@ -1,5 +1,6 @@
 // Context must survive history reloads, where only message text is available.
 
+import { settings } from "herdr";
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { alpha, icon } from "./util.js";
@@ -281,7 +282,7 @@ export class Quotes {
       .child(icon("reply", 13).text_color(t.dim))
       .child(div().flex_none().text_color(t.foreground).child("Replying to"))
       .child(div().id("reply-banner-go").flex_1().min_w(0).truncate().cursor_pointer().text_color(t.dim)
-        .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => go(r.id, cx)).child(citationLabel(r.citation)))
+        .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => go(r.id, cx, r.citation.text)).child(citationLabel(r.citation)))
       .child(h_flex().id("reply-cancel").size(22).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
         .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Cancel reply")
         .on_click((_e, cx) => { cx.stop_propagation(); cancel(cx); }).child(icon("x", 12)));
@@ -348,10 +349,10 @@ export function quoteCard(id, citation, t, go, width = 480) {
   const md = whole ? escapeMd(cut(flat(citation.text)))
     : `${citation.prefix ? `…${escapeMd(flat(citation.prefix))}` : ""}<mark color="${alpha(t.foreground, 0.12)}">${escapeMd(flat(citation.text))}</mark>${citation.suffix ? `${escapeMd(flat(citation.suffix))}…` : ""}`;
   const card = v_flex().id(id).w_full().min_w(0).max_h(54).overflow_hidden().px(10).py(6).rounded(8).cursor_pointer()
-    .bg(alpha("#000000", 0.25)).hover((s) => s.bg(alpha("#000000", 0.4)))
+    .bg(alpha("#000000", settings()?.dark === false ? 0.10 : 0.35)).hover((s) => s.bg(alpha("#000000", 0.4)))
     .text_size(13).line_height("17px").text_color(t.muted)
     .tooltip(whole ? "Go to the response this replies to" : "Go to quoted response")
-    .on_click((_e, cx) => go(citation.messageId, cx))
+    .on_click((_e, cx) => go(citation.messageId, cx, citation.text))
     .child(TextView.markdown(`${id}-md`, md));
   if (!citation.comment) return card;
   return v_flex().w_full().min_w(0).gap(6).child(card)

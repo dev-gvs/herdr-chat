@@ -146,10 +146,10 @@ export class PlanCards {
     const id = `pp-${it.id}${collapsed ? "-c" : ""}`;
     const hiddenHeading = expanded && marks && text.slice(0, text.trimEnd().length - body.length)
       .toLowerCase().includes(marks.query.toLowerCase());
-    const content = marks ? marks.markdown(hiddenHeading ? text : body) : body;
+    const content = hiddenHeading ? text : body;
     const md = div().relative().mt(16).text_size(14).line_height("22px")
       .when(collapsed, (e) => e.max_h(416).overflow_hidden())
-      .child(markdown(c.selId?.(it.id, id) ?? id, content || " ", c.selected?.(it), {
+      .child(markdown(c.selId?.(it.id, id) ?? id, content || " ", c.selected?.(it), { marks,
         owner: c.owner, t, onLink: c.openLink, onLinkMenu: c.openLinkMenu, headingOffset: 3,
       }))
       .when(collapsed, (e) => e.child(div().absolute().left(0).right(0).bottom(0).h(96).bg(alpha(t.surface, 0.85))));

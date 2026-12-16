@@ -103,11 +103,11 @@ function inlineRun(key, parts, it, c, defs, lead = null, marks = null) {
       if (cell) els.push(div().flex_none().when(space, (e) => e.ml(SPACE)).child(cell));
       space = false;
     } else {
-      const marked = marks ? marks.markdown(p.text) : p.text;
+      const marked = p.text;
       const ws = words(linkifyMarkdownFiles(marked));
       ws.forEach((w, j) => {
         els.push(div().flex_none().when(w.space && (j > 0 || space || els.length > (lead ? 1 : 0)), (e) => e.ml(SPACE))
-          .child(prose(`${key}-w${els.length}`, w.text.includes("[") ? w.text + defs : w.text, null, c.openLink, c.openLinkMenu)));
+          .child(prose(`${key}-w${els.length}`, w.text.includes("[") ? w.text + defs : w.text, null, c.openLink, c.openLinkMenu, marks)));
       });
       space = /\s$/.test(p.text);
     }
@@ -118,7 +118,7 @@ function inlineRun(key, parts, it, c, defs, lead = null, marks = null) {
 function cellView(key, parts, it, c, defs, marks) {
   if (parts.every((p) => p.t === "md")) {
     const raw = parts.map((p) => p.text).join("") || " ";
-    return prose(key, linkifyMarkdownFiles(marks ? marks.markdown(raw) : raw) + defs, null, c.openLink, c.openLinkMenu);
+    return prose(key, linkifyMarkdownFiles(raw) + defs, null, c.openLink, c.openLinkMenu, marks);
   }
   return inlineRun(key, parts, it, c, defs, null, marks);
 }
@@ -139,7 +139,7 @@ function nodes(key, list, it, c, marks, defs) {
   const t = c.t;
   return v_flex().min_w(0).gap(8).children(list.map((n, i) => {
     const k = `${key}-${i}`;
-    if (n.t === "md") return markdown(`md-${k}`, (marks ? marks.markdown(n.text) : n.text) + defs, null, { owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
+    if (n.t === "md") return markdown(`md-${k}`, n.text + defs, null, { marks, owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
     if (n.t === "images") return imagesRow(k, n, it, c);
     if (n.t === "inline") return inlineRun(k, n.parts, it, c, defs, null, marks);
     if (n.t === "quote") return h_flex().items_stretch().min_w(0)

@@ -51,7 +51,7 @@ export type DiffLine = { kind: "hunk" | "add" | "del" | "ctx" | "meta"; old?: nu
 export type Block =
   /** `defs`: the answer's link reference definitions, when it was split (each piece needs them). */
   | { type: "markdown"; text: string; defs?: string }
-  | { type: "code"; lang: string | null; code: string; open: boolean; lines?: Span[][] }
+  | { type: "code"; title?: string; unclosed?: boolean; lang: string | null; code: string; open: boolean; lines?: Span[][] }
   | { type: "mermaid"; source: string; open: boolean; svg?: string; ascii?: Span[][]; error?: string }
   | { type: "images"; text: string; standalone: boolean; images: WireImage[] }
   | { type: "tree"; text: string; nodes: TreeOf<WireImage>[]; defs?: string };
