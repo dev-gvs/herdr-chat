@@ -1102,7 +1102,7 @@ export default class HerdrChat extends View {
       this.req("ack_editor_text", {}, cx);
     } else if (s.editorText == null) this.editorAcked = null;
     if (this.composer.menu?.kind === "slash") this.updateMenu(cx);
-    if (this.pendingModel && this.conn.status === "connected" && s.provider === this.pendingModel.agent && s.phase !== "starting" && s.model) {
+    if (this.pendingModel && this.conn.status === "connected" && s.provider === this.pendingModel.agent && s.phase !== "starting" && s.model && (!this.pendingModel.switching || s.model.id === this.pendingModel.id)) {
       const sendEffort = this.pendingEffortSend;
       this.pendingModel = null;
       this.pendingEffortSend = null;
@@ -1135,12 +1135,13 @@ export default class HerdrChat extends View {
   }
 
   // Run an op from an event: errors go to the flash line.
-  fire(op, args, cx, then) {
+  fire(op, args, cx, then, onErr) {
     cx.spawn(async (cx) => {
       try {
         const d = await this.req(op, args, cx);
         then?.(d, cx);
       } catch (e) {
+        onErr?.(e, cx);
         this.flash(`${op}: ${message(e)}`, cx);
       }
       cx.notify();
@@ -1860,21 +1861,21 @@ export default class HerdrChat extends View {
       // A model picked in this empty chat starts its host: the rail stays open meanwhile, not locked to the agent
       // that is still starting.
       locked: () => (v.agentLocked() ? v.providerId() : null),
-      effort: (hi) => {
+      effort: (sel) => {
         const activeModel = v.displayModel();
-        const isSameActive = !v.undecided() && (!hi || (hi.agent === v.providerId() && hi.m.id === activeModel?.id));
+        const isSameActive = !v.undecided() && (!sel || (sel.agent === v.providerId() && sel.m.id === activeModel?.id));
         if (isSameActive) {
-          if (v.pendingModel && v.pendingModel.agent === v.providerId() && v.pendingModel.efforts?.length && (v.conn.status !== "connected" || v.store.state.phase === "starting")) {
+          if (v.pendingModel && v.pendingModel.agent === v.providerId() && v.pendingModel.efforts?.length && (v.pendingModel.switching || v.conn.status !== "connected" || v.store.state.phase === "starting")) {
             return { levels: v.pendingModel.efforts, current: v.pendingModel.thinking ?? v.store.state.thinking ?? null, modelLabel: v.pendingModel.name ?? v.pendingModel.id };
           }
           if (v.hasThinking()) return { levels: v.thinkingLevels(), current: v.displayThinking() ?? null, modelLabel: activeModel?.name ?? activeModel?.id ?? "" };
-          if (hi?.m?.efforts?.length) return { levels: hi.m.efforts, current: v.displayThinking() ?? hi.m.defaultEffort ?? null, modelLabel: hi.m.name ?? hi.m.id };
+          if (sel?.m?.efforts?.length) return { levels: sel.m.efforts, current: v.displayThinking() ?? sel.m.defaultEffort ?? null, modelLabel: sel.m.name ?? sel.m.id };
           return null;
         }
-        if (hi?.m?.efforts?.length) {
-          const key = `${hi.agent}:${hi.m.provider}/${hi.m.id}`;
-          const cur = v.pendingEfforts?.get(key) ?? hi.m.defaultEffort ?? null;
-          return { levels: hi.m.efforts, current: cur, modelLabel: hi.m.name ?? hi.m.id };
+        if (sel?.m?.efforts?.length) {
+          const key = `${sel.agent}:${sel.m.provider}/${sel.m.id}`;
+          const cur = v.pendingEfforts?.get(key) ?? sel.m.defaultEffort ?? null;
+          return { levels: sel.m.efforts, current: cur, modelLabel: sel.m.name ?? sel.m.id };
         }
         return v.undecided() || !v.hasThinking() ? null : { levels: v.thinkingLevels(), current: v.displayThinking() ?? null, modelLabel: activeModel?.name ?? activeModel?.id ?? "" };
       },
@@ -1886,22 +1887,28 @@ export default class HerdrChat extends View {
       modesPending: () => v.undecided() || v.conn.status !== "connected" || !v.store.state.capabilities,
       modelLabel: () => (v.undecided() ? "" : v.displayModel()?.name ?? v.displayModel()?.id ?? ""),
       pick: (agent, m, cx) => v.chooseModel(agent, m, cx),
-      setEffort: (level, cx, hi) => {
+      setEffort: (level, cx, sel) => {
         const ready = v.conn.status === "connected" && v.store.state.phase !== "starting";
-        const isSameActive = !v.undecided() && ready && (!hi || (hi.agent === v.providerId() && hi.m.id === v.store.state.model?.id));
+        const isSameActive = !v.undecided() && ready && !v.pendingModel?.switching && (!sel || (sel.agent === v.providerId() && sel.m.id === v.store.state.model?.id));
         if (isSameActive) return v.fire("set_thinking", { level }, cx);
-        if (hi?.m) {
+        if (v.pendingModel && (!sel || (sel.agent === v.pendingModel.agent && sel.m.id === v.pendingModel.id))) {
+          if (sel?.m) {
+            if (!v.pendingEfforts) v.pendingEfforts = new Map();
+            v.pendingEfforts.set(`${sel.agent}:${sel.m.provider}/${sel.m.id}`, level);
+          }
+          v.pendingModel = { ...v.pendingModel, thinking: level };
+          v.pendingEffortSend = level;
+          if (!v.conn.started) v.conn.o.thinking = level;
+          cx.notify();
+          return;
+        }
+        if (sel?.m) {
           if (!v.pendingEfforts) v.pendingEfforts = new Map();
-          v.pendingEfforts.set(`${hi.agent}:${hi.m.provider}/${hi.m.id}`, level);
-          if (v.pendingModel && hi.agent === v.pendingModel.agent && hi.m.id === v.pendingModel.id) {
-            v.pendingModel = { ...v.pendingModel, thinking: level };
-            v.pendingEffortSend = level;
-            if (!v.conn.started) v.conn.o.thinking = level;
-          } else if (v.undecided() || hi.agent !== v.providerId() || hi.agent === "local") {
-            // A level is a pick of its model too: one click starts that model at that level.
-            return v.chooseModel(hi.agent, hi.m, cx);
+          v.pendingEfforts.set(`${sel.agent}:${sel.m.provider}/${sel.m.id}`, level);
+          if (v.undecided() || sel.agent !== v.providerId() || sel.agent === "local") {
+            return v.chooseModel(sel.agent, sel.m, cx);
           } else if (ready) {
-            return v.fire("set_model", { provider: hi.m.provider, modelId: hi.m.id }, cx, (_d, cx) => v.fire("set_thinking", { level }, cx));
+            return v.fire("set_model", { provider: sel.m.provider, modelId: sel.m.id }, cx, (_d, cx) => v.fire("set_thinking", { level }, cx));
           }
           cx.notify();
         }
@@ -1979,18 +1986,18 @@ export default class HerdrChat extends View {
     }
   }
 
-  // The model and thinking to show in the composer and picker: the picked one until the starting host is ready on it.
+  // The model and thinking to show in the composer and picker: the picked one until the host catches up on it.
   displayModel() {
     const s = this.store.state;
     const p = this.pendingModel;
-    if (p && p.agent === this.providerId() && (this.conn.status !== "connected" || s.phase === "starting" || !s.model)) return p;
+    if (p && p.agent === this.providerId() && (p.switching || this.conn.status !== "connected" || s.phase === "starting" || !s.model)) return p;
     return s.model;
   }
 
   displayThinking() {
     const s = this.store.state;
     const p = this.pendingModel;
-    if (p && p.agent === this.providerId() && (this.conn.status !== "connected" || s.phase === "starting" || !s.model)) return p.thinking ?? s.thinking;
+    if (p && p.agent === this.providerId() && (p.switching || this.conn.status !== "connected" || s.phase === "starting" || !s.model)) return p.thinking ?? s.thinking;
     return s.thinking;
   }
 
@@ -2018,9 +2025,28 @@ export default class HerdrChat extends View {
     }
     const switchLocalModel = agent === "local" && this.providerId() === "local" && m && m.id !== this.store.state.model?.id;
     if (agent === this.providerId() && !switchLocalModel) {
-      this.pendingModel = null;
-      this.pendingEffortSend = null;
-      if (m) this.fire("set_model", { provider: m.provider, modelId: m.id }, cx);
+      if (m && m.id !== this.store.state.model?.id) {
+        const switchSeq = (this.modelSwitchSeq = (this.modelSwitchSeq ?? 0) + 1);
+        const switching = { ...pending, switching: true, switchSeq };
+        this.pendingModel = switching;
+        this.pendingEffortSend = null;
+        this.fire("set_model", { provider: m.provider, modelId: m.id }, cx, (_d, cx) => {
+          if (this.pendingModel?.switchSeq !== switchSeq) return;
+          const sendEffort = this.pendingEffortSend;
+          this.pendingModel = null;
+          this.pendingEffortSend = null;
+          if (sendEffort && sendEffort !== this.store.state.thinking) this.fire("set_thinking", { level: sendEffort }, cx);
+        }, () => {
+          if (this.pendingModel?.switchSeq === switchSeq) {
+            this.pendingModel = null;
+            this.pendingEffortSend = null;
+          }
+        });
+      } else {
+        this.pendingModel = null;
+        this.pendingEffortSend = null;
+        if (m) this.fire("set_model", { provider: m.provider, modelId: m.id }, cx);
+      }
       return;
     }
     const term = this.conn.hostTerminal();

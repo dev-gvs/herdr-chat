@@ -303,13 +303,16 @@ export class ModelPicker {
 
   // ---- the effort column -------------------------------------------------------------
 
-  highlightedModel() {
-    const r = this.rows()[this.sel];
-    return r?.type === "model" ? { agent: r.agent, m: r.m } : null;
+  // The currently selected model (never the hovered row): matches T3 Code's ComposerEffortColumn.
+  selectedModel() {
+    const { agent, model } = this.src.active();
+    if (!agent || !model) return null;
+    const found = this.allModels().find((x) => x.agent === agent && `${x.m.provider}/${x.m.id}` === model);
+    return found ? { agent: found.agent, m: found.m } : null;
   }
 
   effortRows() {
-    const e = this.src.effort(this.highlightedModel());
+    const e = this.src.effort(this.selectedModel());
     return e?.levels?.length ? e.levels : [];
   }
 
@@ -317,16 +320,16 @@ export class ModelPicker {
     const l = this.effortRows()[i];
     if (l === undefined) return;
     this.effortSel = i;
-    this.src.setEffort(l, cx, this.highlightedModel());
+    this.src.setEffort(l, cx, this.selectedModel());
     this.notify(cx);
   }
 
   // Into the column: the chosen level, else the first.
   enterEffort() {
-    const hi = this.highlightedModel();
+    const sel = this.selectedModel();
     const levels = this.effortRows();
     if (!levels.length) return false;
-    const cur = levels.indexOf(this.src.effort(hi)?.current);
+    const cur = levels.indexOf(this.src.effort(sel)?.current);
     this.effortSel = cur >= 0 ? cur : 0;
     this.area = "effort";
     return true;
@@ -415,7 +418,11 @@ export class ModelPicker {
     const rows = this.rows();
     const key = this.jumpKeys(rows)[n - 1];
     const i = rows.findIndex((r) => r.key === key);
-    if (i >= 0) this.src.pick(rows[i].agent, rows[i].m, cx);
+    if (i >= 0) {
+      this.sel = i;
+      this.src.pick(rows[i].agent, rows[i].m, cx);
+      this.enterEffort();
+    }
     this.notify(cx);
   }
 
@@ -671,8 +678,8 @@ export class ModelPicker {
   }
 
   effortView(t, rule, muted40, stacked) {
-    const hi = this.highlightedModel();
-    const e = this.src.effort(hi);
+    const sel = this.selectedModel();
+    const e = this.src.effort(sel);
     const levels = e?.levels?.length ? e.levels : [];
     const header = div().flex_none().px(12).pt(10).child(
       h_flex().h(33).pb(6).gap(8).items_center().border_b_1().border_color(rule).text_size(14)

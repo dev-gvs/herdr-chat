@@ -1,6 +1,6 @@
 # Folder defaults, effort picks and recent sessions, sourced by run.sh: flows `folderdefault`, `effortpick`, `recent`.
 # settings.json `folders`: a new chat in a matching folder starts on its agent, model and effort without asking.
-# The picker's effort column: a level clicked on a model the chat isn't on picks that model at that level.
+# The picker's effort column: picking a model updates Effort immediately (even while starting) so clicking a level applies to it.
 
 # A chat with no agent named, in folder $2: prints its id.
 open_undecided() {
@@ -32,7 +32,7 @@ EOF
 fi
 
 if want effortpick; then
-  step "effort column: a level clicked on a model the undecided chat isn't on starts that model at that level"
+  step "effort column: picking a Claude model on an undecided chat shows its levels immediately so a clicked level applies to it"
   CHAT=$(open_undecided effort-pick "$PROJ")
   expect '[ "$(d "d[\"connection\"][\"status\"]")" = undecided ]' "the chat asks for a model" 10
   cmd "shortcut:model"
@@ -41,14 +41,15 @@ if want effortpick; then
   cmd "click:picker:scope:$(d "d['picker']['scopeLabels'].index('Claude Code')")"
   expect '[ "$(d "d[\"picker\"][\"tab\"]")" = claude ]' "its Claude Code tab is open" 8
   expect '[ "$(d "d[\"picker\"][\"agents\"][d[\"picker\"][\"sel\"]]")" = claude ] && [ "$(d "d[\"picker\"][\"types\"][d[\"picker\"][\"sel\"]]")" = model ]' "a Claude Code model is highlighted" 15
+  SEL=$(d "d['picker']['sel']")
   TARGET=$(d "d['picker']['items'][d['picker']['sel']]")
-  LEVELS=$(d "d['picker']['effort']")
-  [ "$(d "'low' in d['picker']['effort']")" = true ] && ok "its levels are listed before it runs: $LEVELS" || fail "levels: $LEVELS"
+  cmd "click:picker:$SEL"
+  expect '[ "$(d "d[\"picker\"] is not None and \"low\" in d[\"picker\"][\"effort\"]")" = true ]' "picking the model keeps the picker open and lists its effort levels" 10
   L=$(d "d['picker']['effort'].index('low')")
   cmd "click:picker:effort:$L"
-  expect '[ "$(reg "$CHAT" provider)" = claude ]' "the click started Claude Code" 20
+  expect '[ "$(reg "$CHAT" provider)" = claude ]' "the pick started Claude Code" 20
   expect '[ "$(phase)" = idle ]' "fake-claude is up (idle)" 20
-  expect '[ "$(d "d[\"model\"]")" = "$TARGET" ]' "on the highlighted model, $TARGET" 10
+  expect '[ "$(d "d[\"model\"]")" = "$TARGET" ]' "on the picked model, $TARGET" 10
   expect '[ "$(d "d[\"thinking\"]")" = low ]' "at the clicked level, low" 10
 fi
 
