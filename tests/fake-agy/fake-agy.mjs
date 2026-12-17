@@ -237,7 +237,16 @@ rl.on("line", (line) => {
       });
       update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Old answer" } });
       update(sid, { sessionUpdate: "usage_update", used: 4200, size: 1048576 });
-      send({ jsonrpc: "2.0", id: msg.id, result: sessionResult(sid) });
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: process.env.FAKE_AGY_LOAD_NO_META === "1" ? { sessionId: sid } : sessionResult(sid),
+      });
+      if (process.env.FAKE_AGY_LOAD_NO_META === "1") {
+        const commands = [{ name: "plan", description: "Plan carefully" }];
+        if (process.env.FAKE_AGY_NO_COMPACT !== "1") commands.push({ name: "compact", description: "Compact context" });
+        update(sid, { sessionUpdate: "available_commands_update", availableCommands: commands });
+      }
       break;
     }
 
@@ -313,6 +322,9 @@ rl.on("line", (line) => {
       activePromptId = msg.id;
 
       if (text === "/compact") {
+        if (process.env.FAKE_AGY_LOAD_NO_META === "1") {
+          update(sid, { sessionUpdate: "config_option_update", configOptions: configOptions() });
+        }
         update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Compacted checkpoint." } });
         // As agy reports it: the summarization call's own usage, more than the context it compacted.
         update(sid, { sessionUpdate: "usage_update", used: 2400, size: 1048576 });

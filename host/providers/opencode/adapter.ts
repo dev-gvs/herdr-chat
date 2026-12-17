@@ -161,9 +161,10 @@ export class OpenCodeAdapter implements ProviderAdapter {
     return this.configOptions.find((o) => o?.id === idOrCategory || o?.category === idOrCategory);
   }
 
-  private modelInfo(): ModelInfo {
+  private modelInfo(): ModelInfo | null {
     const opt = this.configOpt("model");
-    const rawValue = str(opt?.currentValue) ?? "default";
+    const rawValue = str(opt?.currentValue);
+    if (!rawValue) return null;
     const { provider, id } = splitModelValue(rawValue);
     const found = Array.isArray(opt?.options) ? (opt.options as Rec[]).find((x) => x?.value === rawValue) : null;
     const thought = this.configOpt("thought_level") ?? this.configOpt("effort");
@@ -177,9 +178,9 @@ export class OpenCodeAdapter implements ProviderAdapter {
     };
   }
 
-  private modelRef(): string {
+  private modelRef(): string | undefined {
     const m = this.modelInfo();
-    return `${m.provider}/${m.id}`;
+    return m ? `${m.provider}/${m.id}` : undefined;
   }
 
   private applySessionMeta(res: Rec): void {
@@ -207,7 +208,8 @@ export class OpenCodeAdapter implements ProviderAdapter {
       : [];
     const modeOpt = this.configOpt("mode");
     const mode = str(modeOpt?.currentValue) ?? this.currentModeId;
-    this.emit({ type: "model", model: this.modelInfo() });
+    const model = this.modelInfo();
+    if (model) this.emit({ type: "model", model });
     this.emit({
       type: "capabilities",
       capabilities: {
@@ -341,13 +343,14 @@ export class OpenCodeAdapter implements ProviderAdapter {
       const res = await p.request("session/load", { sessionId, cwd: this.opts.cwd, mcpServers: [] }, 30_000);
       const sid = str(res?.sessionId) ?? sessionId;
       this.sessionId = sid;
-      const tail = this.mapper.finishTurn({ stopReason: "stop", model: this.modelRef() });
-      const buffered = [...(this.replayBuffer ?? []), ...tail];
-      this.replayBuffer = null;
-      this.loadedHistory = buffered;
       this.fresh = false;
       this.emit({ type: "session", id: sid, file: opencodeSessionPath(sid), name });
       this.applySessionMeta(res);
+      const model = this.modelRef();
+      const tail = this.mapper.finishTurn({ stopReason: "stop", ...(model ? { model } : {}) });
+      const buffered = [...(this.replayBuffer ?? []), ...tail];
+      this.replayBuffer = null;
+      this.loadedHistory = buffered;
       return this.loadedHistory.length > 0;
     } catch (e) {
       this.sessionId = prevSessionId;

@@ -179,7 +179,7 @@ export class AgyAdapter implements ProviderAdapter {
     return this.configOptions.find((o) => o?.id === id || o?.category === id);
   }
 
-  private modelInfo(): ModelInfo {
+  private modelInfo(): ModelInfo | null {
     const opt = this.configOpt("model");
     if (opt && typeof opt.currentValue === "string") {
       const id = opt.currentValue;
@@ -194,7 +194,8 @@ export class AgyAdapter implements ProviderAdapter {
         input: ["text", "image"],
       };
     }
-    const id = this.currentModelId ?? "default";
+    if (!this.currentModelId) return null;
+    const id = this.currentModelId;
     const found = this.availableModels.find((m) => m.modelId === id);
     return {
       provider: "antigravity",
@@ -206,9 +207,9 @@ export class AgyAdapter implements ProviderAdapter {
     };
   }
 
-  private modelRef(): string {
+  private modelRef(): string | undefined {
     const m = this.modelInfo();
-    return `${m.provider}/${m.id}`;
+    return m ? `${m.provider}/${m.id}` : undefined;
   }
 
   private applySessionMeta(res: Rec): void {
@@ -249,7 +250,8 @@ export class AgyAdapter implements ProviderAdapter {
       : [];
     const modeOpt = this.configOpt("mode");
     const mode = str(modeOpt?.currentValue) ?? this.currentModeId;
-    this.emit({ type: "model", model: this.modelInfo() });
+    const model = this.modelInfo();
+    if (model) this.emit({ type: "model", model });
     this.emit({
       type: "capabilities",
       capabilities: {
@@ -420,13 +422,14 @@ export class AgyAdapter implements ProviderAdapter {
       const res = await p.request("session/load", { sessionId, cwd: this.opts.cwd, mcpServers: [] }, 30_000);
       const sid = str(res?.sessionId) ?? sessionId;
       this.sessionId = sid;
-      const tail = this.mapper.finishTurn({ stopReason: "stop", model: this.modelRef() });
-      const buffered = [...(this.replayBuffer ?? []), ...tail];
-      this.replayBuffer = null;
-      this.loadedHistory = buffered;
       this.fresh = false;
       this.emit({ type: "session", id: sid, file: agySessionPath(sid), name });
       this.applySessionMeta(res);
+      const model = this.modelRef();
+      const tail = this.mapper.finishTurn({ stopReason: "stop", ...(model ? { model } : {}) });
+      const buffered = [...(this.replayBuffer ?? []), ...tail];
+      this.replayBuffer = null;
+      this.loadedHistory = buffered;
       return this.loadedHistory.length > 0;
     } catch (e) {
       this.sessionId = prevSessionId;

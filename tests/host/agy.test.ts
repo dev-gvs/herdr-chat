@@ -326,3 +326,27 @@ test("agy: refresh_limits surfaces errors from agy usage without disturbing the 
     await h.stop();
   }
 });
+
+test("agy: resuming a session without model metadata does not emit a fake 'default' model or 'default → model' switch", async () => {
+  const h = await start("agy-load-no-meta", undefined, {
+    session: "sess-old-1.db",
+    env: { FAKE_AGY_LOAD_NO_META: "1" },
+  });
+  try {
+    const c = h.client;
+    await c.waitFor((x) => idle(x) && x.items.some((i: any) => i.kind === "user" && i.text === "Old question"), 5000, "loaded");
+    assert.equal(c.state.model, null, "no placeholder default model emitted when session/load omits metadata");
+    assert.equal(c.items.filter((i: any) => i.kind === "assistant").some((i: any) => i.model === "antigravity/default"), false);
+    await c.req("send", { text: "ECHO: before config update" });
+    await c.waitFor(answered(/^ok: before config update/), 5000, "turn before config update");
+    await c.req("compact", {});
+    await c.waitFor((x) => idle(x) && x.state.model?.id === "gemini-4-neon", 5000, "late config_option_update");
+    await c.req("send", { text: "ECHO: after config update" });
+    await c.waitFor(answered(/^ok: after config update/), 5000, "turn after config update");
+    const switches = c.items.filter((i: any) => i.modelSwitch);
+    assert.deepEqual(switches, [], "late discovery of real model must not synthesize a default → model switch");
+    h.artifact("agy-load-no-meta");
+  } finally {
+    await h.stop();
+  }
+});

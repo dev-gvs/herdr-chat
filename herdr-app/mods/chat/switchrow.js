@@ -22,8 +22,11 @@ function selectionModelName(sel, modelName) {
   return sel.model ? modelName(sel.model) : "";
 }
 
+const isPlaceholderModel = (sel) => Boolean(sel?.model && sel.model.endsWith("/default") && sel.name === "default");
+
 export function switchLabel(sw, modelName) {
   if (isAgentSwitch(sw)) return `${sw.from.agentName ?? PROVIDER_NAMES[sw.from.agent] ?? sw.from.agent} → ${sw.to.agentName ?? PROVIDER_NAMES[sw.to.agent] ?? sw.to.agent}`;
+  if (isPlaceholderModel(sw.from) || isPlaceholderModel(sw.to)) return "";
   const modelChanged = sw.from.model !== sw.to.model;
   const effortChanged = sw.from.thinking != null && sw.to.thinking != null && sw.from.thinking !== sw.to.thinking;
   const describe = (sel) => [modelChanged ? selectionModelName(sel, modelName) : null, effortChanged ? cap(sel.thinking) : null].filter(Boolean).join(" ");
