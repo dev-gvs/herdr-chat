@@ -33,6 +33,7 @@ import { keyHint } from "./shortcuts.js";
 import { quoteChip } from "./quote.js";
 import { grouped } from "./changedtree.js";
 import { PLATFORM } from "./platform.js";
+import { navKeys } from "./composer-nav.js";
 import { codeIndentEdit, filterCodeLanguages, inCodeBlock, innerRange, isListLine, languageEdit, languageQueryAt, listIndent, listOutdent,
   markdownSpans, newlineEdit, spanEndingAt, toggleWrap } from "./composer-markdown.js";
 
@@ -66,7 +67,9 @@ export const ACTIONS = ["herdrchat_enter", "herdrchat_up", "herdrchat_down", "he
 
 // The composer's bindings in the app's keymap (keymap.js says when).
 export function bindComposerKeys(cx) {
-  const b = [];
+  const b = Object.entries(navKeys).map(([key, keystroke]) => ({
+    keystroke, action: `herdrchat_nav_${key}`, context: `HerdrChatNav${key} > Input`,
+  }));
   for (const ctx of CONTEXTS) {
     // Sending (Enter steers, Alt+Enter queues a follow-up) is the `steer` and `followUp` shortcuts
     // (shortcuts.js), so the person can rebind them; in a menu and on an approval card Enter stays ours.
@@ -540,7 +543,9 @@ export class Composer {
       }
       return fileChip(`chip-${i}`, ch.label, t).pr(6).bg(t.raised).child(x);
     }).filter(Boolean);
-    let wrap = div().id("composer-box").w_full().min_w(0).key_context([this.context(), ...this.mdContext()].join(" "));
+    const nav = c.nav?.() ?? [];
+    let wrap = div().id("composer-box").w_full().min_w(0).key_context([this.context(), ...this.mdContext(), ...nav.map(k => `HerdrChatNav${k}`)].join(" "));
+    for (const key of nav) wrap = wrap.on_action(`herdrchat_nav_${key}`, (_e, cx) => c.navigate(key, cx));
     for (const a of ACTIONS) wrap = wrap.on_action(a, (_e, cx) => c.action(a, cx));
     for (const a of MD_ACTIONS) wrap = wrap.on_action(a, (_e, cx) => this.mdAction(a, cx));
     if (PLATFORM.pasteChords.length) wrap = wrap.on_action("herdrchat_paste", (_e, cx) => this.pasteKey(cx));

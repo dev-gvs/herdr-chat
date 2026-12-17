@@ -9,6 +9,7 @@
 // hover, setHover, svgHover, setSvgHover, groupOpen, modelName, now), and
 // traceThumb, debug only: the box each thumbnail is drawn at (the dump's thumbsSeen).
 
+import { clampLines, userWhitespace } from "./textstyle.js";
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { absTime, alpha, baseName, count, duration, fileChip, icon, money, plural, providerIcon, relTime, shortPath, skillsOf, spinner, thumbnail, typedText, unwrapHc } from "./util.js";
@@ -209,7 +210,7 @@ function user(it, c, row = { groupedWithPrevious: false, groupedWithNext: false 
   const env = unwrapHc(it.text);
   const from = it.from ?? env.from;
   const sent = env.from ? null : parseSent(it.text);
-  const text = env.from ? env.text : sent.parts.map((p) => (typeof p === "string" ? p : "")).join("").trim();
+  const text = env.from ? env.text : sent.parts.map((p) => (typeof p === "string" ? p : "")).join("");
   if (from) return report(it, from, text, c); // an `hc send` report (external, or queued first)
   const tags = [];
   if (from) tags.push(h_flex().gap(4).items_center().child(icon("message", 11)).child(`from ${from}`));
@@ -221,7 +222,7 @@ function user(it, c, row = { groupedWithPrevious: false, groupedWithNext: false 
   const b = SPACE.bubble;
   const marks = c.find?.(it.id);
   const quoted = sent && (sent.reply || sent.parts.length > 1);
-  const body = (key) => quoted ? quotedBody(it, sent, marks, c) : div().text_size(14).line_height(`${SPACE.lineH}px`).child(prose(`md-${it.id}${key}`, text || " ", null, c.openLink, c.openLinkMenu, marks));
+  const body = (key) => quoted ? quotedBody(it, sent, marks, c) : div().text_size(14).line_height(`${SPACE.lineH}px`).child(prose(`md-${it.id}${key}`, userWhitespace(text || " "), null, c.openLink, c.openLinkMenu, marks, { ...c, t, surface: "user" }));
   const skills = skillsOf(it);
   // What the agent got for each skill opened, under the pills.
   const skillBody = skills.flatMap((s, i) => (s.body && c.expanded.has(skillKey(it, i))
@@ -309,7 +310,7 @@ export function quotedBody(it, sent, marks, c, w = c.colW * 0.80 - 2 * SPACE.bub
   sent.parts.forEach((p, i) => {
     if (p.context) return kids.push(contextCard(`context-${it.id}-${i}`, p.context, c.t));
     if (typeof p !== "string") return kids.push(quoteCard(`quote-card-${it.id}-${i}`, p.quote, c.t, c.goTo, w));
-    if (p.trim()) kids.push(div().text_size(14).line_height(`${SPACE.lineH}px`).child(prose(`md-${it.id}-q${i}`, p.trim(), null, null, null, marks)));
+    if (p.trim()) kids.push(div().text_size(14).line_height(`${SPACE.lineH}px`).child(prose(`md-${it.id}-q${i}`, userWhitespace(p), null, null, null, marks, { t: c.t, surface: "user" })));
   });
   // Cards fill their width, so the bubble is as wide as a bubble gets.
   return v_flex().w(w).min_w(0).gap(6).children(kids);
@@ -336,7 +337,7 @@ function report(it, from, text, c) {
         .when(long, (e) => e.child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.dim)
           .child(open ? "Fold" : plural(lines.length, "line")).child(icon(open ? "chevron-up" : "chevron-down", 11)))))
       .child(div().border_t_1().border_color(c.line).px(12).py(8).text_size(13.5).line_height("20px")
-        .child(prose(`rp-${it.id}-${open ? 1 : 0}`, body, null, c.openLink, c.openLinkMenu, marks)))
+        .child(prose(`rp-${it.id}-${open ? 1 : 0}`, body, null, c.openLink, c.openLinkMenu, marks, { ...c, t })))
       .when(long && !open, (e) => e.child(div().id(`report-more-${it.id}`).px(12).pb(8).text_size(11.5).text_color(t.accent).cursor_pointer()
         .on_click((_e, cx) => c.toggle(`report:${it.id}`, cx)).child("Show all"))));
 }
@@ -351,7 +352,7 @@ function assistant(it, c, footer, slot, changed) {
   return withA11y(hoverable(v_flex().relative().gap(SPACE.slotGap), it, c), { role: "article", label: speaker })
     .child(speakerHeading)
     .when(Boolean(it.autonomous), (e) => e.child(h_flex().gap(5).items_center().text_size(11).text_color(t.dim).child(icon("rotate", 11)).child("on its own")))
-    .when(Boolean(it.text), (e) => e.child(div().text_size(14).line_height(`${SPACE.lineH}px`).child(blocks(it, c))))
+    .when(Boolean(it.text), (e) => e.child(div().text_size(14).line_height("23px").text_color(alpha(t.foreground, 0.9)).child(blocks(it, c))))
     .when(it.stopReason === "aborted", (e) => e.child(div().text_size(11.5).text_color(t.dim).child("Stopped")))
     .when(it.stopReason === "length", (e) => e.child(div().text_size(11.5).text_color(t.blocked).child("Stopped at the length limit")))
     .when(it.stopReason !== "aborted" && (Boolean(it.error) || it.stopReason === "error"), (e) => e.child(h_flex().gap(6).items_center().text_size(12).text_color(t.ansi1)
@@ -401,8 +402,6 @@ function workTail(id, ts, c, open) {
 
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 
-// The latest paragraph of a streaming thought as plain text, at most about 4
-// lines at this width (no line clamp in GPUI: a height cap cuts a line in half).
 function thoughtPreview(text, c) {
   const paras = String(text).split(/\n\s*\n/).map((p) => p.replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim()).filter(Boolean);
   const last = paras.at(-1) ?? "";
@@ -442,21 +441,24 @@ function workingRow(r, c) {
     .child(h_flex().h(WORK_H).px(4).items_center().text_size(14).text_color(t.muted).child(text)));
 }
 
-// "Thinking… 4s" (pulsing) while it streams; "Thought for 6s" after,
-// collapsed, the text in dim italic when opened. Cut off by a stop: "Stopped thinking", or its text and "Stopped".
 export function thinking(it, c) {
   const t = c.t;
   const open = c.expanded.has(it.id);
   const text = oneLine(it.text);
-  const label = it.streaming ? "Thinking" : text || (it.interrupted ? "Stopped thinking" : it.durationMs != null ? `Thought for ${duration(Math.max(1000, it.durationMs)).replace(/\.\d+s$/, "s")}` : "Thought");
-  // While it streams: the latest thought, up to 4 lines, over a shimmering "Thinking" (t3code).
-  if (it.streaming && it.text?.trim()) {
-    return v_flex()
+  let label = it.streaming ? "Thinking" : "Thought";
+  if (!open && !it.streaming) {
+    if (text) label = clampLines(TextView.markdown(`th-row-${it.id}`, it.text), 1, () => text);
+    else if (it.interrupted) label = "Stopped thinking";
+    else if (it.durationMs != null) label = `Thought for ${duration(Math.max(1000, it.durationMs)).replace(/\.\d+s$/, "s")}`;
+  }
+  if (!open && it.streaming && text) {
+    const latest = it.text.trim().split(/\n\s*\n/).at(-1);
+    return workButton(v_flex().id(`think-${it.id}`).cursor_pointer()
       .child(h_flex().items_start().gap(6).text_size(14).line_height("22.75px")
         .child(div().pt(0).child(workIcon("sparkles", c)))
-        .child(div().flex_1().min_w(0).text_color(t.muted).child(thoughtPreview(it.text, c))))
+        .child(div().flex_1().min_w(0).text_color(t.muted).child(clampLines(TextView.markdown(`th-live-${it.id}`, latest), 4, () => thoughtPreview(it.text, c)))))
       .child(h_flex().h(WORK_H).pl(30).items_center().text_size(14)
-        .child(shine(div().flex_none().text_color(t.muted).child("Thinking"), true)));
+        .child(shine(div().flex_none().text_color(t.muted).child("Thinking"), true))), it.id, c);
   }
   return v_flex()
     .child(workButton(h_flex().id(`think-${it.id}`).min_h(ROW_H).gap(6).items_center().cursor_pointer().text_size(14)
@@ -465,7 +467,8 @@ export function thinking(it, c) {
       .when(Boolean(it.interrupted && text), (e) => e.child(div().flex_none().text_size(11.5).text_color(t.dim).child("Stopped")))
       .child(workTail(it.id, it.ts, c, text ? open : null)), it.id, c))
     .when(open && Boolean(text), (e) => e.child(div().ml(30).mb(6).text_size(13).line_height("20px")
-      .text_color(t.muted).child(prose(`th-${it.id}`, it.text || " "))));
+      .id(`th-scroll-${it.id}`).max_h(384).overflow_y_scroll()
+      .text_color(t.foreground).child(prose(`th-${it.id}`, it.text || " ", null, null, null, null, { t }))));
 }
 
 const TOOL_ICON = { bash: "terminal", read: "file-text", edit: "pencil", write: "file-plus", search: "search", web: "globe", agent: "bot", generic: "wrench" };

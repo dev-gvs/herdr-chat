@@ -57,6 +57,7 @@ export function menuItems(src) {
     items.push({ id: "copy-full-path", label: "Copy full path" });
     if (relative(src.file, src.cwd)) items.push({ id: "copy-relative-path", label: "Copy relative path" });
   } else if (src.url) items.push({ id: "copy-url", label: "Copy URL" });
+  if (src.gallery) items.push({ id: "gallery", label: "Open in gallery" });
   items.push({ id: "open", label: "Open in default app", disabled: !ready && !src.file });
   items.push({ id: "save", label: "Save image", disabled: !ready });
   items.push({ id: "copy-image", label: "Copy image", disabled: !ready || PLATFORM.win });
@@ -146,6 +147,7 @@ export class MediaMenu {
     this.open = null;
     cx.notify();
     try {
+      if (id === "gallery") return src.gallery(cx);
       if (id === "copy-full-path" || id === "copy-relative-path" || id === "copy-url") {
         const text = id === "copy-url" ? src.url : id === "copy-full-path" ? src.file : relative(src.file, src.cwd);
         cx.write_to_clipboard(text);

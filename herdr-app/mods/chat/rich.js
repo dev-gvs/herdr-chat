@@ -8,8 +8,10 @@ import { div, image } from "gpui-kit";
 import { appHome } from "herdr";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { alpha, codeLine, homeRel, icon, plural, spinner } from "./util.js";
+import { proseStyle, taskSource, taskToggle } from "./textstyle.js";
 import { SPACE } from "./space.js";
 import { imagesRow } from "./mdimages.js";
+import { applyLinkChips } from "./linkchips.js";
 import { treeView } from "./mdtree.js";
 import { splitTables } from "./mdtable.js";
 import { tableWithMenu } from "./tablemenu.js";
@@ -23,13 +25,17 @@ export const LINE_H = 19;
 
 // `onSelect(viewId, selection, cx)`: what the person selects in it (selection.js), where the app reports it.
 // `onLink(url, cx)`: intercepts clicks on local file links and web URLs where TextView supports it.
-export const prose = (id, text, onSelect, onLink = null, onLinkMenu = null, marks = null) => {
+export const prose = (id, text, onSelect, onLink = null, onLinkMenu = null, marks = null, opts = null, index = 0) => {
+  const key = JSON.stringify([opts?.chunk, index]);
+  text = taskSource(text, opts?.tasks?.get(key));
   let el = TextView.markdown(id, text).selectable(true);
   if (marks) el = marks.apply(el, text, md => TextView.markdown(id, md).selectable(true));
+  if (opts?.t && typeof el.text_style === "function") el = el.text_style(proseStyle(opts.t, opts));
+  el = taskToggle(el, text, opts?.tasks, key);
   if (onSelect && typeof el.on_selection_change === "function") el = el.on_selection_change((s, cx) => onSelect(id, s, cx));
   if (onLink && typeof el.on_link_click === "function") el = el.on_link_click((url, cx) => onLink(url, cx));
   if (onLinkMenu && typeof el.on_link_context_menu === "function") el = el.on_link_context_menu((url, pos, cx) => onLinkMenu(url, pos, cx));
-  return el;
+  return applyLinkChips(el, text, opts);
 };
 
 // Keep reference definitions in the same Markdown document as their links.
@@ -81,9 +87,12 @@ export function markdown(id, text, onSelect, opts) {
   }
   const onLink = opts?.onLink ?? null;
   const onLinkMenu = opts?.onLinkMenu ?? null;
-  const piece = (p, pid) => (p.table ? tableWithMenu(pid, p.table, prose(pid, p.text, onSelect, onLink, onLinkMenu, opts?.marks), opts) : prose(pid, p.text, onSelect, onLink, onLinkMenu, opts?.marks));
+  const piece = (p, pid, index = 0) => {
+    const view = prose(pid, p.text, onSelect, onLink, onLinkMenu, opts?.marks, opts, index);
+    return p.table ? tableWithMenu(pid, p.table, view, opts) : view;
+  };
   if (parts.length === 1) return piece(parts[0], id);
-  return v_flex().min_w(0).children(parts.map((p, j) => div().pt(above(p.heading, parts[j - 1])).child(piece(p, `${id}-${j}`))));
+  return v_flex().min_w(0).children(parts.map((p, j) => div().pt(above(p.heading, parts[j - 1])).child(piece(p, `${id}-${j}`, j))));
 }
 
 // Whether a block starts or ends with a heading (for the space around it).
@@ -119,7 +128,7 @@ export function blocks(it, c) {
     else {
       const md = b.text;
       // The retained view draws the block's own text, so a block with marks is drawn here instead.
-      el = (!marks && c.codeView?.(key)) || markdown(c.selId ? c.selId(it.id, `md-${it.id}-${i}`) : `md-${it.id}-${i}`, md + (b.defs ? `\n\n${b.defs}` : ""), c.selected?.(it), { marks, owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
+      el = (!marks && c.codeView?.(key)) || markdown(c.selId ? c.selId(it.id, `md-${it.id}-${i}`) : `md-${it.id}-${i}`, md + (b.defs ? `\n\n${b.defs}` : ""), c.selected?.(it), { marks, tasks: c.tasks, chunk: key, favicons: b.favicons, owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
     }
     return div().pt(gap).child(el);
   }));

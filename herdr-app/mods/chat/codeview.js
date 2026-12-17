@@ -165,7 +165,7 @@ export class CodeView extends View {
     if (p.markdown != null) {
       const chat = () => owners.get(p.owner);
       return markdown(p.id, p.markdown, p.item ? (view, s) => chat()?.selection.changed(p.item, view, s) : undefined, {
-        owner: p.owner, t: theme(),
+        owner: p.owner, t: theme(), tasks: chat()?.tasks, chunk: p.key, favicons: p.favicons,
         onLink: (url, cx) => chat()?.openLink(url, cx),
         onLinkMenu: (url, pos, cx) => chat()?.openLinkMenu(url, pos, cx),
       });

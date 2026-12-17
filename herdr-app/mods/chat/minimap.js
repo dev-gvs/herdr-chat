@@ -6,11 +6,11 @@
 //   14.75rem, centered; strips closer than 5 px share one; the turn under the pointer is the nearest by
 //   rounding; the strips beside it shrink like T3's fisheye.
 // - Always shown in a gutter of 48 px or more, else only while the pointer is over its hit strip (T3 again).
-// - GPUI has no line clamp: the preview's answer is cut to about three lines by its length.
 // - Only the turns loaded: older history comes in as the timeline scrolls up to it.
 
+import { clampLines } from "./textstyle.js";
 import { div } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { h_flex, v_flex, TextView } from "gpui-base";
 import { alpha, icon, unwrapHc } from "./util.js";
 import { plainLine } from "./plaintext.js";
 import { parseSent, partText } from "./quote.js";
@@ -236,7 +236,7 @@ export class Minimap {
     const card = turn ? (() => {
       const y = NAV + 6 + topPct(active, n) * height;
       const user = userLine(turn.item.text ?? "") || "User message";
-      const answer = turn.answer ? answerLines(turn.answer) : null;
+      const answer = turn.answer ? clampLines(TextView.markdown(`map-${turn.id}`, turn.answer), 3, () => answerLines(turn.answer)) : null;
       return div().absolute().left(HIT_LEFT).top(y - 100).h(200).w(CARD_W).flex().flex_col().justify_center()
         .child(v_flex().p(12).rounded(12).border_1().border_color(alpha(t.border, 0.7)).bg(t.popover).shadow_lg()
           .child(div().text_size(14).line_height("20px").font_medium().text_color(t.foreground).truncate().child(user))

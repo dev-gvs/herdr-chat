@@ -50,11 +50,11 @@ export type UserItem = Nested & {
 export type DiffLine = { kind: "hunk" | "add" | "del" | "ctx" | "meta"; old?: number; new?: number; spans: Span[] };
 export type Block =
   /** `defs`: the answer's link reference definitions, when it was split (each piece needs them). */
-  | { type: "markdown"; text: string; defs?: string }
+  | { type: "markdown"; text: string; defs?: string; favicons?: Record<string, string> }
   | { type: "code"; title?: string; unclosed?: boolean; lang: string | null; code: string; open: boolean; lines?: Span[][] }
   | { type: "mermaid"; source: string; open: boolean; svg?: string; ascii?: Span[][]; error?: string }
   | { type: "images"; text: string; standalone: boolean; images: WireImage[] }
-  | { type: "tree"; text: string; nodes: TreeOf<WireImage>[]; defs?: string };
+  | { type: "tree"; text: string; nodes: TreeOf<WireImage>[]; defs?: string; favicons?: Record<string, string> };
 /** A source's file (media.ts): `path` and `size` once ready. */
 export type MediaFile = { status: "loading" | "ready" | "error"; path?: string; size?: ImageSize | null; error?: string };
 /**

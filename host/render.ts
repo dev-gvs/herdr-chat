@@ -316,6 +316,22 @@ export class Renderer {
       const text = [...defs].map(([k, d]) => `[${k}]: <${d.url}>${d.title === undefined ? "" : ` "${d.title.replace(/["\\]/g, "\\$&")}"`}`).join("\n");
       for (const b of item.blocks) if ((b.type === "markdown" || b.type === "tree") && b.text.includes("[")) b.defs = text;
     }
+    if (this.media && !item.streaming) {
+      const icons = new Map<string, MediaFile>();
+      for (const b of item.blocks) {
+        if (b.type !== "markdown" && b.type !== "tree") continue;
+        for (const [, domain] of (b.text + "\n" + (b.defs ?? "")).matchAll(/(?:\]\(<?|<|^\[[^\]\n]+\]:\s*<?)https?:\/\/([a-z0-9.-]+\.[a-z]{2,})(?=[/:?#)>\s]|$)/gim)) {
+          const host = domain!.toLowerCase();
+          if (host.length > 253 || /\.(local|internal|localhost|test|invalid|example)$/.test(host)) continue;
+          if (!icons.has(host)) {
+            if (icons.size >= 12) continue;
+            icons.set(host, this.file(item, `https://www.google.com/s2/favicons?domain=${host}&sz=32`, srcs));
+          }
+          const file = icons.get(host)!;
+          if (file.status === "ready" && file.path) (b.favicons ??= {})[host] = file.path;
+        }
+      }
+    }
     let spans = 0;
     for (const b of item.blocks) {
       if (b.type !== "code" || !b.lines) continue;

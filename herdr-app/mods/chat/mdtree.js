@@ -1,20 +1,10 @@
-// A `tree` block (protocol.md "v3.12 (fork): images in answers"): markdown
-// that holds images somewhere the markdown view can't draw them, laid out here.
-// Its text stays markdown views; its images are mdimages.js cells in place:
-//   inline  a paragraph's words and images wrapping together: each word is its
-//           own small markdown view (emphasis that runs across words is closed
-//           and reopened per word; code spans, links and tags stay whole), so an
-//           image sits in the line as T3 Code's `inline-block` image does
-//   list    the marker (• , "3.", a task's box) and the item's own nodes
-//   quote   a bar and the quote's nodes
-//   table   the markdown view's grid: equal columns, a header row, hairlines
-// Find marks: plain markdown, inline runs and table cells are all marked
-// (emphasis and <mark> spans are closed and reopened across word breaks).
+// Inline runs need word wrapping around custom cells until every image is ready.
 
 import { div } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { inlineMarkdown } from "./linkchips.js";
+import { v_flex, h_flex, TextView } from "gpui-base";
 import { alpha, icon } from "./util.js";
-import { imageCell, imagesRow } from "./mdimages.js";
+import { imageCell, imagesRow, gallery, mediaSource } from "./mdimages.js";
 import { linkifyMarkdownFiles } from "./mdlinks.js";
 import { markdown, prose } from "./rich.js";
 
@@ -91,6 +81,27 @@ export function words(md) {
 // Inline parts (text, images, hard breaks) wrapping as one paragraph.
 // `lead`: an element the run starts with (a list item's marker, so it sits on the first line as a bullet does).
 function inlineRun(key, parts, it, c, defs, lead = null, marks = null) {
+  if (typeof TextView.markdown(key, "x").image_max_size === "function") {
+    const run = inlineMarkdown(key, parts, linkifyMarkdownFiles);
+    if (run) {
+      const open = (im, cx) => {
+        const items = gallery(it, c.cwd);
+        let index = items.findIndex(g => g.im === im);
+        if (index < 0) index = items.push({ ...im, name: im.alt, source: mediaSource(im, im, c.cwd) }) - 1;
+        const g = items[index];
+        c.enlarge(g.path, g.size ?? c.svgSize?.(g.path), cx, { items, index });
+      };
+      const click = (url, cx) => run.images.has(url) ? open(run.images.get(url), cx) : c.openLink?.(url, cx);
+      const menu = (url, pos, cx) => {
+        const im = run.images.get(url);
+        if (!im) return c.openLinkMenu?.(url, pos, cx);
+        c.openLinkMenu(url, pos, cx, { ...mediaSource(im, im, c.cwd), gallery: ctx => open(im, ctx) });
+      };
+      const view = prose(c.selId?.(it.id, key) ?? key, run.text + defs, c.selected?.(it), click, menu, marks, c);
+      if (typeof view.image_max_size === "function") view.image_max_size(480, 480);
+      return lead ? h_flex().items_start().child(lead).child(div().flex_1().min_w(0).child(view)) : view;
+    }
+  }
   const els = lead ? [lead] : [];
   let k = 0;
   let space = false;
@@ -107,7 +118,7 @@ function inlineRun(key, parts, it, c, defs, lead = null, marks = null) {
       const ws = words(linkifyMarkdownFiles(marked));
       ws.forEach((w, j) => {
         els.push(div().flex_none().when(w.space && (j > 0 || space || els.length > (lead ? 1 : 0)), (e) => e.ml(SPACE))
-          .child(prose(`${key}-w${els.length}`, w.text.includes("[") ? w.text + defs : w.text, null, c.openLink, c.openLinkMenu, marks)));
+          .child(prose(`${key}-w${els.length}`, w.text.includes("[") ? w.text + defs : w.text, null, c.openLink, c.openLinkMenu, marks, c)));
       });
       space = /\s$/.test(p.text);
     }
@@ -118,7 +129,7 @@ function inlineRun(key, parts, it, c, defs, lead = null, marks = null) {
 function cellView(key, parts, it, c, defs, marks) {
   if (parts.every((p) => p.t === "md")) {
     const raw = parts.map((p) => p.text).join("") || " ";
-    return prose(key, linkifyMarkdownFiles(raw) + defs, null, c.openLink, c.openLinkMenu, marks);
+    return prose(key, linkifyMarkdownFiles(raw) + defs, null, c.openLink, c.openLinkMenu, marks, c);
   }
   return inlineRun(key, parts, it, c, defs, null, marks);
 }
@@ -126,12 +137,11 @@ function cellView(key, parts, it, c, defs, marks) {
 function table(key, n, it, c, defs, marks) {
   const t = c.t;
   const justify = (a, e) => (a === "center" ? e.justify_center() : a === "right" ? e.justify_end() : e);
-  const row = (cells, r, head) => h_flex().w_full().items_stretch().when(r > 0, (e) => e.border_t_1().border_color(t.border))
-    .when(head, (e) => e.bg(alpha(t.muted, 0.08)))
-    .children(cells.map((parts, k) => justify(n.align[k], h_flex().flex_1().min_w(0).px(10).py(8).when(k > 0, (e) => e.border_l_1().border_color(t.border))
-      .when(head, (e) => e.font_semibold()))
+  const row = (cells, r, head) => h_flex().w_full().items_stretch().when(r > 0, (e) => e.border_t_1().border_color(alpha(t.border, 0.6)))
+    .children(cells.map((parts, k) => justify(n.align[k], h_flex().flex_1().min_w(0).pl(k ? 10 : 0).pr(k + 1 < cells.length ? 10 : 0).py(7)
+      .when(head, (e) => e.font_semibold().text_color(t.foreground)))
       .child(cellView(`${key}-c${r}-${k}`, parts, it, c, defs, marks))));
-  return v_flex().w_full().border_1().border_color(t.border).overflow_hidden()
+  return v_flex().w_full().overflow_hidden()
     .children([row(n.head, 0, true), ...n.rows.map((cells, r) => row(cells, r + 1, false))]);
 }
 
@@ -139,7 +149,7 @@ function nodes(key, list, it, c, marks, defs) {
   const t = c.t;
   return v_flex().min_w(0).gap(8).children(list.map((n, i) => {
     const k = `${key}-${i}`;
-    if (n.t === "md") return markdown(`md-${k}`, n.text + defs, null, { marks, owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
+    if (n.t === "md") return markdown(`md-${k}`, n.text + defs, null, { marks, tasks: c.tasks, chunk: k, favicons: c.favicons, owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
     if (n.t === "images") return imagesRow(k, n, it, c);
     if (n.t === "inline") return inlineRun(k, n.parts, it, c, defs, null, marks);
     if (n.t === "quote") return h_flex().items_stretch().min_w(0)
@@ -166,7 +176,7 @@ function nodes(key, list, it, c, marks, defs) {
 // A `tree` block. `marks`: find's marker (findbar.js), its count kept to the host's for the whole block.
 export function treeView(key, b, it, c, marks) {
   const n0 = marks?.n;
-  const el = nodes(`tree-${key}`, b.nodes ?? [], it, c, marks, b.defs ? `\n\n${b.defs}` : "");
+  const el = nodes(`tree-${key}`, b.nodes ?? [], it, { ...c, favicons: b.favicons }, marks, b.defs ? `\n\n${b.defs}` : "");
   if (marks) {
     marks.n = n0;
     marks.skip(b.text ?? "");

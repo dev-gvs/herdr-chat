@@ -3,7 +3,8 @@
 // under it, and the pointer over it must not reach them.
 
 import { div } from "gpui-kit";
-import { alpha } from "./util.js";
+import { h_flex } from "gpui-base";
+import { icon, alpha } from "./util.js";
 
 // A tinted card (a 7 % color over nothing) on the page's color, so the
 // timeline doesn't show through it. GPUI has no backdrop blur for T3's glass.
@@ -28,4 +29,15 @@ const FADE = Array.from({ length: 12 }, (_, i) => 0.92 * (1 - i / 11) ** 2);
 export function topFade(t) {
   return div().absolute().top(0).left(0).right(0).h(24).flex().flex_col()
     .children(FADE.map((a) => div().h(2).w_full().bg(alpha(t.background, a))));
+}
+
+export function fileDragOverlay(t) {
+  let frame = div().absolute();
+  frame = typeof frame.inset === "function" ? frame.inset(8) : frame.top(8).bottom(8).left(8).right(8);
+  frame = typeof frame.border_2 === "function" ? frame.border_2() : frame.border_1();
+  if (typeof frame.border_dashed === "function") frame = frame.border_dashed();
+  return frame.rounded(16).border_color(alpha(t.accent, 0.6)).bg(alpha(t.accent, 0.04))
+    .flex().items_center().justify_center()
+    .child(h_flex().items_center().gap(8).px(14).py(8).rounded_full().bg(t.popover).border_1().border_color(t.border)
+      .child(icon("paperclip", 15).text_color(t.accent)).child("Drop files to attach"));
 }

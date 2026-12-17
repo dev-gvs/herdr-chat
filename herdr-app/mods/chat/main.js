@@ -78,7 +78,8 @@ import { Stash, typedChar } from "./stash.js";
 import { BackgroundWork, elapsed, presentBackground } from "./background.js";
 import { shellChip, shellCommandOf } from "./shell.js";
 import { recoveryBanner, recoveryWords } from "./limits.js";
-import { blocking, solid, topFade } from "./overlay.js";
+import { saveDraft, restoreDraft, blocked, edges, navigate, pasteToComposer } from "./composer-nav.js";
+import { blocking, solid, topFade, fileDragOverlay } from "./overlay.js";
 import { PlanCards } from "./plancard.js";
 import { McpCards } from "./mcpcard.js";
 import { MOD, PROVIDERS, PROVIDER_NAMES, alpha, baseName, count, hexId, homeRel, icon, message, monoFont, plural, providerIcon, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
@@ -148,6 +149,7 @@ export default class HerdrChat extends View {
     this.sideOf = !this.sub && typeof p.sideOf === "string" ? p.sideOf : null; // the chat this side chat came from
     this.media = new MediaMenu({ say: (text, cx) => this.flash(text, cx), retry: (id, cx) => this.retryMedia(id, cx) });
     this.fileMenu = new FileLinkMenu({ openFile: (p, l, cx) => this.openFile(p, l, cx), say: (text, cx) => this.flash(text, cx) });
+    this.tasks = new Map();
     this.expanded = new Set();
     this.userBodyHeights = new Map();
     this.workScroll = new WorkGroupScroller();
@@ -216,10 +218,12 @@ export default class HerdrChat extends View {
       this.debug.mark();
       cx.notify();
     });
+    this.draftId = p.chat;
     this.composer = new Composer(cx, {
       placeholder: "Ask anything. @ files, / commands",
-      onBlur: cx => this.finishTyping(cx),
+      onBlur: cx => { saveDraft(this.draftId, this.composer.ta); this.finishTyping(cx); },
       onChange: (cx) => {
+        saveDraft(this.draftId, this.composer.ta);
         this.typingUntil = Date.now() + 1500;
         this.updateMenu(cx);
         this.debug.mark();
@@ -230,6 +234,7 @@ export default class HerdrChat extends View {
       onRemoveChip: (ch) => this.req("detach_image", { path: ch.path }).catch(() => {}),
       skills: () => this.commandList().filter((c) => c.source === "skill").map((c) => ({ command: c.name, name: c.name.replace(/^skill:/, "") })),
     });
+    restoreDraft(this.draftId, this.composer, this.firstDraft);
     this.childApprovals = new ChildApprovals({ onChange: (cx) => { this.debug.mark(); cx.notify(); }, log: (m) => this.log(m) });
     this.conn = new Connection({
       chat: this.chat,
@@ -967,7 +972,7 @@ export default class HerdrChat extends View {
     const cur = this.codeViews.get(key);
     const block = b ?? cur?.block;
     if (!block) return;
-    const props = block.type === "markdown" ? { owner: this.uid, key, markdown: block.text ?? "", id: this.selection.idOf(key.slice(0, key.lastIndexOf(":")), `md-${key.replace(":", "-")}`), item: key.slice(0, key.lastIndexOf(":")) }
+    const props = block.type === "markdown" ? { owner: this.uid, key, favicons: block.favicons, markdown: block.text ?? "", id: this.selection.idOf(key.slice(0, key.lastIndexOf(":")), `md-${key.replace(":", "-")}`), item: key.slice(0, key.lastIndexOf(":")) }
       : { owner: this.uid, key, title: block.title, streaming: block.unclosed || this.store.get(key.slice(0, key.lastIndexOf(":")))?.streaming, lang: block.lang ?? null, code: block.code ?? "", lines: block.lines ?? null,
         full: this.expanded.has(`code:${key}`), copied: this.copiedAt.has(`code:${key}`) };
     if (!cur) {
@@ -976,7 +981,7 @@ export default class HerdrChat extends View {
       return;
     }
     const p = cur.props;
-    if (p.title === props.title && p.streaming === props.streaming && p.markdown === props.markdown && p.id === props.id && p.code === props.code && p.lang === props.lang && p.full === props.full && p.copied === props.copied && (p.lines?.length ?? 0) === (props.lines?.length ?? 0)) return;
+    if (p.title === props.title && p.streaming === props.streaming && p.favicons === props.favicons && p.markdown === props.markdown && p.id === props.id && p.code === props.code && p.lang === props.lang && p.full === props.full && p.copied === props.copied && (p.lines?.length ?? 0) === (props.lines?.length ?? 0)) return;
     cur.props = props;
     cur.block = block;
     cur.entity.set_props(props);
@@ -1396,7 +1401,14 @@ export default class HerdrChat extends View {
     });
   }
 
+  setFileDrag(active, cx) {
+    if (this.fileDragActive === active) return;
+    this.fileDragActive = active;
+    cx.notify();
+  }
+
   drop(paths, cx) {
+    this.fileDragActive = false;
     let text = this.composer.value;
     for (const p of paths) {
       if (IMAGE.test(p) || isPdf(p)) {
@@ -2882,7 +2894,7 @@ export default class HerdrChat extends View {
   // A link clicked in Markdown prose: local file links open in the editor, web links open in the OS browser.
   openLink(url, cx) {
     const raw = String(url ?? "").trim();
-    if (!raw) return;
+    if (!raw || raw.startsWith("herdr-image://")) return;
     const cwd = this.cwd ?? this.store.state.cwd;
     const target = !isExternalUrl(raw) ? parseFileTarget(raw, cwd) : null;
     if (target) {
@@ -2896,11 +2908,17 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
-  openLinkMenu(url, pos, cx) {
+  openLinkMenu(url, pos, cx, source = null) {
+    if (url.startsWith("herdr-image://")) {
+      if (!source) return;
+      const root = this.selection.root;
+      const local_position = { x: pos.x - (root?.x ?? 0), y: pos.y - (root?.y ?? 0) };
+      return this.media.show("inline", { local_position }, source, cx);
+    }
     const cwd = this.cwd ?? this.store.state.cwd;
-    const target = parseFileTarget(url, cwd);
+    const target = /^https?:\/\//i.test(url) ? { url } : parseFileTarget(url, cwd);
     if (!target) return;
-    this.fileMenu.show(`link:${url}`, { position: pos }, target, cx);
+    this.fileMenu.show(`link:${url}`, { position: pos }, target, cx, this.selection.root);
     this.debug.mark();
   }
 
@@ -3260,7 +3278,8 @@ export default class HerdrChat extends View {
     else if (c.startsWith("link:")) this.openLink(c.slice(5), cx);
     else if (c.startsWith("filemenu:")) {
       const [act, ...rest] = c.slice(9).split(":");
-      if (act === "open") this.openFileMenu("cmd", { position: { x: 120, y: 120 } }, { path: rest.join(":") }, cx);
+      if (act === "link") this.openLinkMenu(rest.join(":"), { x: 120, y: 120 }, cx);
+      else if (act === "open") this.openFileMenu("cmd", { position: { x: 120, y: 120 } }, { path: rest.join(":") }, cx);
       else if (act === "run") this.fileMenu.run(rest.join(":"), cx);
       else if (act === "close") this.fileMenu.close(cx);
     }
@@ -3433,6 +3452,7 @@ export default class HerdrChat extends View {
 
   close() {
     if (this.viewer || this.termbar) return;
+    saveDraft(this.draftId, this.composer.ta);
     clearWraps(this.uid);
     owners.delete(this.uid);
     this.childApprovals.close();
@@ -3786,7 +3806,7 @@ export default class HerdrChat extends View {
       owner: this.uid,
       tokenClick: (e, cx) => this.chipPopover.tokenClick(e, cx),
       workFocus: this.workFocus, workOrder: [], workKey: (id, action, cx) => this.workKey(id, action, cx),
-      t, mono: monoFont(), expanded: this.expanded, full: this.full, cwd: this.cwd, colW: this.colW(), viewH: this.timeline.viewH || 800, now: Date.now(),
+      t, mono: monoFont(), tasks: this.tasks, expanded: this.expanded, full: this.full, cwd: this.cwd, colW: this.colW(), viewH: this.timeline.viewH || 800, now: Date.now(),
       workScroll: this.workScroll, onGroupScroll: () => { this.saveReadingPosition(); this.debug.mark(); },
       codeBg: t.background, line: alpha(t.border, 0.7), hover: this.hover, activity: this.activity(),
       codeView: (key) => this.codeViews.get(key)?.entity ?? null,
@@ -3803,7 +3823,7 @@ export default class HerdrChat extends View {
       previewHtml: (code, cx) => this.previewHtml(code, cx),
       enlarge: (p, size, cx, gallery) => this.enlarge(p, size, cx, gallery), media: this.media, svgSize: (p) => this.svgSize(p), traceThumb: (p, w, h) => this.thumbsSeen?.add(p, w, h),
       openFile: (p, line, cx) => this.openFile(p, line, cx), openLink: (u, cx) => this.openLink(u, cx),
-      openLinkMenu: (u, pos, cx) => this.openLinkMenu(u, pos, cx), openFileMenu: (id, e, info, cx) => this.openFileMenu(id, e, info, cx),
+      openLinkMenu: (u, pos, cx, source) => this.openLinkMenu(u, pos, cx, source), openFileMenu: (id, e, info, cx) => this.openFileMenu(id, e, info, cx),
       editResend: (it, cx) => this.editResend(it, cx),
       openAttachment: (p, cx) => this.openAttachment(p, cx), openTurnDiff: (ch, abs, cx) => this.openTurnDiff(ch, abs, cx),
       setHover: (id, on, cx) => this.setHover(id, on, cx), svgHover: this.svgHover ?? null,
@@ -3940,6 +3960,7 @@ export default class HerdrChat extends View {
       : footerControls(this, t, { width: this.colW() - 50 });
     const hintText = this.flashText?.text ?? null;
     const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, shell, question, abort,
+      nav: () => blocked(this) ? [] : edges(this.composer.ta), navigate: (key, cx) => navigate(this, key, cx),
       retryAttachment: this.conn.status === "connected" ? (ch, cx) => this.retryAttachment(ch, cx) : null,
       compactTokens: shell ? null : this.compactTokens(), keepHistory: this.keepHistory, toggleCompact: cx => this.toggleCompact(cx),
       stopPhase: this.stopPhase, guardSend: () => Date.now() < this.stopGuardUntil, promptLengthError: this.promptTooLong, editing: Boolean(this.editingQueued), action: (a, cx) => this.action(a, cx), attach: (cx) => this.pickAttachments(cx) }))
@@ -4011,10 +4032,12 @@ export default class HerdrChat extends View {
         if (Math.abs(sz.height - this.heightPt) > 0.5) { this.heightPt = sz.height; cx.notify(); }
         if (Math.abs(sz.width - this.widthPt) > 0.5) { this.widthPt = sz.width; this.sized(this.width); cx.notify(); }
       })
-      .on_drop((e, cx) => { if (!this.modalOpen()) this.drop(e.paths ?? [], cx); })
+      .on_key_down((e, cx) => pasteToComposer(this, e, cx))
+      .on_drop((e, cx) => { if (!this.modalOpen()) this.drop(e.paths ?? [], cx); else this.setFileDrag(false, cx); })
       .on_mouse_move((e, cx) => this.selection.pointer(e, cx))
       .on_mouse_up("left", (e, cx) => this.selection.pointer(e, cx))
       .children(this.sub ? [this.subBar(t)] : []);
+    if (typeof root.on_file_drag === "function") root = root.on_file_drag((e, cx) => this.setFileDrag(e.active, cx));
     for (const a of Object.keys(SHORTCUTS)) root = root.on_action(actionName(a), (_e, cx) => this.shortcut(a, cx));
 
     if (empty) {
@@ -4110,8 +4133,11 @@ export default class HerdrChat extends View {
 
   // The FPS HUD (debug/fps): on top of the chat, last child of the root.
   hud(el) {
+    if (this.fileDragActive) el = el.relative().child(fileDragOverlay(theme()));
     const popup = this.chipPopover.view(theme(), this.selection.root);
     if (popup) el = el.relative().child(popup);
+    const inlineMenu = this.media?.open?.on === "inline" && this.media.view("inline", theme());
+    if (inlineMenu) el = el.relative().child(inlineMenu);
     const fmenu = this.fileMenu.view(theme());
     if (fmenu) el = el.relative().child(fmenu);
     // Two polite live regions (detail + status), avoiding role="status" per Orca compatibility.

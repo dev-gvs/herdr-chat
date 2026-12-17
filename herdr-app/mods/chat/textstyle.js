@@ -1,0 +1,60 @@
+import { alpha } from "./util.js";
+
+export function proseStyle(t, { surface = "assistant" } = {}) {
+  return {
+    headings: {
+      1: { size: 20, weight: 600 },
+      2: { size: 18, weight: 600 },
+      3: { size: 16, weight: 600 },
+      4: { size: 14, weight: 600 },
+      5: { size: 14, weight: 500 },
+      6: { size: 14, weight: 500, color: t.muted },
+    },
+    inline_code: {
+      font_size: 12, radius: 4, px: 5, py: 1,
+      bg: alpha(t.foreground, surface === "user" ? 0.14 : 0.10), color: t.foreground,
+    },
+    blockquote: { border_width: 2, border_color: alpha(t.foreground, 0.35), pl: 13, color: "inherit" },
+    border: alpha(t.muted, 0.35),
+    list_marker: { color: t.muted },
+    link_underline: "hover",
+    table: {
+      scroll_x: true, outer_border: false, vertical_borders: false,
+      row_border_color: alpha(t.border, 0.6), header_bg: "transparent", header_color: t.foreground,
+      cell_px: 10, cell_py: 7, cell_max_w: 384, flush_outer_padding: true,
+    },
+  };
+}
+
+export function userWhitespace(text) {
+  let fence;
+  return text.split("\n").map(line => {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (marker && marker[1].startsWith(fence) && !marker[2].trim()) fence = null;
+    } else if (marker) fence = marker[1];
+    else return line.replace(/^ +(?=\S)/, spaces => "\u00a0".repeat(spaces.length));
+    return line;
+  }).join("\n");
+}
+
+export function clampLines(el, lines, fallback) {
+  return typeof el.max_lines === "function" ? el.max_lines(lines) : fallback();
+}
+
+export function taskSource(text, overrides) {
+  if (!overrides) return text;
+  return text.replace(/\[[ xX]\]/g, (marker, start) =>
+    overrides.has(start) ? (overrides.get(start) ? "[x]" : "[ ]") : marker);
+}
+
+export function taskToggle(el, text, tasks, key) {
+  if (!tasks || typeof el.on_task_toggle !== "function") return el;
+  return el.on_task_toggle(({ checked, marker_range }, cx) => {
+    const start = marker_range.start;
+    if (!/^\[[ xX]\]/.test(text.slice(start))) return;
+    if (!tasks.has(key)) tasks.set(key, new Map());
+    tasks.get(key).set(start, checked);
+    cx.notify();
+  });
+}

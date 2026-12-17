@@ -117,8 +117,7 @@ export class Marker {
       el.highlight_range(start, end, this.colors[active ? 1 : 0]);
       this.drew = true;
       if (active && this.reveal && typeof el.reveal_range === "function") {
-        el.reveal_range(start, end);
-        this.reveal();
+        el.reveal_range(start, end, this.reveal);
       }
     }
     return el;
@@ -493,7 +492,19 @@ export class FindBar {
     const colors = MARKS[settings()?.dark === false ? "light" : "dark"];
     const m = new Marker(found ? this.searched : "", cur?.id === id ? cur.occurrence : -1, colors);
     m.tint = tint;
-    if (this.pendingReveal === id) m.reveal = () => { this.pendingReveal = null; };
+    if (this.pendingReveal === id) m.reveal = (bounds, cx) => {
+      if (this.pendingReveal !== id || this.current()?.occurrence !== m.active) return;
+      const timeline = this.view.timeline;
+      const scale = timeline.scale();
+      const top = (bounds.y - (this.view.selection.root?.y ?? 0)) / scale;
+      const height = bounds.height / scale;
+      const bottom = timeline.viewH - timeline.pad - 8;
+      if (bottom <= 8) return;
+      this.pendingReveal = null;
+      const dy = top < 8 || height > bottom - 8 ? 8 - top : Math.min(0, bottom - top - height);
+      timeline.scrollBy(dy);
+      cx.notify();
+    };
     this.marked?.push([id, m]);
     return m;
   }

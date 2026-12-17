@@ -26,6 +26,10 @@ function localPos(e, root) {
 }
 
 export function fileMenuItems(target) {
+  if (target?.url) return [
+    { id: "browser", label: "Open in browser", icon: "globe" },
+    { id: "copy-link", label: "Copy link", icon: "copy" },
+  ];
   const items = [];
   if (target?.openDiff) items.push({ id: "open-diff", label: "Open diff", icon: "file-diff" });
   items.push({ id: "open-editor", label: "Open in editor", icon: "pencil" });
@@ -44,7 +48,7 @@ export class FileLinkMenu {
   }
 
   show(id, e, target, cx, root = null) {
-    if (!target?.abs) return;
+    if (!target?.abs && !target?.url) return;
     const p = localPos(e, root);
     this.open = { id, x: p.x, y: p.y, target, n: (this.open?.n ?? 0) + 1 };
     cx?.stop_propagation?.();
@@ -62,7 +66,12 @@ export class FileLinkMenu {
     this.open = null;
     if (!target) return;
     this.last = { action, path: target.abs, line: target.line ?? null };
-    if (action === "open-diff" && target.openDiff) {
+    if (action === "browser" && target.url) {
+      openWithSystem(target.url).catch(e => this.say?.(String(e), cx));
+    } else if (action === "copy-link" && target.url) {
+      cx.write_to_clipboard(target.url);
+      this.say?.("Copied link", cx);
+    } else if (action === "open-diff" && target.openDiff) {
       target.openDiff(cx);
     } else if (action === "open-editor") {
       this.openFile(target.abs, target.line ?? 1, cx);

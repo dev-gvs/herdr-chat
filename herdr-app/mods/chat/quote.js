@@ -1,5 +1,6 @@
 // Context must survive history reloads, where only message text is available.
 
+import { clampLines } from "./textstyle.js";
 import { settings } from "herdr";
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
@@ -343,17 +344,17 @@ const escapeMd = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/
 // at most two lines, the quoted words marked in their context; a click goes to the answer.
 export function quoteCard(id, citation, t, go, width = 480) {
   const whole = !citation.prefix && !citation.suffix;
-  // No line clamp in GPUI and a height cap can cut a line, so the text is cut to about two lines first.
   const fits = Math.max(40, Math.floor(((width - 20) / 6.6) * 2) - 2);
   const cut = (s) => (s.length > fits ? `${s.slice(0, fits).trimEnd()}…` : s);
-  const md = whole ? escapeMd(cut(flat(citation.text)))
+  const md = whole ? escapeMd(flat(citation.text))
     : `${citation.prefix ? `…${escapeMd(flat(citation.prefix))}` : ""}<mark color="${alpha(t.foreground, 0.12)}">${escapeMd(flat(citation.text))}</mark>${citation.suffix ? `${escapeMd(flat(citation.suffix))}…` : ""}`;
   const card = v_flex().id(id).w_full().min_w(0).max_h(54).overflow_hidden().px(10).py(6).rounded(8).cursor_pointer()
     .bg(alpha("#000000", settings()?.dark === false ? 0.10 : 0.35)).hover((s) => s.bg(alpha("#000000", 0.4)))
     .text_size(13).line_height("17px").text_color(t.muted)
     .tooltip(whole ? "Go to the response this replies to" : "Go to quoted response")
     .on_click((_e, cx) => go(citation.messageId, cx, citation.text))
-    .child(TextView.markdown(`${id}-md`, md));
+    .child(clampLines(TextView.markdown(`${id}-md`, md), 2, () =>
+      TextView.markdown(`${id}-md`, whole ? escapeMd(cut(flat(citation.text))) : md)));
   if (!citation.comment) return card;
   return v_flex().w_full().min_w(0).gap(6).child(card)
     .child(v_flex().w_full().min_w(0).text_size(14).text_color(t.foreground)
