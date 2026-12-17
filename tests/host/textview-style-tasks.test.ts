@@ -34,8 +34,8 @@ test("prose typography, table dividers and user code contrast", () => {
     [[20,600], [18,600], [16,600], [14,600], [14,500], [14,500]]);
   assert.equal(style.headings[6].color, t.muted);
   assert.deepEqual(style.blockquote, { border_width: 2, border_color: "#ffffff59", pl: 13, color: "inherit" });
-  assert.deepEqual(style.inline_code, { font_size: 12, radius: 4, px: 5, py: 1, bg: "#ffffff1a", color: t.foreground });
-  assert.equal(proseStyle(t, { surface: "user" }).inline_code.bg, "#ffffff24");
+  assert.deepEqual(style.inline_code, { font_size: 12, radius: 4, px: 4, py: 1, bg: "#ffffff1a", color: t.foreground });
+  assert.equal(proseStyle(t, { surface: "user" }).inline_code.bg, "#ffffff1a");
   assert.deepEqual(style.table, {
     scroll_x: true, outer_border: false, vertical_borders: false, row_border_color: "#33333399",
     header_bg: "transparent", header_color: t.foreground, cell_px: 10, cell_py: 7, cell_max_w: 384, flush_outer_padding: true,

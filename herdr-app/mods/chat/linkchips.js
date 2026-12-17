@@ -1,36 +1,54 @@
 import { appHome } from "herdr";
-import { alpha, homeRel } from "./util.js";
+import { homeRel } from "./util.js";
 import { FILE_SCHEME } from "./mdlinks.js";
 
 const icon = name => `mods/chat/icons/${name}.svg`;
 
-function fileIcon(url) {
+function isDarkTheme(t) {
+  const hex = /^#([0-9a-f]{6})/i.exec(t?.background ?? "")?.[1];
+  if (!hex) return true;
+  const r = parseInt(hex.slice(0, 2), 16), g = parseInt(hex.slice(2, 4), 16), b = parseInt(hex.slice(4, 6), 16);
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) < 128;
+}
+
+function fileTarget(url) {
   let path;
   try { path = decodeURIComponent(url.slice(FILE_SCHEME.length)); }
-  catch { return icon("file-text"); }
-  path = path.replace(/[:#]\d.*$|#L\d.*$/, "");
+  catch { return ""; }
+  return path.replace(/[:#]\d.*$|#L\d.*$/, "");
+}
+
+function fileIcon(path) {
   if (/[\\/]$/.test(path)) return icon("folder");
   return icon(/\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|c|cpp|h|rb|sh|css|html|swift)$/i.test(path) ? "code" : "file-text");
 }
 
+// T3 Code ContextChip (ContextChip.tsx + contextChipAccents.ts): inline-level, no background box or
+// border, font-medium, 1em icon with 0.2em gap, teal-cyan `mention` ink (and icon-only red for PDFs).
 export function applyLinkChips(el, src, opts) {
   const t = opts?.t;
   if (!t || typeof el.link_chip !== "function") return el;
+  const dark = isDarkTheme(t);
+  const mentionInk = dark ? "#3db6cf" : "#007890";
+  const pdfInk = dark ? "#f2716c" : "#b33738";
   const seen = new Set();
   if (src.includes(FILE_SCHEME)) {
-    const style = { bg: alpha(t.foreground, 0.06), border: alpha(t.border, 0.7), color: t.foreground, icon_color: t.muted, radius: 5, px: 5 };
+    const baseStyle = { color: mentionInk, icon_color: mentionInk, weight: 500, gap: 3, icon_size: 14, px: 0, radius: 0, underline_hover: true };
+    const pdfStyle = { color: t.foreground, icon_color: pdfInk, weight: 500, gap: 3, icon_size: 14, px: 0, radius: 0, underline_hover: true };
     for (const [url] of src.matchAll(/herdr-file:\/\/(?:[^\s()<>]|\([^()]*\))+/g)) {
       if (seen.has(url)) continue;
       seen.add(url);
-      el.link_chip({ url, icon: fileIcon(url), ...style });
+      const path = fileTarget(url);
+      const style = /\.pdf$/i.test(path) ? pdfStyle : baseStyle;
+      el.link_chip({ url, icon: fileIcon(path), ...style });
     }
-    el.link_chip({ prefix: FILE_SCHEME, icon: icon("file-text"), ...style });
+    el.link_chip({ prefix: FILE_SCHEME, icon: icon("file-text"), ...baseStyle });
   }
   for (const [base, host] of src.matchAll(/https?:\/\/([\w.-]+)(?::\d+)?(?=[/?#\s)>]|$)/gi)) {
     if (seen.has(base)) continue;
     seen.add(base);
     const path = homeRel(opts.favicons?.[host.toLowerCase()], appHome());
-    const style = { color: t.accent, px: 2, radius: 4, ...(path ? { icon: path } : { icon: icon("globe"), icon_color: t.dim }) };
+    const style = { color: t.accent, gap: 3, icon_size: 14, px: 0, radius: 0, underline_hover: true, ...(path ? { icon: path } : { icon: icon("globe"), icon_color: t.accent }) };
     el.link_chip({ prefix: base + "/", ...style });
     el.link_chip({ url: base, ...style });
   }

@@ -7,14 +7,20 @@ const { treeView }: any = await import("../../herdr-app/mods/chat/mdtree.js");
 const { FindBar }: any = await import("../../herdr-app/mods/chat/findbar.js");
 const t = { foreground: "#ffffff", border: "#aaaaaa", dim: "#888888", accent: "#112233" };
 
-test("file and external chips use bundled icons and cached favicons", () => {
-  const view = prose("x", "[a](herdr-file://a.ts) [b](https://b.com/x) [c](http://c.org/)", null, null, null, null,
-    { t, favicons: { "b.com": "/tmp/data/b.png" } });
+test("file and external chips use T3 borderless inline styles, bundled icons and cached favicons", () => {
+  const view = prose("x", "[a](herdr-file://a.ts) [p](herdr-file://doc.pdf) [b](https://b.com/x) [c](http://c.org/)", null, null, null, null,
+    { t: { ...t, background: "#191a1c" }, favicons: { "b.com": "/tmp/data/b.png" } });
   const chips = view._link_chip.map(([chip]: any) => chip);
   assert.equal(chips[0].icon, "mods/chat/icons/code.svg");
-  assert.equal(chips[1].prefix, "herdr-file://");
-  assert.equal(chips[2].icon, "data/b.png");
-  assert.equal(chips[4].icon_color, t.dim);
+  assert.equal(chips[0].bg, undefined);
+  assert.equal(chips[0].border, undefined);
+  assert.equal(chips[0].weight, 500);
+  assert.equal(chips[0].color, "#3db6cf");
+  assert.equal(chips[1].color, t.foreground);
+  assert.equal(chips[1].icon_color, "#f2716c");
+  assert.equal(chips[2].prefix, "herdr-file://");
+  assert.equal(chips[3].icon, "data/b.png");
+  assert.equal(chips[5].icon_color, t.accent);
 });
 
 function views(node: any): any[] {
