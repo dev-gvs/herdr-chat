@@ -12,6 +12,7 @@ import { proseStyle, taskSource, taskToggle } from "./textstyle.js";
 import { SPACE } from "./space.js";
 import { imagesRow } from "./mdimages.js";
 import { applyLinkChips } from "./linkchips.js";
+import { readExtra, extraView } from "./mdextras.js";
 import { treeView } from "./mdtree.js";
 import { splitTables } from "./mdtable.js";
 import { tableWithMenu } from "./tablemenu.js";
@@ -20,6 +21,7 @@ import { owners } from "./codeview.js";
 import { linkifyMarkdownFiles } from "./mdlinks.js";
 import { applyIgnoreWhitespace, applyIntraLine, buildSplitRows } from "./diffmath.js";
 
+const streamLengths = new Map();
 export const CODE_CAP = 30; // lines shown before "Show all N lines"
 export const LINE_H = 19;
 
@@ -35,6 +37,14 @@ export const prose = (id, text, onSelect, onLink = null, onLinkMenu = null, mark
   if (onSelect && typeof el.on_selection_change === "function") el = el.on_selection_change((s, cx) => onSelect(id, s, cx));
   if (onLink && typeof el.on_link_click === "function") el = el.on_link_click((url, cx) => onLink(url, cx));
   if (onLinkMenu && typeof el.on_link_context_menu === "function") el = el.on_link_context_menu((url, pos, cx) => onLinkMenu(url, pos, cx));
+  if (opts?.streaming === true && typeof el.stream_fade === "function") {
+    const identity = JSON.stringify([opts.owner, opts.chunk, id, index]);
+    if (streamLengths.get(identity) !== text.length) {
+      if (streamLengths.size >= 2048) streamLengths.delete(streamLengths.keys().next().value);
+      streamLengths.set(identity, text.length);
+      el = el.stream_fade(600, { stagger_ms: 30, easing: "ease_out" });
+    }
+  }
   return applyLinkChips(el, text, opts);
 };
 
@@ -104,6 +114,7 @@ function edges(b) {
 
 // An assistant message's body (an `images` block: mdimages.js).
 export function blocks(it, c) {
+  c = { ...c, streaming: it.streaming === true };
   const list = it.blocks?.length ? it.blocks : [{ type: "markdown", text: it.text ?? "" }];
   const marks = c.find?.(it.id); // find in chat (findbar.js): the matches in prose marked, those in code counted
   let prev = null;
@@ -113,7 +124,23 @@ export function blocks(it, c) {
     const gap = above(e.first, prev && { heading: prev.last });
     prev = e;
     let el;
-    if (b.type === "code") {
+    // Single-word footnotes also match the media parser's link definition syntax.
+    const defs = b.defs?.split("\n").filter(line => !line.startsWith("[^")).join("\n");
+    let extra = b.type === "markdown" && b.kind ? b : null;
+    if (!extra && b.type === "markdown" && /^ {0,3}[>`★<\[]/.test(b.text)) {
+      const lines = b.text.trimEnd().split("\n");
+      const parsed = readExtra(lines, 0);
+      // Older hosts may include the prose after a disclosure in the same block.
+      if (parsed?.end === lines.length) extra = parsed.block;
+    }
+    if (extra) {
+      const render = (part, text) => {
+        const chunk = key + "-" + part;
+        return markdown(c.selId?.(it.id, chunk) ?? chunk, text, c.selected?.(it),
+          { ...c, marks, chunk, favicons: b.favicons, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
+      };
+      el = extraView(key, extra, c, marks, render, { div, h_flex, v_flex, alpha, icon });
+    } else if (b.type === "code") {
       const preview = !b.open && !b.unclosed && !it.streaming && /^(markdown|md)$/i.test(b.lang) && c.expanded.has(`preview:${key}`);
       const find = preview ? null : marks?.codeHighlights(b.code ?? "") ?? null;
       const rendered = preview ? markdown(c.selId?.(it.id, `preview-${key}`) ?? `preview-${key}`, maskMarkdownFrontmatter(b.code ?? "", marks), c.selected?.(it),
@@ -124,13 +151,13 @@ export function blocks(it, c) {
     else if (b.type === "images") {
       marks?.skip(b.text ?? ""); // the host counts the images' markdown as prose (find.ts)
       el = imagesRow(key, b, it, c);
-    } else if (b.type === "tree") el = treeView(key, b, it, c, marks);
+    } else if (b.type === "tree") el = treeView(key, { ...b, defs }, it, c, marks);
     else {
       const md = b.text;
       // The retained view draws the block's own text, so a block with marks is drawn here instead.
-      el = (!marks && c.codeView?.(key)) || markdown(c.selId ? c.selId(it.id, `md-${it.id}-${i}`) : `md-${it.id}-${i}`, md + (b.defs ? `\n\n${b.defs}` : ""), c.selected?.(it), { marks, tasks: c.tasks, chunk: key, favicons: b.favicons, owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
+      el = (!marks && !c.streaming && c.codeView?.(key)) || markdown(c.selId ? c.selId(it.id, `md-${it.id}-${i}`) : `md-${it.id}-${i}`, md + (defs ? `\n\n${defs}` : ""), c.selected?.(it), { streaming: c.streaming, marks, tasks: c.tasks, chunk: key, favicons: b.favicons, owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
     }
-    return div().pt(gap).child(el);
+    return div().pt(extra?.kind === "footnotes" ? 0 : gap).child(el);
   }));
 }
 

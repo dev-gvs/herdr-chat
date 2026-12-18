@@ -272,3 +272,31 @@ export function pill(id, label, t, { onClick, active = false, title } = {}) {
   if (title) el = el.tooltip(title);
   return el.child(label);
 }
+
+export const tabular = (el) => typeof el.tabular_nums === "function" ? el.tabular_nums() : el;
+
+const clockTime = (d) => [d.getHours(), d.getMinutes()].map(n => String(n).padStart(2, "0")).join(":");
+const calendarDay = (d) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+
+export function formatDayAwareTimestamp(ts, now = Date.now()) {
+  const d = new Date(ts);
+  if (ts == null || !Number.isFinite(d.getTime())) return "";
+  const today = new Date(now);
+  const days = (calendarDay(today) - calendarDay(d)) / 86400000;
+  const time = clockTime(d);
+  if (days <= 0) return time;
+  if (days === 1) return `yesterday at ${time}`;
+  const date = [d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0"));
+  if (today.getFullYear() !== d.getFullYear()) date.push(d.getFullYear());
+  return `${date.join("/")} ${time}`;
+}
+
+const fullMonths = "January February March April May June July August September October November December".split(" ");
+
+export function formatChatTimestampTooltip(ts) {
+  const d = new Date(ts);
+  if (ts == null || !Number.isFinite(d.getTime())) return "";
+  const day = d.getDate();
+  const suffix = day >= 11 && day <= 13 ? "th" : ["th", "st", "nd", "rd"][day % 10] ?? "th";
+  return `${clockTime(d)}, ${day}${suffix} ${fullMonths[d.getMonth()]} ${d.getFullYear()}`;
+}

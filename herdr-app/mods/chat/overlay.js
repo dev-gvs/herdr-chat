@@ -1,3 +1,4 @@
+import * as kit from "gpui-kit";
 // The floating composer's pieces (T3 Code's composer overlay, ChatView.tsx).
 // The overlay sits over the timeline, so what it draws has to hide the rows
 // under it, and the pointer over it must not reach them.
@@ -23,12 +24,21 @@ export function blocking(el, onWheel = undefined) {
   return el.on_scroll_wheel((e, cx) => { onWheel?.(e, cx); cx.stop_propagation(); }).on_mouse_move(stop).cursor_default();
 }
 
-// T3's topbar-scroll-fade: the timeline fades out over its top 24 px. GPUI
-// can't mask, so bands of the page's color, densest at the edge, cover it.
-const FADE = Array.from({ length: 12 }, (_, i) => 0.92 * (1 - i / 11) ** 2);
+export function fade(color, from, to, height, gradient = kit.linear_gradient ?? kit.Background?.linear_gradient) {
+  const layer = div().h(height);
+  if (typeof gradient === "function") {
+    try {
+      return layer.bg(gradient(180, alpha(color, from), alpha(color, to)));
+    } catch {
+      // Some hosts support gradients on paths only.
+    }
+  }
+  return layer.flex().flex_col().children(Array.from({ length: 12 }, (_, i) =>
+    div().h(height / 12).w_full().bg(alpha(color, from + (to - from) * i / 11))));
+}
+
 export function topFade(t) {
-  return div().absolute().top(0).left(0).right(0).h(24).flex().flex_col()
-    .children(FADE.map((a) => div().h(2).w_full().bg(alpha(t.background, a))));
+  return fade(t.bg ?? t.background, 1, 0, 24).absolute().top(0).left(0).right(10);
 }
 
 export function fileDragOverlay(t) {

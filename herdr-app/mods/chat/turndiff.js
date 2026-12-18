@@ -9,7 +9,7 @@ import { closeOverlay, nextCommand, props, theme } from "herdr";
 import { Debug } from "./debug.js";
 import { diffView, textDiff } from "./rich.js";
 import { openFile } from "./files.js";
-import { alpha, icon, monoFont, plural, uiScale } from "./util.js";
+import { tabular, alpha, icon, monoFont, plural, uiScale } from "./util.js";
 import { buildTree, compactCount, treeRows } from "./changedtree.js";
 
 const CAP = 2000; // lines drawn per edit
@@ -135,9 +135,9 @@ export class TurnDiff {
     const t = theme();
     const c = { t, mono: monoFont(), codeBg: t.background, line: alpha(t.border, 0.7) };
     const totals = this.files.reduce((a, f) => ({ additions: a.additions + (f.stat?.additions ?? 0), deletions: a.deletions + (f.stat?.deletions ?? 0) }), { additions: 0, deletions: 0 });
-    const stat = (s, size) => h_flex().flex_none().gap(5).font_family(c.mono).text_size(size)
-      .child(div().text_color(t.ansi2).child(`+${compactCount(s.additions)}`))
-      .child(div().text_color(t.ansi1).child(`-${compactCount(s.deletions)}`));
+    const stat = (s, size) => h_flex().flex_none().gap(size === 10 ? 8 : 4).font_family(c.mono).text_size(size)
+      .child(tabular(div()).when(size === 10, e => e.w(30).text_right()).text_color(t.ansi2).child(`+${compactCount(s.additions)}`))
+      .child(tabular(div()).when(size === 10, e => e.w(30).text_right()).text_color(t.ansi1).child(`-${compactCount(s.deletions)}`));
 
     const paneW = Math.max(480, (this.widthPt ? this.widthPt / uiScale() : 1000) - (this.sidebar ? SIDEBAR_W + 44 : 32));
     const cols = Math.max(40, Math.floor((paneW - 96) / 7.5));

@@ -1,3 +1,4 @@
+import { pasteLinks } from "./pastelinks.js";
 // The composer: a growing Textarea, its key bindings, the slash and @file
 // menus, image chips and prompt history. The view owns what Enter, Esc and
 // the menus do (main.js `actions`); this keeps the text state and the keys.
@@ -131,7 +132,14 @@ export const modelToken = (m) => ({
 });
 
 // An image chip's thumbnail: a fixed box, so the composer keeps its height while the image loads.
-const THUMB = { w: 64, h: 48 };
+const THUMB = 64;
+
+export function sendIcon({ busy = false, updating = false, followUp = false, working = false }) {
+  if (busy) return "loader-2";
+  if (updating) return "check";
+  if (followUp) return "list-plus";
+  return working ? "corner-up-right" : "arrow-up";
+}
 
 export class Composer {
   // `skills()`: the chat's skill commands, [{command, name}] (main.js).
@@ -168,7 +176,7 @@ export class Composer {
   // field's change event follows), else what a paste of no text does (an image).
   pasteKey(cx) {
     const text = cx.read_from_clipboard();
-    if (text) this.ta.replace(text);
+    if (text) this.ta.replace(pasteLinks(text, cx.read_clipboard_html?.()));
     else this.onPasteOther?.(cx);
   }
 
@@ -531,10 +539,10 @@ export class Composer {
         .on_click((_e, cx) => { cx.stop_propagation(); this.removeChip(i); cx.notify(); }).child(icon("x", 11));
       const thumb = ch.pending || ch.error
         ? h_flex().id(`chip-${i}`).flex_none().rounded(10).border_1().border_color(t.border)
-          .child(h_flex().w(THUMB.w).h(THUMB.h).items_center().justify_center().text_color(t.muted).child(icon("image", 16)))
-        : thumbnail(`chip-${i}`, ch, THUMB.w, THUMB.h, c);
+          .child(h_flex().w(THUMB).h(THUMB).items_center().justify_center().text_color(t.muted).child(icon("image", 16)))
+        : thumbnail(`chip-${i}`, ch, THUMB, THUMB, c);
       if (thumb) {
-        return div().relative().flex_none().child(thumb.tooltip(ch.label))
+        return div().relative().flex_none().child(thumb.size(THUMB).rounded(8).border_color(alpha(t.border, 0.8)).tooltip(ch.label))
           .when(ch.pending, e => e.child(div().absolute().bottom(0).left(0).right(0).text_center().bg(alpha(t.background, 0.85)).text_size(10).child("Preparing")))
           .when(Boolean(ch.error), e => e.child(div().absolute().left(4).top(4).text_color(t.blocked)
             .tooltip("Draft attachment could not be saved locally and may be lost on navigation.").child(icon("alert", 12)))
@@ -563,24 +571,33 @@ export class Composer {
     const typed = Boolean(this.value.trim() || this.chips.length);
     const shell = Boolean(c.shell);
     const tokens = c.compactTokens && (c.compactTokens >= 1e6 ? (c.compactTokens / 1e6).toFixed(1) + "M" : Math.round(c.compactTokens / 1000) + "k");
-    const send = h_flex().id("send").flex_none().w(32).h(32).rounded(16).items_center().justify_center().cursor_pointer()
-      .bg(shell ? t.ansi2 : typed ? t.accent : alpha(t.foreground, 0.12))
-      .text_color(typed ? t.background : t.dim)
-      .hover((s) => s.opacity(0.85))
-      .tooltip(shell ? "Run (Enter)" : working ? "Steer (Enter)" : tokens && !c.keepHistory ? `Compact and send\nSummarize ${tokens} tokens of history, then send` : "Send (Enter)")
-      .on_click((_e, cx) => { if (!c.guardSend()) c.action("herdrchat_enter", cx); })
-      .child(icon("arrow-up", 15));
-    const showSend = typed || !working || c.editing || c.question;
+    const busy = c.busy || c.held || this.chips.some(ch => ch.pending);
+    const enabled = typed && !busy && !c.promptLengthError;
+    const size = c.width < 640 ? 36 : 32;
+    const name = sendIcon({ ...c, busy });
+    const glyph = icon(name, name === "arrow-up" ? 14 : 16);
+    const label = busy ? "Please wait" : c.updating ? "Update queued message" : shell ? "Run (Enter)"
+      : c.followUp ? "Queue follow-up" : working ? "Steer (Enter)"
+      : tokens && !c.keepHistory ? `Compact and send\nSummarize ${tokens} tokens of history, then send` : "Send (Enter)";
+    const send = h_flex().id("send").flex_none().size(size).rounded(size / 2).items_center().justify_center()
+      .bg(enabled ? shell ? t.ansi2 : t.accent : alpha(t.foreground, 0.12))
+      .text_color(enabled ? t.background : t.muted).tooltip(label)
+      .transition("opacity", { duration: 150, easing: "ease-out" })
+      .when(!enabled, e => e.cursor_default())
+      .when(enabled, e => e.cursor_pointer().hover(s => s.opacity(0.9)).active(s => s.opacity(0.75))
+        .on_click((_e, cx) => { if (!c.guardSend()) c.action("herdrchat_enter", cx); }))
+      .child(busy && typeof glyph.spin === "function" ? glyph.spin(900) : glyph);
+    const showSend = typed || busy || !working || c.editing || c.question;
     const showStop = working && !c.question && (!showSend || c.stopPhase || c.editing);
     return v_flex().id("composer-card").w_full().rounded(16).border_1().border_color(shell ? alpha(t.ansi2, 0.5) : alpha(t.foreground, this.focused ? 0.14 : 0.07)).bg(t.surface)
       // Any press on the card (its padding, the footer row) is a press on the field: only the text area itself took it.
       .on_mouse_down("left", (_e, cx) => { this.ta.focus(); cx.timer.after(0, () => this.ta.focus()); })
       .child(wrap)
       .when(files.length > 0, (e) => e.child(composerFileRows(files, t, { retry: c.retryAttachment, open: (p, cx) => c.openAttachment?.(p, cx), remove: (i, cx) => { this.removeChip(i); cx.notify(); } })))
-      .when(chips.length > 0, (e) => e.child(h_flex().px(12).pb(6).gap(6).flex_wrap().children(chips)))
+      .when(chips.length > 0, (e) => e.child(h_flex().px(12).mb(12).gap(8).flex_wrap().children(chips)))
       .when(Boolean(c.promptLengthError), (e) => e.child(div().id("prompt-length-warning").w_full().px(12).pb(8).text_size(12).text_color(t.blocked).child(c.promptLengthError)))
       .child(h_flex().h(44).pl(8).pr(8).gap(4).items_center()
-        .children(c.attach ? [attachButton(t, c.attach)] : [])
+        .children(c.attach ? [attachButton(t, c.attach, this)] : [])
         .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden().child(c.footer ?? div())) // clips, never under the button
         .when(Boolean(tokens), e => e.child(h_flex().id("compact-toggle").h(28).px(8).gap(6).rounded(7).items_center().flex_none()
           .cursor_pointer().text_size(12).text_color(t.muted).when(!c.keepHistory, b => b.bg(t.hover)).hover(s => s.bg(t.raised))

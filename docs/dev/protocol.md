@@ -226,6 +226,9 @@ type Item =
 // v2: assistant text split into render blocks by the host (fences in the order they appear).
 type Block =
   | { type: "markdown"; text: string }
+  | { type: "markdown"; text: string; kind: "alert"; alertKind: "note" | "tip" | "important" | "warning" | "caution" | "insight"; body: string; title?: string }
+  | { type: "markdown"; text: string; kind: "details"; summary: string; open: boolean; body: string }
+  | { type: "markdown"; text: string; kind: "footnotes"; items: { id: string; label: string; body: string }[] }
   | { type: "code"; title?: string; unclosed?: boolean; lang: string | null; code: string; open: boolean;   // title: explicit title or filename. unclosed: missing closer after stream ends. open: still streaming. Completed lines may have syntax colors during streaming.
       lines?: Span[][] }                                                // syntax highlighted, one Span[] per line (≤ 2000 lines)
   | { type: "mermaid"; source: string; open: boolean;

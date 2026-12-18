@@ -12,8 +12,9 @@
 import { clampLines, userWhitespace } from "./textstyle.js";
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
-import { absTime, alpha, baseName, count, duration, fileChip, icon, money, plural, providerIcon, relTime, shortPath, skillsOf, spinner, thumbnail, typedText, unwrapHc } from "./util.js";
-import { blocks, copyButton, diffView, outputBox, prose, textDiff } from "./rich.js";
+import { formatChatTimestampTooltip, alpha, baseName, count, duration, fileChip, icon, money, plural, providerIcon, formatDayAwareTimestamp, tabular, shortPath, skillsOf, spinner, thumbnail, typedText, unwrapHc } from "./util.js";
+import { compactCount } from "./changedtree.js";
+import { blocks, diffView, outputBox, prose, textDiff } from "./rich.js";
 import { cardLive, groupCards, groupSummary } from "./rows.js";
 import { collageRows, corners, fileList, imageCount, messageSurface } from "./usermedia.js";
 import { SPACE } from "./space.js";
@@ -66,15 +67,15 @@ function rowBody(r, c) {
   if (r.kind === "changed") return changedCard(r.changed, c);
   if (r.kind === "switch") return switchRow(r, c);
   if (r.item.kind === "user") return user(r.item, c, r);
-  return item(r.item, c, r.footer, r.slot, r.changed);
+  return item(r.item, c, r.footer, r.slot, r.changed, r.suppressEmptyResponse);
 }
 
 // `slot`: an answer that ends its turn keeps its actions and footer in a row
 // under it (inside the turn gap); otherwise they show over its last line on hover.
-export function item(it, c, footer, slot = true, changed = null) {
+export function item(it, c, footer, slot = true, changed = null, suppressEmptyResponse = false) {
   switch (it.kind) {
     case "user": return user(it, c);
-    case "assistant": return assistant(it, c, footer, slot, changed);
+    case "assistant": return assistant(it, c, footer, slot, changed, suppressEmptyResponse);
     case "thinking": return thinking(it, c);
     case "tool": return it.shell ? shellCard(it, c) : tool(it, c);
     case "notice": return notice(it, c);
@@ -105,18 +106,55 @@ function images(paths, sizes, owner, c) {
 
 // Under a message: when it was, copy, and (user) edit and resend. Fades in
 // on hover; the run's footer, when given, stays.
-function actions(it, footer, c, { align = "start", text } = {}) {
+const copyErrors = new WeakMap();
+
+function messageCopy(it, c, text, link = false) {
+  const id = (link ? "link:" : "msg:") + it.id;
+  const done = c.copied(id);
+  const t = c.t;
+  const click = (_e, cx) => {
+    if (c.copied(id)) return;
+    try {
+      if (link) c.promptLink(it, cx);
+      else c.copy(id, text, cx);
+      copyErrors.delete(it);
+    } catch {
+      const error = { id };
+      copyErrors.set(it, error);
+      cx.notify();
+      cx.timer.after(1000, cx => {
+        if (copyErrors.get(it) === error) {
+          copyErrors.delete(it);
+          cx.notify();
+        }
+      });
+    }
+  };
+  return h_flex().id(link ? `link-${it.id}` : `copy-${id}`).relative().h(24).w(24).items_center().justify_center().rounded(6)
+    .tooltip(link ? "Copy prompt link" : "Copy message").text_color(done ? t.accent : t.dim)
+    .when(!done, e => e.cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(click))
+    .child(icon(done ? "check" : link ? "corner-up-right" : "copy", 12))
+    .when(copyErrors.get(it)?.id === id, e => e.child(div().absolute().bottom(26).w(110).rounded(6).px(6).py(4)
+      .bg(t.surface).text_color(t.ansi1).text_size(12).child("Failed to copy")));
+}
+
+function actions(it, footer, c, { align = "start", text, float = false } = {}) {
   const t = c.t;
   const on = it && c.hover === it.id;
   const btn = (id, ic, tip, fn) => h_flex().id(id).h(22).w(24).items_center().justify_center().rounded(6).cursor_pointer()
     .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(fn).child(icon(ic, 12.5));
-  const acts = it ? h_flex().gap(2).items_center().opacity(on ? 1 : 0).transition("opacity", { duration: 120, easing: "ease-out" })
-    .child(div().id(`ts-${it.id}`).px(4).text_size(11).text_color(t.dim).tooltip(absTime(it.ts)).child(relTime(it.ts, c.now)))
+  const timestamp = it && tabular(div()).id(`ts-${it.id}`).px(4).text_size(12).text_color(t.dim)
+    .tooltip(formatChatTimestampTooltip(it.ts)).child(formatDayAwareTimestamp(it.ts, c.now));
+  const acts = it ? h_flex().gap(it.kind === "assistant" ? 8 : 2).items_center()
+    .when(float, e => e.max_w(c.colW * 0.2 - 8).flex_wrap().justify_end())
+    .opacity(on ? 1 : 0).transition("opacity", { duration: 200, easing: "ease-out" })
+    .when(it.kind !== "assistant", e => e.child(timestamp))
     .when(on && it.kind === "user" && it.checkpoint != null && Boolean(c.rewind), (e) => e.child(btn(`rewind-${it.id}`, "undo-2", "Rewind to here", (_e, cx) => c.rewind(it, cx))))
-    .when(on, (e) => e.child(copyButton(`msg:${it.id}`, text ?? it.text ?? "", c, { size: 12.5 }))
-      .when(it.kind === "user" && Boolean(c.promptLink), (x) => x.child(btn(`link-${it.id}`, "corner-up-right", "Copy prompt link", (_e, cx) => c.promptLink(it, cx))))
+    .when(on, (e) => e.child(messageCopy(it, c, text ?? it.text ?? ""))
+      .when(it.kind === "user" && Boolean(c.promptLink), (x) => x.child(messageCopy(it, c, null, true)))
       .when(it.kind === "user", (x) => x.child(btn(`edit-${it.id}`, "pencil", "Edit and resend", (_e, cx) => c.editResend(it, cx))))
       .when(it.kind === "assistant" && Boolean(c.reply) && Boolean(it.text?.trim()), (x) => x.children(answerActions(it, c, btn))))
+    .when(it.kind === "assistant", e => e.child(timestamp))
     : null;
   let foot = null;
   if (footer) {
@@ -127,9 +165,9 @@ function actions(it, footer, c, { align = "start", text } = {}) {
     if (footer.cost != null && c.showCost !== false) parts.push(money(footer.cost));
     const tip = [`in ${count(footer.input)} · out ${count(footer.output)}`, footer.cache ? `cache ${count(footer.cache)}` : null]
       .filter(Boolean).join(" · ");
-    foot = div().id(`foot-${it?.id ?? "run"}`).text_size(11).text_color(t.dim).tooltip(tip).child(parts.join(" · "));
+    foot = tabular(div()).id(`foot-${it?.id ?? "run"}`).text_size(11).text_color(t.dim).tooltip(tip).child(parts.join(" · "));
   }
-  return h_flex().h(SPACE.slot).gap(8).items_center().when(align === "end", (e) => e.justify_end())
+  return h_flex().when(!float, e => e.h(SPACE.slot)).gap(8).items_center().when(align === "end", (e) => e.justify_end())
     .children(foot ? [foot] : []).children(acts ? [acts] : []);
 }
 
@@ -218,7 +256,6 @@ function user(it, c, row = { groupedWithPrevious: false, groupedWithNext: false 
   else if (it.source === "extension") tags.push(div().child("from an extension"));
   else if (it.source === "queued") tags.push(div().child("queued"));
   if (imageCount(it)) tags.push(h_flex().gap(4).items_center().child(icon("image", 11)).child(plural(it.images, "image")));
-  // The actions sit left of the bubble, on its last line: no extra height.
   const b = SPACE.bubble;
   const marks = c.find?.(it.id);
   const quoted = sent && (sent.reply || sent.parts.length > 1);
@@ -273,10 +310,12 @@ function user(it, c, row = { groupedWithPrevious: false, groupedWithNext: false 
     .when(hasFiles, (e) => e.child(sentFiles(it, c, maxBubbleW)))
     .when(hasBubble, (e) => e.child(bubble));
   const speakerHeading = withA11y(div().id(`spk-u-${it.id}`).w(0).h(0).overflow_hidden(), { role: "heading", level: 3, label: "You" });
-  const bubbleRow = withA11y(hoverable(h_flex().gap(6).items_end().justify_end(), it, c), { role: "article", label: "You" })
-    .child(speakerHeading)
-    .child(div().flex_none().pb(2).child(actions(it, null, c, { align: "end", text: typedText(it, text) })))
-    .child(stack);
+  const float = groupedWithNext && c.colW >= 592;
+  const buttons = actions(it, null, c, { align: "end", text: typedText(it, text), float });
+  const layout = float
+    ? h_flex().gap(8).items_center().justify_end().child(buttons).child(stack)
+    : v_flex().items_end().child(stack).child(div().pr(4).child(buttons));
+  const bubbleRow = withA11y(hoverable(layout, it, c), { role: "article", label: "You" }).child(speakerHeading);
   const note = modelSwitchNote(it.modelSwitch, c, `ms-${it.id}`);
   return note ? v_flex().items_end().gap(4).child(bubbleRow).child(note) : bubbleRow;
 }
@@ -344,16 +383,21 @@ function report(it, from, text, c) {
 
 // `slot`: the actions and footer in a row under the answer (it ends its turn:
 // the row sits inside the turn gap); else, on hover, over its last line's end.
-function assistant(it, c, footer, slot, changed) {
+function assistant(it, c, footer, slot, changed, suppressEmptyResponse) {
   const t = c.t;
   const over = !slot && !it.streaming && c.hover === it.id;
+  const stopped = it.interrupted || it.stopReason === "interrupted" || it.stopReason === "aborted";
+  const empty = !it.text?.trim() && !it.streaming && !suppressEmptyResponse && !it.suppressEmptyResponse && !stopped && !it.error
+    && !changed && !it.toolCalls?.length && !it.blocks?.length && (!it.stopReason || it.stopReason === "stop");
   const speaker = c.agentName || "Assistant";
   const speakerHeading = withA11y(div().id(`spk-a-${it.id}`).w(0).h(0).overflow_hidden(), { role: "heading", level: 3, label: speaker });
   return withA11y(hoverable(v_flex().relative().gap(SPACE.slotGap), it, c), { role: "article", label: speaker })
     .child(speakerHeading)
     .when(Boolean(it.autonomous), (e) => e.child(h_flex().gap(5).items_center().text_size(11).text_color(t.dim).child(icon("rotate", 11)).child("on its own")))
-    .when(Boolean(it.text), (e) => e.child(div().text_size(14).line_height("23px").text_color(alpha(t.foreground, 0.9)).child(blocks(it, c))))
-    .when(it.stopReason === "aborted", (e) => e.child(div().text_size(11.5).text_color(t.dim).child("Stopped")))
+    .when(Boolean(it.text?.trim()), (e) => e.child(div().text_size(14).line_height("23px").text_color(alpha(t.foreground, 0.9)).child(blocks(it, c))))
+    .when(empty, e => e.child(div().text_size(14).italic().text_color(t.muted).child("(empty response)")))
+    .when(stopped, e => e.child(h_flex().child(div().rounded(99).border_1().border_color(alpha(t.border, 0.7))
+      .px(6).py(2).font_family(c.mono).text_size(10).text_color(t.muted).child(it.stopReason === "aborted" ? "Stopped" : "Interrupted"))))
     .when(it.stopReason === "length", (e) => e.child(div().text_size(11.5).text_color(t.blocked).child("Stopped at the length limit")))
     .when(it.stopReason !== "aborted" && (Boolean(it.error) || it.stopReason === "error"), (e) => e.child(h_flex().gap(6).items_center().text_size(12).text_color(t.ansi1)
       .child(icon("alert", 12)).child(it.error ?? "The model returned an error")))
@@ -392,9 +436,9 @@ function workTail(id, ts, c, open) {
   const active = c.hover === `w:${id}` || c.workFocus.get(id)?.is_focused();
   let tail = h_flex().flex_1().gap(6).items_center().justify_end();
   if (active && ts) {
-    const full = absTime(ts);
-    const short = full.slice(0, 10) === absTime(c.now).slice(0, 10) ? full.slice(11, 16) : full.slice(0, 16);
-    tail = tail.child(div().id(`when-${id}`).flex_none().text_size(12).text_color(c.t.dim).tooltip(full).child(short));
+    const full = formatChatTimestampTooltip(ts);
+    const short = formatDayAwareTimestamp(ts, c.now);
+    tail = tail.child(tabular(div()).id(`when-${id}`).flex_none().text_size(12).text_color(c.t.dim).tooltip(full).child(short));
   }
   if (open != null) tail = tail.child(icon(open ? "chevron-down" : "chevron-right", 12).text_color(c.t.dim).opacity(active || open ? 0.7 : 0));
   return tail;
@@ -428,7 +472,7 @@ function fold(r, c) {
   return div().pb(6).child(div().pt(4).pb(8).border_b_1().border_color(alpha(t.border, 0.6))
     .child(workButton(h_flex().id(r.id).h(WORK_H).px(4).gap(4).items_center().cursor_pointer().text_size(14).text_color(t.muted)
       .hover((s) => s.text_color(t.foreground))
-      .child(div().flex_none().child(label))
+      .child(tabular(div()).flex_none().child(label))
       .child(icon(r.open ? "chevron-down" : "chevron-right", 14).flex_none()), r.id, c)));
 }
 
@@ -438,7 +482,7 @@ function workingRow(r, c) {
   const text = r.compacting ? "Compacting…" : r.since != null ? `Working for ${workTime(secsSince(r.since, c))}` : "Working…";
   // t3code: the divider, then 6 px before what follows (MessagesTimeline.tsx pb-1.5).
   return div().pb(6).child(div().pt(4).pb(8).border_b_1().border_color(alpha(t.border, 0.6))
-    .child(h_flex().h(WORK_H).px(4).items_center().text_size(14).text_color(t.muted).child(text)));
+    .child(tabular(h_flex()).h(WORK_H).px(4).items_center().text_size(14).text_color(t.muted).child(text)));
 }
 
 export function thinking(it, c) {
@@ -455,15 +499,15 @@ export function thinking(it, c) {
     const latest = it.text.trim().split(/\n\s*\n/).at(-1);
     return workButton(v_flex().id(`think-${it.id}`).cursor_pointer()
       .child(h_flex().items_start().gap(6).text_size(14).line_height("22.75px")
-        .child(div().pt(0).child(workIcon("sparkles", c)))
+        .child(div().pt(0).child(workIcon("brain", c)))
         .child(div().flex_1().min_w(0).text_color(t.muted).child(clampLines(TextView.markdown(`th-live-${it.id}`, latest), 4, () => thoughtPreview(it.text, c)))))
       .child(h_flex().h(WORK_H).pl(30).items_center().text_size(14)
         .child(shine(div().flex_none().text_color(t.muted).child("Thinking"), true))), it.id, c);
   }
   return v_flex()
     .child(workButton(h_flex().id(`think-${it.id}`).min_h(ROW_H).gap(6).items_center().cursor_pointer().text_size(14)
-      .child(workIcon("sparkles", c))
-      .child(shine(div().min_w(0).truncate().text_color(t.muted).child(label), it.streaming))
+      .child(workIcon("brain", c))
+      .child(shine(tabular(div()).min_w(0).truncate().text_color(t.muted).child(label), it.streaming))
       .when(Boolean(it.interrupted && text), (e) => e.child(div().flex_none().text_size(11.5).text_color(t.dim).child("Stopped")))
       .child(workTail(it.id, it.ts, c, text ? open : null)), it.id, c))
     .when(open && Boolean(text), (e) => e.child(div().ml(30).mb(6).text_size(13).line_height("20px")
@@ -471,7 +515,7 @@ export function thinking(it, c) {
       .text_color(t.foreground).child(prose(`th-${it.id}`, it.text || " ", null, null, null, null, { t }))));
 }
 
-const TOOL_ICON = { bash: "terminal", read: "file-text", edit: "pencil", write: "file-plus", search: "search", web: "globe", agent: "bot", generic: "wrench" };
+const TOOL_ICON = { bash: "terminal", read: "eye", edit: "square-pen", write: "square-pen", search: "search", web: "globe", agent: "bot" };
 const VERB = { read: "Read", edit: "Edit", write: "Write" };
 
 export function statusIcon(status, t, size = 13) {
@@ -524,15 +568,30 @@ export function toolTitle(it, d, c) {
   }
 }
 
-export const toolIcon = (d) => TOOL_ICON[d?.type] ?? "wrench";
+export function toolIcon(d, name) {
+  if (Object.hasOwn(TOOL_ICON, d?.type)) return TOOL_ICON[d.type];
+  const key = String(d?.tool || name || d?.type || "").toLowerCase().replace(/[-_ ]/g, "");
+  if (/pullrequest|gitreview|reviewpr|^pr$/.test(key)) return "git-pull-request";
+  if (/web|fetch/.test(key)) return "globe";
+  if (/todo|plan/.test(key)) return "list-todo";
+  if (/^ask|message/.test(key)) return "message-circle";
+  if (/agent|task/.test(key)) return "bot";
+  if (/bash|shell|terminal|execcommand/.test(key)) return "terminal";
+  if (/grep|find|search|glob/.test(key)) return "search";
+  if (/edit|write|patch/.test(key)) return "square-pen";
+  if (/read|view|inspect/.test(key)) return "eye";
+  return "wrench";
+}
 
 export function tool(it, c) {
   const t = c.t;
   const d = it.detail ?? { type: "generic", tool: it.name };
   if (d.type === "agent") return agentCard(it, d, c);
-  const open = c.expanded.has(it.id);
   const added = d.added ?? null, removed = d.removed ?? null;
   const running = it.status === "running" || it.status === "pending";
+  const expandable = running || Boolean(oneLine(it.output) || it.outputTruncated || it.result || it.images?.length ||
+    d.diffLines?.length || d.diff || d.command || d.bytes != null || !/^(?:\{\s*\}|\[\s*\]|null)?$/.test(oneLine(it.args)));
+  const open = expandable && c.expanded.has(it.id);
   const failed = it.status === "error";
   const program = (cmd) => (oneLine(cmd).split(" ").find((w) => w && !/^\w+=/.test(w)) ?? "").split("/").pop();
   const isFileTool = Boolean(VERB[d.type] && d.path);
@@ -555,17 +614,19 @@ export function tool(it, c) {
       .when(Boolean(fileRest), (e) => e.child(div().flex_none().font_family(c.mono).text_size(12).text_color(t.dim).child(fileRest)))
     : div().min_w(0).truncate().text_color(failed ? t.ansi1 : t.muted)
       .when(d.type === "bash" && !running, (e) => e.font_family(c.mono).text_size(13)).child(label);
-  const head = workButton(h_flex().id(`tool-${it.id}`).min_h(ROW_H).gap(6).items_center().cursor_pointer().text_size(14), it.id, c)
+  const head = h_flex().id(`tool-${it.id}`).min_h(ROW_H).gap(6).items_center().text_size(14)
+    .when(expandable, e => workButton(e.cursor_pointer(), it.id, c))
+    .when(!expandable, e => e.on_hover((h, cx) => c.setHover(`w:${it.id}`, h, cx)))
     .when(Boolean(d.path && c.openFileMenu), (e) => e.on_mouse_down("right", (ev, cx) => c.openFileMenu(`tool-${it.id}`, ev, { path: d.path, line: lineOf(d) }, cx)))
-    .child(workIcon(TOOL_ICON[d.type] ?? "wrench", c, failed ? alpha(t.ansi1, 0.6) : it.status === "declined" ? alpha(t.blocked, 0.7) : null))
+    .child(workIcon(toolIcon(d, it.name), c, failed ? alpha(t.ansi1, 0.6) : it.status === "declined" ? alpha(t.blocked, 0.7) : null))
     .child(shine(titleEl, running))
     .when(Boolean(qaPreview), (e) => e.child(div().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(`· ${qaPreview}`)))
     .when(d.type === "edit" && (added != null || removed != null), (e) => e.child(h_flex().flex_none().gap(6).font_family(c.mono).text_size(12)
-      .child(div().text_color(t.ansi2).child(`+${added ?? 0}`)).child(div().text_color(t.ansi1).child(`−${removed ?? 0}`))))
+      .child(tabular(div()).text_color(t.ansi2).child(`+${compactCount(added ?? 0)}`)).child(tabular(div()).text_color(t.ansi1).child(`-${compactCount(removed ?? 0)}`))))
     .when(d.type === "bash" && d.exitCode != null && d.exitCode !== 0, (e) => e.child(div().flex_none().text_size(12).text_color(t.ansi1).child(`exit ${d.exitCode}`)))
     .when(it.status === "declined", (e) => e.child(div().flex_none().text_size(12).text_color(t.blocked).child("Declined")))
-    .child(workTail(it.id, it.ts, c, open));
-  const body = open ? toolBodyView(it, d, c, lineOf) : null;
+    .child(workTail(it.id, it.ts, c, expandable ? open : null));
+  const body = open ? toolBodyView(it.result && !it.output ? { ...it, output: String(it.result) } : it, d, c, lineOf) : null;
   return v_flex()
     .child(head).children(body ? [div().ml(30).mt(2).mb(6).child(body)] : [])
     .children(it.images?.length ? [div().ml(30).pb(6).child(images(it.images, it.imageSizes, it.id, c))] : []);
@@ -585,8 +646,8 @@ function group(r, c) {
   const members = groupCards(r, open, c.children);
   // As t3code's group header: the kind's icon and the summary, no chevron; the
   // step at work (shown while closed) shimmers on its own row.
-  const kinds = new Set(r.items.map((x) => (x.kind === "thinking" ? "thinking" : x.detail?.type ?? "generic")));
-  const kindIcon = kinds.size === 1 ? ([...kinds][0] === "thinking" ? "sparkles" : TOOL_ICON[[...kinds][0]] ?? "wrench") : "wrench";
+  const kinds = new Set(r.items.map(x => x.kind === "thinking" ? "brain" : toolIcon(x.detail, x.name)));
+  const kindIcon = kinds.size === 1 ? [...kinds][0] : "wrench";
   const head = workButton(h_flex().id(`grp-${r.id}`).h(ROW_H).gap(6).items_center().cursor_pointer()
     .text_size(14).text_color(t.muted).hover((x) => x.text_color(t.foreground)), r.id, c)
     .child(workIcon(kindIcon, c, s.failed ? alpha(t.ansi1, 0.6) : null))
@@ -610,7 +671,7 @@ function activity(c) {
   const a = c.activity;
   if (!a) return div();
   return h_flex().h(ROW_H).gap(6).items_center().text_size(14).text_color(t.muted)
-    .child(a.waiting ? workIcon("alert", c, t.blocked) : workIcon("sparkles", c))
+    .child(a.waiting ? workIcon("alert", c, t.blocked) : workIcon("brain", c))
     .child(shine(div().flex_none().child(a.text), !a.waiting));
 }
 
@@ -668,7 +729,7 @@ function agentCard(it, d, c) {
     .when(Boolean(d.agentType), (e) => e.child(chip(d.agentType, t.muted, t)))
     .when(Boolean(modelDisplay), (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(modelDisplay)))
     .child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.dim).child(plural(kids.length, "step")))
-    .when(elapsedMs != null && elapsedMs >= 100, (e) => e.child(div().flex_none().font_family(c.mono).text_size(11).text_color(t.dim).child(duration(elapsedMs))))
+    .when(elapsedMs != null && elapsedMs >= 100, (e) => e.child(tabular(div()).flex_none().font_family(c.mono).text_size(11).text_color(t.dim).child(duration(elapsedMs))))
     .child(statusIcon(needsApproval ? "declined" : it.status, t))
     .child(workTail(`kids:${it.id}`, it.ts, c, expandable ? open : null));
   let body = null;

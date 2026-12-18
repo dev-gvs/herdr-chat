@@ -4,6 +4,7 @@
 // in the chat's folder, asked for in a form inside the card); the markdown,
 // folded to its first 10 lines when long, with Expand plan / Collapse plan.
 
+import { fade } from "./overlay.js";
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Popover, InputState, Input } from "gpui-base";
 import { alpha, icon, message } from "./util.js";
@@ -132,7 +133,7 @@ export class PlanCards {
     const menu = Popover.new(`plan-menu-${it.id}`).anchor("top_right").open(this.menu === it.id)
       .on_open_change((open, cx) => this.setMenu(it.id, open, cx))
       .trigger(h_flex().id(`plan-actions-${it.id}`).w(24).h(24).items_center().justify_center().rounded(6).border_1().border_color(t.input)
-        .cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Plan actions").child(icon("more", 14)))
+        .cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Plan actions").child(icon("more", 16)))
       .content(v_flex().w(200).p(4).gap(1).rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_md()
         .child(item(`plan-copy-${it.id}`, copied ? "Copied!" : "Copy to clipboard", (_e, cx) => this.pick("copy", it, cx)))
         .child(item(`plan-download-${it.id}`, "Download as markdown", (_e, cx) => this.pick("download", it, cx)))
@@ -140,7 +141,7 @@ export class PlanCards {
     const head = h_flex().gap(12).items_center()
       .child(h_flex().flex_1().min_w(0).gap(8).items_center()
         .child(div().flex_none().px(8).py(1).rounded(6).bg(t.raised).text_size(11.5).font_medium().text_color(t.foreground).child("Plan"))
-        .child(div().flex_1().min_w(0).truncate().text_size(13.5).font_medium().text_color(t.foreground).child(title)))
+        .child(div().flex_1().min_w(0).truncate().text_size(14).font_medium().text_color(t.foreground).child(title)))
       .when(!it.streaming, (e) => e.child(menu));
     const marks = c.find?.(it.id);
     const id = `pp-${it.id}${collapsed ? "-c" : ""}`;
@@ -152,12 +153,14 @@ export class PlanCards {
       .child(markdown(c.selId?.(it.id, id) ?? id, content || " ", c.selected?.(it), { marks,
         tasks: c.tasks, chunk: `plan:${it.id}`, owner: c.owner, t, onLink: c.openLink, onLinkMenu: c.openLinkMenu, headingOffset: 3,
       }))
-      .when(collapsed, (e) => e.child(div().absolute().left(0).right(0).bottom(0).h(96).bg(alpha(t.surface, 0.85))));
+      .when(collapsed, (e) => e.child(div().absolute().left(0).right(0).bottom(0).h(96).flex().flex_col()
+        .child(fade(t.surface, 0, 0.8, 48))
+        .child(fade(t.surface, 0.8, 0.95, 48))));
     const toggle = canCollapse ? h_flex().mt(16).justify_center()
       .child(h_flex().id(`plan-toggle-${it.id}`).h(28).px(12).items_center().rounded(7).border_1().border_color(t.input).cursor_pointer()
         .text_size(12.5).text_color(t.foreground).hover((s) => s.bg(t.hover)).on_click((_e, cx) => c.toggle(`plan:${it.id}`, cx))
         .child(expanded ? "Collapse plan" : "Expand plan")) : null;
-    return v_flex().id(`plan-${it.id}`).rounded(16).border_1().border_color(alpha(t.border, 0.8)).bg(alpha(t.surface, 0.7)).p(16)
+    return v_flex().id(`plan-${it.id}`).rounded(16).border_1().border_color(alpha(t.border, 0.8)).bg(alpha(t.surface, 0.7)).py(c.width >= 640 ? 20 : 16).px(c.width >= 640 ? 20 : 16)
       .child(head).child(md).children(toggle ? [toggle] : [])
       .children(this.save?.id === it.id ? [this.saveForm(it, c)] : []);
   }

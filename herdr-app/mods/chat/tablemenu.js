@@ -3,7 +3,7 @@ import { v_flex, h_flex, Popover } from "gpui-base";
 import { copyImage } from "./mediamenu.js";
 import { PLATFORM } from "./platform.js";
 import { icon } from "./util.js";
-import { FORMATS, toPngPage } from "./mdtable.js";
+import { FORMATS, toHtml, toPngPage } from "./mdtable.js";
 import { owners } from "./codeview.js";
 
 const COPIED_MS = 1200;
@@ -34,7 +34,18 @@ export function copyTable(owner, id, table, format, cx) {
   const fmt = FORMATS.find((f) => f.id === format);
   if (fmt) {
     const text = fmt.text(table);
-    cx.write_to_clipboard(text);
+    if (format === "html" || format === "chat") {
+      const html = '<meta charset="utf-8">' + toHtml(table);
+      // Some hosts coerce every clipboard argument with String().
+      const payload = Object.defineProperty({ text, html }, Symbol.toPrimitive, { value: () => text });
+      let written;
+      try {
+        written = cx.write_to_clipboard(payload);
+      } catch {
+        written = false;
+      }
+      if (written === false) cx.write_to_clipboard(text);
+    } else cx.write_to_clipboard(text);
     if (chat) chat.lastCopy = { id: `table:${id}`, format, len: text.length };
     return done(k, cx);
   }

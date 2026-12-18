@@ -84,7 +84,7 @@ import { PlanCards } from "./plancard.js";
 import { McpCards } from "./mcpcard.js";
 import { MOD, PROVIDERS, PROVIDER_NAMES, alpha, baseName, count, hexId, homeRel, icon, message, monoFont, plural, providerIcon, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
 
-const COL_MAX = 800;
+const WIDTHS = { comfortable: 736, wide: 1152, full: Infinity };
 // The composer floats over the timeline (T3 Code's composer overlay): OVERLAY_TOP is the
 // overlay's own top padding, CLEAR the room the timeline keeps between its last row and the overlay.
 const OVERLAY_TOP = 8;
@@ -199,6 +199,8 @@ export default class HerdrChat extends View {
     this.heightPt = 0;
     this.homeDir = home();
     this.prefs = loadPrefs();
+    this.contentWidth = localStorage.getItem("herdr-chat:width") ?? "comfortable";
+    this.openAtLastUserMessage = localStorage.getItem("herdr-chat:openAtLastUser") === "true";
     this.visibility = localStorage.getItem("herdr-chat.visibility") ?? "showAll";
     this.place = null; // {pane, tab, space}: this chat's own pane, from the layout document (place.js)
     this.placeFrom = null; // "doc" | "guess" (no document to read)
@@ -1026,6 +1028,10 @@ export default class HerdrChat extends View {
         } else {
           this.workScroll.restore([]);
           this.timeline.toBottom();
+          if (this.openAtLastUserMessage) {
+            const last = this.store.items.findLast(it => it.kind === "user" && !it.parent);
+            if (last) this.timeline.anchorTurn(last.id);
+          }
         }
       }
       this.afterState(cx);
@@ -1104,6 +1110,7 @@ export default class HerdrChat extends View {
       this.stopPhase = null;
       this.stopRequestedAt = null;
       this.stopGuardUntil = Date.now() + 500;
+      cx.timer.after(500, cx => cx.notify());
     } else if (this.store.working()) this.stopGuardUntil = 0;
     this.syncRequest(cx);
     if (s.editorText != null && s.editorText !== this.editorAcked) {
@@ -1334,6 +1341,19 @@ export default class HerdrChat extends View {
       cx.notify();
       return;
     }
+    if (name === "width") {
+      if (!Object.hasOwn(WIDTHS, rest)) return this.flash("Use /width comfortable, wide or full", cx);
+      this.contentWidth = rest;
+      localStorage.setItem("herdr-chat:width", rest);
+      this.timeline.heights.clear();
+      return this.flash("Chat width · " + rest, cx);
+    }
+    if (name === "open-at") {
+      if (!["bottom", "last-user"].includes(rest)) return this.flash("Use /open-at bottom or last-user", cx);
+      this.openAtLastUserMessage = rest === "last-user";
+      localStorage.setItem("herdr-chat:openAtLastUser", String(this.openAtLastUserMessage));
+      return this.flash("Open chat at " + rest, cx);
+    }
     if (name === "rich-text") {
       setRichText(!richText());
       this.composer.syncRichText();
@@ -1407,11 +1427,11 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
-  drop(paths, cx) {
+  drop(paths, cx, folder = false) {
     this.fileDragActive = false;
     let text = this.composer.value;
     for (const p of paths) {
-      if (IMAGE.test(p) || isPdf(p)) {
+      if (!folder && (IMAGE.test(p) || isPdf(p))) {
         this.attachImage(this.composer.addChip(p, { pending: true }), cx);
         continue;
       }
@@ -1456,9 +1476,14 @@ export default class HerdrChat extends View {
   }
 
   // The paperclip: the system's file dialog; what it picks goes in as a drop does.
-  pickAttachments(cx) {
+  pickAttachments(cx, pickFolder) {
     cx.spawn(async (cx) => {
       try {
+        if (pickFolder) {
+          const folder = await pickFolder({ prompt: "Attach folder" });
+          if (folder) this.drop([folder], cx, true);
+          return;
+        }
         const paths = await pickFiles(this.cwd ?? this.store.state.cwd);
         if (paths.length) this.drop(paths, cx);
       } catch (e) {
@@ -1574,6 +1599,8 @@ export default class HerdrChat extends View {
   // The slash commands: the host's (built-ins, then the agent's).
   commandList() {
     const list = [...(this.store.state.commands ?? []),
+      { name: "width", args: "<comfortable|wide|full>", description: "Set chat width", source: "builtin", handler: "client" },
+      { name: "open-at", args: "<bottom|last-user>", description: "Set opening position", source: "builtin", handler: "client" },
       { name: "rich-text", description: richText() ? "Turn off Markdown formatting" : "Format Markdown as you type", source: "builtin", handler: "client" },
       { name: "activity", description: "Tool calls in chat · visibility and Zen mode", source: "builtin", handler: "client" }];
     // As T3 Code: offered only while the agent reports or can fetch limits.
@@ -2567,7 +2594,12 @@ export default class HerdrChat extends View {
   copyPromptLink(it, cx) {
     this.fire("prompt_link", { item: it.id }, cx, (d, cx) => {
       const text = "herdr-chat://" + encodeURIComponent(this.chat) + "/prompt/" + d.key;
-      this.copy("link:" + it.id, text, cx);
+      try {
+        this.copy("link:" + it.id, text, cx);
+      } catch {
+        this.flash("Could not copy prompt link", cx);
+        return;
+      }
       this.lastCopy.text = text;
       this.flash("Prompt link copied · paste in chat and press Enter", cx);
     });
@@ -3741,9 +3773,14 @@ export default class HerdrChat extends View {
     return { text: "Thinking", since };
   }
 
-  // The one column everything shares: ≤ 800 px, centered, 24 px padding (12 below 600 px).
+  get maxWidth() {
+    return Object.hasOwn(WIDTHS, this.contentWidth) ? WIDTHS[this.contentWidth] : WIDTHS.comfortable;
+  }
+
   column(el) {
-    return div().w_full().flex().justify_center().child(el.w_full().max_w(COL_MAX).px(this.pad()));
+    const inner = el.w_full();
+    return div().w_full().px(this.pad()).flex().justify_center()
+      .child(Number.isFinite(this.maxWidth) ? inner.max_w(this.maxWidth) : inner);
   }
 
   // The widths the chat was laid out at, newest last (the E2E counts a split's reflows).
@@ -3759,17 +3796,17 @@ export default class HerdrChat extends View {
   }
 
   pad() {
-    return this.width && this.width < 600 ? 12 : 24;
+    return this.width && this.width < 640 ? 12 : 48;
   }
 
   // The answers' left edge in the chat, layout px.
   colLeft() {
     const w = this.widthPt / uiScale();
-    return (w - Math.min(COL_MAX, w)) / 2 + this.pad();
+    return Math.max(this.pad(), (w - this.maxWidth) / 2);
   }
 
   colW() {
-    return Math.min(COL_MAX, this.width || COL_MAX) - 2 * this.pad();
+    return Math.max(0, Math.min(this.maxWidth, (this.width || 832) - 2 * this.pad()));
   }
 
   syncWorkFocus(order, cx) {
@@ -3806,7 +3843,7 @@ export default class HerdrChat extends View {
       owner: this.uid,
       tokenClick: (e, cx) => this.chipPopover.tokenClick(e, cx),
       workFocus: this.workFocus, workOrder: [], workKey: (id, action, cx) => this.workKey(id, action, cx),
-      t, mono: monoFont(), tasks: this.tasks, expanded: this.expanded, full: this.full, cwd: this.cwd, colW: this.colW(), viewH: this.timeline.viewH || 800, now: Date.now(),
+      t, width: this.width, mono: monoFont(), tasks: this.tasks, expanded: this.expanded, full: this.full, cwd: this.cwd, colW: this.colW(), viewH: this.timeline.viewH || 800, now: Date.now(),
       workScroll: this.workScroll, onGroupScroll: () => { this.saveReadingPosition(); this.debug.mark(); },
       codeBg: t.background, line: alpha(t.border, 0.7), hover: this.hover, activity: this.activity(),
       codeView: (key) => this.codeViews.get(key)?.entity ?? null,
@@ -3963,7 +4000,9 @@ export default class HerdrChat extends View {
       nav: () => blocked(this) ? [] : edges(this.composer.ta), navigate: (key, cx) => navigate(this, key, cx),
       retryAttachment: this.conn.status === "connected" ? (ch, cx) => this.retryAttachment(ch, cx) : null,
       compactTokens: shell ? null : this.compactTokens(), keepHistory: this.keepHistory, toggleCompact: cx => this.toggleCompact(cx),
-      stopPhase: this.stopPhase, guardSend: () => Date.now() < this.stopGuardUntil, promptLengthError: this.promptTooLong, editing: Boolean(this.editingQueued), action: (a, cx) => this.action(a, cx), attach: (cx) => this.pickAttachments(cx) }))
+      busy: this.sending || Boolean(this.stopPhase), held: Date.now() < this.stopGuardUntil, updating: Boolean(this.editingQueued?.id),
+      followUp: this.editingQueued?.lane === "followUp" || (working && !s.capabilities?.steer),
+      stopPhase: this.stopPhase, guardSend: () => Date.now() < this.stopGuardUntil, promptLengthError: this.promptTooLong, editing: Boolean(this.editingQueued), action: (a, cx) => this.action(a, cx), attach: (cx, folder) => this.pickAttachments(cx, folder) }))
       .anchor("bottom_left").w_full()
       .when(Boolean(menu), (e) => e.content(div().w(this.colW()).pb(8).child(menu)));
     // Its height is in the dump: an open menu must not change it (an overlay, not the flow).
@@ -4056,7 +4095,8 @@ export default class HerdrChat extends View {
     if (overlayH + CLEAR !== this.timeline.pad) this.debug.mark();
     const timeline = this.timeline.view(rows, (r) => this.column(row(r, c)), {
       onNearTop: () => this.wantOlder(),
-      thumb: alpha(t.muted, 0.35),
+      thumb: settings()?.dark === false ? "#d9d9d9" : alpha("#ffffff", 0.36),
+      thumbHover: settings()?.dark === false ? "#bfbfbf" : alpha("#ffffff", 0.45),
       pad: overlayH + CLEAR,
       selected: this.selection.sel?.item,
     });

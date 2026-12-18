@@ -65,6 +65,14 @@ export class Timeline {
     if (before[0] !== this.top || before[1] !== this.sticky) cx.notify();
   }
 
+  scrub(y, height, cx) {
+    const max = Math.max(0, this.contentTotal - this.viewH);
+    this.turnAnchor = this.want = null;
+    this.top = max * Math.max(0, Math.min(1, y / Math.max(1, this.viewH - height)));
+    this.sticky = this.top >= max;
+    cx.notify();
+  }
+
   scrollBy(dy) {
     this.want = null;
     if (this.turnAnchor) {
@@ -179,7 +187,7 @@ export class Timeline {
   // items: the rows (rows.js); row(r): its element; onNearTop(): page older
   // items; thumb: the scrollbar's color (drawn at the pane's edge while scrolled up);
   // pad: the room under the last row (layout px).
-  view(items, row, { onNearTop = undefined, thumb = undefined, pad = 0, selected = null } = {}) {
+  view(items, row, { onNearTop = undefined, thumb = undefined, thumbHover = thumb, pad = 0, selected = null } = {}) {
     this.pad = pad;
     let total = 0;
     const offs = new Array(items.length);
@@ -300,10 +308,32 @@ export class Timeline {
       })
       .on_scroll_wheel((e, cx) => this.wheel(e, cx))
       .child(place(v_flex().absolute().left(0).right(0)).children(children))
-      .when(!this.atEnd && total > this.viewH && Boolean(thumb), (e) => {
-        const h = Math.max(28, (this.viewH * this.viewH) / total);
-        const y = ((this.viewH - h) * this.top) / Math.max(1, total - this.viewH);
-        return e.child(div().absolute().right(3).top(y).w(5).h(h).rounded(3).bg(thumb));
+      .when(this.contentTotal > this.viewH && this.viewH > 28 && Boolean(thumb), (e) => {
+        const h = Math.max(28, this.viewH ** 2 / this.contentTotal);
+        const y = (this.viewH - h) * Math.min(1, this.top / (this.contentTotal - this.viewH));
+        const track = div().id("timeline-track").absolute().right(0).top(0).bottom(0).w(10).cursor_pointer()
+          .on_mouse_down("left", (ev, cx) => {
+            cx.stop_propagation();
+            const local = ev.local_position.y / this.scale();
+            const grab = local >= y && local <= y + h ? local - y : h / 2;
+            this.drag = { origin: ev.position.y / this.scale() - local, grab };
+            this.scrub(local - grab, h, cx);
+          });
+        const end = (_ev, cx) => {
+          if (this.drag) { this.drag = null; cx.notify(); }
+        };
+        const move = (ev, cx) => {
+          if (!this.drag) return;
+          if ("pressed_button" in ev && ev.pressed_button !== "left") return end(ev, cx);
+          this.scrub(ev.position.y / this.scale() - this.drag.origin - this.drag.grab, h, cx);
+        };
+        if (typeof e.on_window_mouse_move === "function" && typeof e.on_window_mouse_up === "function") {
+          e = e.on_window_mouse_move(move).on_window_mouse_up("left", end);
+        } else {
+          e = e.on_mouse_move(move).on_mouse_up("left", end).on_hover((on, cx) => { if (!on) end(null, cx); });
+        }
+        return e.child(track.child(div().id("timeline-thumb").absolute().right(2).top(y).w(6).min_h(28).h(h).rounded(3)
+          .bg(this.drag ? thumbHover : thumb).hover(s => s.bg(thumbHover))));
       });
   }
 }

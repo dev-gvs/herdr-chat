@@ -5,7 +5,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { alpha, codeLine, count, icon, plural, spans } from "./util.js";
+import { tabular, alpha, codeLine, count, icon, plural, spans } from "./util.js";
 import { diffView, outputBox } from "./rich.js";
 import {
   buildSearchMatcher,
@@ -251,8 +251,8 @@ export function toolBodyView(it, d, c, lineOf) {
       .child(h_flex().min_w(0).gap(8).items_center()
         .when(Boolean(d.path), (e) => e.child(clickablePath(`edit-path-${it.id}`, d.path, lineOf(d), c)))
         .when(added != null || removed != null, (e) => h_flex().flex_none().gap(6).font_family(c.mono).text_size(11.5)
-          .child(div().text_color(t.ansi2).child(`+${added ?? 0}`))
-          .child(div().text_color(t.ansi1).child(`−${removed ?? 0}`))))
+          .child(tabular(div()).text_color(t.ansi2).child(`+${added ?? 0}`))
+          .child(tabular(div()).text_color(t.ansi1).child(`−${removed ?? 0}`))))
       .when(Boolean(d.path), (e) => e.child(h_flex().id(`edit-open-${it.id}`).flex_none().h(22).px(6).gap(4).items_center().rounded(6).cursor_pointer()
         .text_size(11.5).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => { cx.stop_propagation(); c.openFile?.(d.path, lineOf(d), cx); })
@@ -280,7 +280,7 @@ export function toolBodyView(it, d, c, lineOf) {
       .border_b_1().border_color(alpha(t.border, 0.6))
       .child(h_flex().min_w(0).gap(8).items_center()
         .when(Boolean(d.path), (e) => e.child(clickablePath(`write-path-${it.id}`, d.path, 1, c)))
-        .when(d.added != null, (e) => div().flex_none().font_family(c.mono).text_size(11.5).text_color(t.ansi2).child(`+${d.added}`)))
+        .when(d.added != null, (e) => tabular(div()).flex_none().font_family(c.mono).text_size(11.5).text_color(t.ansi2).child(`+${d.added}`)))
       .when(d.bytes != null, (e) => div().flex_none().text_size(11).text_color(t.dim).child(`${count(d.bytes)} bytes`));
     return frame(t).child(header).child(div().px(6).py(6)
       .child(d.diffLines?.length ? diffView(it.id, d.diffLines, c) : textDiff(it.id, d.diff, c)));

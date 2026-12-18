@@ -3,6 +3,7 @@
 // the text the chat shows: a user message without its quote envelopes
 // (the mod's quote.js), an answer's prose, code, and mermaid diagram source.
 
+import { extraSegments } from "../herdr-app/mods/chat/mdextras.js";
 import { splitBlocks } from "./blocks.ts";
 import type { Item } from "./timeline.ts";
 
@@ -51,7 +52,7 @@ function segments(it: Item): string[] {
   if (it.kind === "proposed_plan") return [it.text];
   if (it.kind !== "assistant" || !it.text) return [];
   return splitBlocks(it.text, it.streaming).flatMap((b) =>
-    b.type === "markdown" ? [b.text] : b.type === "code" ? [b.code] : b.type === "mermaid" ? [b.source] : [],
+    b.type === "markdown" ? extraSegments(b) : b.type === "code" ? [b.code] : b.type === "mermaid" ? [b.source] : [],
   );
 }
 

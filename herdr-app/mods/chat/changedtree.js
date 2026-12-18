@@ -104,7 +104,7 @@ export function folderPaths(tree) {
 // DiffStatLabel.tsx formatCompactDiffCount: 1.2k, 34k, 1.5m.
 export function compactCount(value) {
   if (value < 1000) return String(value);
-  const unit = (v, s) => `${v < 10 ? v.toFixed(1).replace(/\.0$/, "") : Math.round(v)}${s}`;
+  const unit = (v, s) => `${v < 10 ? Math.round(v * 10) / 10 : Math.round(v)}${s}`;
   if (value < 999_500) return unit(value / 1000, "k");
   if (value < 999_500_000) return unit(value / 1_000_000, "m");
   return unit(value / 1_000_000_000, "b");

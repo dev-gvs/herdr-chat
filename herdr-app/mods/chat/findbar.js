@@ -30,6 +30,8 @@ export function bindFindKeys(cx) {
   for (const context of ["HerdrChatFind > Input", "HerdrChatFind"]) {
     b.push({ keystroke: "enter", action: "herdrchat_find_next", context });
     b.push({ keystroke: "shift-enter", action: "herdrchat_find_prev", context });
+    b.push({ keystroke: "ctrl-g", action: "herdrchat_find_next", context });
+    b.push({ keystroke: "ctrl-shift-g", action: "herdrchat_find_prev", context });
     b.push({ keystroke: "escape", action: "herdrchat_find_close", context });
   }
   cx.bind_keys(b);
@@ -228,6 +230,10 @@ export class FindBar {
         this.query = v;
         this.search(cx, { fromView: true, debounce: true });
       });
+    }
+    if (!this.open && cx.timer?.after) {
+      this.entering = true;
+      cx.timer.after(16, (cx) => { this.entering = false; cx.notify(); });
     }
     this.open = true;
     this.seenSnapshots = this.view.store.snapshots;
@@ -537,10 +543,12 @@ export class FindBar {
     let field = div().id("find-input").flex_1().min_w(0).key_context("HerdrChatFind");
     for (const a of ACTIONS) field = field.on_action(a, (_e, cx) => this.action(a, cx));
     field = field.child(Input.new(this.input).h(28).px(4).text_size(13).bg(alpha(t.background, 0)).border_0());
-    return h_flex().id("find-bar").w(width).h(36).pl(8).pr(4).gap(2).items_center()
+    return h_flex().id("find-bar").opacity(this.entering ? 0 : 1)
+      .transition("opacity", { duration: 150, easing: "ease-out" }).w(width).h(36).pl(8).pr(4).gap(2).items_center()
       .rounded(10).border_1().border_color(t.input).bg(t.popover).shadow_md().text_color(t.foreground)
       .child(field)
-      .child(div().id("find-count").min_w(40).flex_none().text_size(12).text_color(none ? t.ansi1 : t.dim).child(this.label()))
+      .child(div().id("find-count").min_w(40).text_center()
+        .map(e => typeof e.tabular_nums === "function" ? e.tabular_nums() : e).flex_none().text_size(12).text_color(none ? t.ansi1 : t.dim).child(this.label()))
       .when(this.status === "error", (e) => e.child(h_flex().id("find-retry").h(22).px(6).items_center().rounded(6).cursor_pointer().text_size(12)
         .text_color(t.foreground).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.search(cx)).child("Retry")))
       .child(btn("find-prev", "chevron-up", "Previous match", navOff, (cx) => this.step(-1, cx)))

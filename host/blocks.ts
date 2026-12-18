@@ -2,8 +2,15 @@
 // (``` and ~~~, info strings, fences inside list items) split out of the prose.
 // Pure; highlighting and mermaid rendering are added by render.ts.
 
+import { readExtra } from "../herdr-app/mods/chat/mdextras.js";
+
+export type MarkdownExtra =
+  | { kind: "alert"; alertKind: "note" | "tip" | "important" | "warning" | "caution" | "insight"; title?: string; body: string }
+  | { kind: "details"; summary: string; open: boolean; body: string }
+  | { kind: "footnotes"; items: { id: string; label: string; body: string }[] };
+
 export type RawBlock =
-  | { type: "markdown"; text: string }
+  | ({ type: "markdown"; text: string } & ({ kind?: undefined } | MarkdownExtra))
   | { type: "code"; title?: string; unclosed?: boolean; lang: string | null; code: string; open: boolean }
   | { type: "mermaid"; source: string; open: boolean };
 
@@ -194,6 +201,14 @@ export function splitBlocks(text: string, streaming: boolean): RawBlock[] {
         i = close;
         continue;
       }
+    }
+    const extra = readExtra(lines, i);
+    if (extra) {
+      flushMd();
+      out.push({ type: "markdown", text: lines.slice(i, extra.end).join("\n").trimEnd(), ...extra.block as MarkdownExtra });
+      i = extra.end - 1;
+      listCol = -1;
+      continue;
     }
     md.push(line);
     const li = LIST_RE.exec(line);

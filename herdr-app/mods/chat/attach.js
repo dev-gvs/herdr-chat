@@ -4,7 +4,8 @@
 // paperclip opens the system's file dialog; what it picks goes in as a drop.
 
 import { div } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { h_flex, v_flex, Popover } from "gpui-base";
+import * as herdr from "herdr";
 import { exec } from "herdr";
 import { alpha, icon } from "./util.js";
 import { PLATFORM } from "./platform.js";
@@ -37,12 +38,12 @@ export function retryButton(ch, i, t, retry) {
 }
 
 export function composerFileRows(chips, t, { open, remove, retry }) {
-  return v_flex().px(12).pb(6).gap(1).children(chips.map(({ chip, i }) => h_flex().id(`file-chip-${i}`).min_w(0).h(26).gap(8).items_center().text_size(13)
+  return v_flex().px(12).mb(12).gap(4).children(chips.map(({ chip, i }) => h_flex().id(`file-chip-${i}`).min_w(0).py(4).gap(8).items_center().text_size(14)
     .child(fileIcon(t))
     .child(div().id(`file-chip-open-${i}`).min_w(0).flex_1().truncate().text_color(t.foreground).cursor_pointer()
       .hover((s) => s.underline()).on_click((_e, cx) => open(chip.path, cx)).child(chip.label))
     .when(Boolean(chip.error), e => e.child(retryButton(chip, i, t, retry)))
-    .child(div().flex_none().text_size(11.5).text_color(chip.error ? t.ansi1 : t.dim).child(chip.error ? "Failed" : chip.pending ? "Preparing" : chip.bytes != null ? formatSize(chip.bytes) : extension(chip.label)))
+    .child(div().flex_none().text_size(12).text_color(chip.error ? t.ansi1 : t.muted).child(chip.error ? "Failed" : chip.pending ? "Preparing" : chip.bytes != null ? formatSize(chip.bytes) : extension(chip.label)))
     .child(h_flex().id(`chip-x-${i}`).flex_none().w(22).h(22).items_center().justify_center().rounded(6).cursor_pointer().text_color(t.muted)
       .hover((s) => s.text_color(t.foreground).bg(t.hover)).tooltip(`Remove ${chip.label}`)
       .on_click((_e, cx) => { cx.stop_propagation(); remove(i, cx); }).child(icon("x", 11)))));
@@ -60,10 +61,21 @@ export function userFileCards(files, owner, t, open) {
 }
 
 // The paperclip in the composer's footer.
-export function attachButton(t, onClick) {
-  return h_flex().id("attach").flex_none().w(28).h(28).items_center().justify_center().rounded(8).cursor_pointer()
-    .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Attach files")
-    .on_click((_e, cx) => onClick(cx)).child(icon("paperclip", 15));
+export function attachButton(t, onClick, state) {
+  const folder = typeof herdr.pickFolder === "function";
+  const trigger = h_flex().id("attach").flex_none().size(28).items_center().justify_center().rounded(8).cursor_pointer()
+    .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+    .tooltip(folder ? "Attach files or a folder" : "Attach files").child(icon("paperclip", 15));
+  if (!folder) return trigger.on_click((_e, cx) => onClick(cx));
+  const setOpen = (open, cx) => { state.attachOpen = open; cx.notify(); };
+  const row = (name, label, picker) => h_flex().id("attach-" + name).h(28).px(8).gap(8).items_center()
+    .text_size(13).rounded(6).cursor_pointer().hover(s => s.bg(t.hover))
+    .on_click((_e, cx) => { cx.stop_propagation(); setOpen(false, cx); onClick(cx, picker); })
+    .child(icon(name, 14)).child(label);
+  return Popover.new("attach-menu").anchor("bottom_left").open(Boolean(state.attachOpen))
+    .on_open_change(setOpen).trigger(trigger)
+    .content(v_flex().min_w(148).p(4).rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_md()
+      .child(row("file", "Files…")).child(row("folder", "Folder…", herdr.pickFolder)));
 }
 
 /** The system's viewer for a file (Preview, the desktop's default). */
