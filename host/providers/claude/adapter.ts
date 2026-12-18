@@ -71,8 +71,11 @@ export class ClaudeAdapter implements ProviderAdapter {
   private documents = new DocumentBudget();
   private shellRuns = new ClaudeShell();
   private bg = new ClaudeBackground();
+  private recipients = new Map<string, string>();
+  private foreground = new Map<string, string>();
   private launches = new Map<string, string>();
   private resumedCalls = new Map<string, string>();
+  private missingTasks = new Map<string, NodeJS.Timeout>();
   private backgroundTasks = new Map<string, { callId?: string; label: string }>();
   /** Background work the last process died with, told to the agent with the next prompt. */
   private lostWork: string[] = [];
@@ -154,6 +157,8 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.mapper = new ClaudeMapper();
     this.shellRuns.reset();
     this.launches.clear();
+    this.recipients.clear();
+    this.foreground.clear();
     this.resumedCalls.clear();
     this.backgroundTasks.clear();
     this.emit(this.bg.reset());
@@ -343,6 +348,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   private stopTimers(): void {
+    for (const timer of this.missingTasks.values()) clearTimeout(timer);
+    this.missingTasks.clear();
     for (const t of this.tasks.values()) clearInterval(t.timer);
     this.tasks.clear();
     this.liveOutput.clear();
@@ -411,6 +418,17 @@ export class ClaudeAdapter implements ProviderAdapter {
       }
     }
     const before = this.mapper.running;
+    if (rec.type === "assistant" && Array.isArray(rec.message?.content)) {
+      for (const block of rec.message.content) {
+        if (block.type !== "tool_use") continue;
+        const to = block.input?.to ?? block.input?.recipient;
+        if (block.name === "SendMessage" && typeof to === "string") this.recipients.set(block.id, to);
+        if (["Agent", "Task"].includes(block.name) && block.input?.name) {
+          const alias = "name:" + block.input.name;
+          if (this.launches.get(alias) !== block.id) this.launches.set(alias, this.launches.has(alias) ? "" : block.id);
+        }
+      }
+    }
     const launch = this.resumedCalls.get(rec.parent_tool_use_id);
     for (const ev of this.mapper.map(launch ? { ...rec, parent_tool_use_id: launch } : rec)) this.forward(ev);
     if (before && !this.mapper.running && this.interruptTimer) {
@@ -434,6 +452,9 @@ export class ClaudeAdapter implements ProviderAdapter {
   private forward(ev: NormalizedEvent): void {
     if (ev.type === "tool_ended") {
       this.stopPolling(ev.callId);
+      this.recipients.delete(ev.callId);
+      const launch = this.resumedCalls.get(ev.callId) ?? ev.callId;
+      for (const [task, call] of this.foreground) if (call === launch) this.endForeground(task);
       const live = this.liveOutput.get(ev.callId);
       this.liveOutput.delete(ev.callId);
       // An interrupted Bash ends with only the CLI's rejection: keep the output the card showed above it, as Pi and Codex do.
@@ -454,25 +475,60 @@ export class ClaudeAdapter implements ProviderAdapter {
     else this.emit(ev);
   }
 
+  private endForeground(task: string): void {
+    const callId = this.foreground.get(task);
+    if (!callId) return;
+    this.foreground.delete(task);
+    this.emit({ type: "foreground", callId, task: null });
+  }
+
   private onSystem(rec: Rec): void {
     const id = rec.task_id;
     if (rec.subtype === "task_started" && typeof id === "string" && typeof rec.tool_use_id === "string") {
       const call = rec.tool_use_id;
       const tool = this.mapper.toolNames.get(call);
-      if (tool === "Agent" || tool === "Task") this.launches.set(id, call);
-      if (tool === "SendMessage" && this.launches.has(id)) {
-        const launch = this.launches.get(id)!;
+      if (tool === "Agent" || tool === "Task") {
+        this.launches.set(id, call);
+        if (typeof rec.agent_id === "string") this.launches.set(rec.agent_id, call);
+        this.foreground.set(id, call);
+        this.emit({ type: "foreground", callId: call, task: id });
+      }
+      const recipient = this.recipients.get(call);
+      const launch = this.launches.get(id) || this.launches.get(rec.agent_id) ||
+        (recipient && (this.launches.get(recipient) || this.launches.get("name:" + recipient)));
+      if (tool === "SendMessage" && launch) {
+        this.launches.set(id, launch);
         this.resumedCalls.set(call, launch);
+        this.foreground.set(id, launch);
+        this.emit({ type: "foreground", callId: launch, task: id });
         rec = { ...rec, tool_use_id: launch };
       }
     }
     const bg = this.bg.onSystem(rec, (key) => this.mapper.toolNames.get(key));
     if (bg?.type === "background") {
-      for (const task of bg.tasks) this.backgroundTasks.set(task.id, { callId: task.callId, label: task.description || task.kind });
+      for (const task of bg.tasks) {
+        clearTimeout(this.missingTasks.get(task.id));
+        this.missingTasks.delete(task.id);
+        this.backgroundTasks.set(task.id, { callId: task.callId, label: task.description || task.kind });
+      }
+      if (rec.subtype === "background_tasks_changed") {
+        const live = new Set(bg.tasks.map(t => t.id));
+        for (const [task, previous] of this.backgroundTasks) {
+          if (live.has(task) || this.missingTasks.has(task)) continue;
+          // A terminal notification can arrive just after the task leaves the live list.
+          this.missingTasks.set(task, setTimeout(() => {
+            this.missingTasks.delete(task);
+            if (!this.backgroundTasks.delete(task)) return;
+            this.emit({ type: "task_finished", task, ...previous, status: "Ended" });
+          }, 2000).unref());
+        }
+      }
       this.emit(bg);
     }
     if (typeof id === "string" && this.backgroundTasks.has(id) && (rec.subtype === "task_notification" ||
         (rec.subtype === "task_updated" && ["completed", "failed", "stopped", "killed"].includes(rec.patch?.status)))) {
+      clearTimeout(this.missingTasks.get(id));
+      this.missingTasks.delete(id);
       const task = this.backgroundTasks.get(id)!;
       this.backgroundTasks.delete(id);
       const status = rec.status ?? rec.patch?.status;
@@ -497,6 +553,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       case "task_updated": {
         const done = rec.subtype === "task_notification" || ["completed", "failed", "stopped", "killed"].includes(rec.patch?.status);
         if (done && typeof rec.task_id === "string") {
+          this.endForeground(rec.task_id);
           const t = this.tasks.get(rec.task_id);
           if (t) clearInterval(t.timer);
           this.tasks.delete(rec.task_id);
@@ -725,7 +782,10 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   async history(): Promise<NormalizedEvent[]> {
-    if (this.file && existsSync(this.file)) return this.mapper.resume(historyEvents(this.file, undefined, this.launches));
+    if (this.file && existsSync(this.file)) {
+      this.launches.clear();
+      return this.mapper.resume(historyEvents(this.file, undefined, this.launches));
+    }
     if (this.forked && this.forked.file === this.file) return this.mapper.resume(historyEvents(this.forked.fromFile, this.forked.at, this.launches));
     return [];
   }

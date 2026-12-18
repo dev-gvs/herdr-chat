@@ -10,7 +10,7 @@ test("find: counts over the whole timeline, history the client hasn't loaded inc
     history.push({ role: "assistant", content: [{ type: "text", text: a }], api: "x", provider: "anthropic", model: "claude-haiku-4-5", usage: {}, stopReason: "stop", timestamp: ts });
   };
   turn("Where is defaultOpen set?", "`defaultOpen` is in cards.js. DefaultOpen twice: defaultopen.", 1000);
-  for (let i = 0; i < 120; i++) turn(`q${i}`, `a${i}`, 2000 + i);
+  for (let i = 0; i < 260; i++) turn(`q${i}`, `a${i}`, 2000 + i);
   turn("And the code?", "Here:\n\n```js\nconst defaultOpen = true;\n```\n\nThat's all.", 9000);
   const h = await startHost({ name: "find", speed: 4, scenario: { history, historyAlways: true } });
   try {
@@ -23,6 +23,20 @@ test("find: counts over the whole timeline, history the client hasn't loaded inc
     const r = await c.req("find", { query: "  DEFAULTOPEN " });
     assert.equal(r.total, 5, "case folded, the query trimmed, prose and code");
     assert.deepEqual(r.matches.map((m: any) => m.count), [1, 3, 1]);
+    const preview = await c.req("find", { query: "defaultopen", incremental: true });
+    assert.equal(preview.total, 4);
+    assert.ok(preview.next);
+    const rest = await c.req("find", { query: "defaultopen", incremental: true, after: preview.next });
+    assert.deepEqual([...preview.matches, ...rest.matches], r.matches);
+    const before = c.items[0].id;
+    const page = await c.req("history_window", { target: preview.matches[0].id, gaps: [{ before }] });
+    assert.equal(page.items.length, 100);
+    assert.equal(page.earlier, false);
+    assert.equal(page.later, true);
+    const gap = await c.req("history_window", { target: before, gaps: [{ before, after: page.items.at(-1).id }] });
+    assert.equal(gap.earlier, true);
+    assert.equal(gap.later, false);
+    assert.equal(gap.items.length, 100);
     const last = c.items.filter((i: any) => i.kind === "assistant").at(-1);
     assert.equal(r.matches[2].id, last.id, "the newest match is the loaded answer with the code block");
     const older = await c.req("history", { before: c.items[0].id, limit: 500 });

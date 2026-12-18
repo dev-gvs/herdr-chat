@@ -22,6 +22,7 @@ import { CODEX_TOOLS } from "./tools.ts";
 import { snapshotWindows, isUsageLimit, resetAt } from "./limits.ts";
 import type { LimitWindow } from "../types.ts";
 import { CodexMcp } from "./mcp.ts";
+import { RestartTurn } from "./restart.ts";
 import { CodexBackground } from "./background.ts";
 import { agentEnv } from "../env.ts";
 import { CHAT_INSTRUCTIONS } from "../instructions.ts";
@@ -210,6 +211,8 @@ export class CodexAdapter implements ProviderAdapter {
 
   // ---- run state
   private runOpen = false;
+  private restart: RestartTurn;
+  private children = new Map<string, { turn: string; call?: string }>();
   private activeTurn: string | null = null;
   private promptEchoed = false;
   private lateInterruptAttempts = 0;
@@ -246,6 +249,7 @@ export class CodexAdapter implements ProviderAdapter {
 
   constructor(opts: AdapterOptions) {
     this.opts = opts;
+    this.restart = new RestartTurn(opts.restartFile);
     this.mapper = new CodexMapper({ model: () => this.modelRef(), readImage: readImageFile });
     this.bg = new CodexBackground({
       request: (method, params) => this.require().request(method, params, 15_000),
@@ -294,6 +298,7 @@ export class CodexAdapter implements ProviderAdapter {
   async start(session: string | null, host: AdapterHost): Promise<StartInfo> {
     this.host = host;
     this.resetRun();
+    if (!session) this.restart.clear();
     this.bg.reset();
     this.asks.clear();
     const args = ["-c", "notify=[]", ...this.opts.args, "app-server"];
@@ -314,6 +319,7 @@ export class CodexAdapter implements ProviderAdapter {
       if (this.proc !== proc) return;
       this.proc = null;
       this.stopWatchdog();
+      this.restart.clear();
       this.resetRun();
       this.bg.reset();
       host.emit({
@@ -476,10 +482,16 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   kill(): void {
+    if (this.proc) this.restart.clear();
     this.proc?.killNow();
   }
 
+  takeContinuation(): string | null {
+    return this.restart.take();
+  }
+
   private resetRun(): void {
+    this.children.clear();
     if (this.continuationTimer) clearTimeout(this.continuationTimer);
     this.continuationTimer = null;
     this.promptEchoed = false;
@@ -514,10 +526,25 @@ export class CodexAdapter implements ProviderAdapter {
     switch (method) {
       case "turn/started":
         if (mine) this.onTurnStarted(p.turn ?? {});
+        else if (str(p.turn?.id) && str(p.threadId)) {
+          this.children.set(p.threadId, { turn: p.turn.id });
+          this.linkChild(p.threadId);
+        }
         return;
       case "turn/completed":
         if (mine) this.onTurnCompleted(p.turn ?? {});
-        else if (known) this.emitAll(this.mapper.turnCompleted(String(p.threadId), p.turn ?? {}));
+        else {
+          const child = this.children.get(p.threadId);
+          if (child && child.turn === p.turn?.id) {
+            this.children.delete(p.threadId);
+            if (child.call) {
+              this.emit({ type: "foreground", callId: child.call, task: null });
+              this.emit({ type: "task_finished", callId: child.call, task: p.threadId, label: "Subagent",
+                status: p.turn.status === "failed" ? "Failed" : p.turn.status === "interrupted" ? "Stopped" : "Finished" });
+            }
+          }
+          if (known) this.emitAll(this.mapper.turnCompleted(String(p.threadId), p.turn ?? {}));
+        }
         return;
       case "thread/status/changed":
         if (mine && p.status?.type === "idle" && (this.activeTurn || this.runOpen)) this.idleSeenAt = Date.now();
@@ -571,6 +598,7 @@ export class CodexAdapter implements ProviderAdapter {
         this.noticeOnce(`${method}:${p.summary}`, "warning", `${p.summary ?? ""}${p.details ? `: ${p.details}` : ""}`);
         return;
       case "model/rerouted":
+        if (mine && str(p.fromModel) && str(p.toModel)) this.emit({ type: "fallback", from: p.fromModel, to: p.toModel, reason: str(p.reason) });
         if (mine) this.emit({ type: "notice", level: "info", source: "notify", text: `Codex switched from ${p.fromModel} to ${p.toModel}${p.reason ? ` (${typeof p.reason === "string" ? p.reason : JSON.stringify(p.reason)})` : ""}.` });
         return;
       case "modelProvider/authRecoveryStarted":
@@ -618,6 +646,10 @@ export class CodexAdapter implements ProviderAdapter {
       return;
     }
     this.emitAll(this.mapper.notification(method, p));
+    if (method === "item/completed" && item?.type === "collabAgentToolCall" && Array.isArray(item.receiverThreadIds)) {
+      for (const id of item.receiverThreadIds) this.linkChild(id);
+    }
+    if (mine && method === "item/completed" && item?.type === "commandExecution") this.bg.completed(item);
   }
 
   private noticeOnce(key: string, level: "info" | "warning" | "error", text: string): void {
@@ -651,6 +683,7 @@ export class CodexAdapter implements ProviderAdapter {
       return;
     }
     this.activeTurn = id;
+    if (!this.aborting && !this.interruptPending && !this.asks.size) this.restart.remember(this.thread, id);
     this.idleSeenAt = 0;
     this.stallNoticed = false;
     if (this.fresh) {
@@ -761,6 +794,7 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   private settle(aborted: boolean): void {
+    this.restart.clear();
     this.aborting = false;
     this.interruptPending = false;
     this.activeTurn = null;
@@ -891,6 +925,7 @@ export class CodexAdapter implements ProviderAdapter {
         return;
     }
     this.asks.set(askId, open);
+    this.restart.clear();
     this.emit({ type: "ask", ask });
   }
 
@@ -1206,7 +1241,22 @@ export class CodexAdapter implements ProviderAdapter {
     await this.require().request("thread/shellCommand", { threadId: this.requireThread(), command: p.command }, 30_000);
   }
 
-  stopTask(id: string): Promise<void> {
+  private linkChild(id: string): void {
+    const child = this.children.get(id);
+    const call = this.mapper.parentOf(id);
+    if (!child || !call || child.call || id === this.thread) return;
+    child.call = call;
+    this.emit({ type: "foreground", callId: call, task: "child:" + id });
+  }
+
+  async stopTask(id: string): Promise<void> {
+    if (id.startsWith("child:")) {
+      const threadId = id.slice(6);
+      const child = this.children.get(threadId);
+      if (!child?.call || threadId === this.thread) throw new Error("Subagent is no longer running");
+      await this.require().request("turn/interrupt", { threadId, turnId: child.turn }, 15_000);
+      return;
+    }
     return this.bg.terminate(id);
   }
 
@@ -1215,6 +1265,7 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   abort(): void {
+    this.restart.clear();
     if (!this.proc) return;
     this.aborting = true;
     if (this.continuationTimer) {
@@ -1330,6 +1381,7 @@ export class CodexAdapter implements ProviderAdapter {
       if (str(turn.status) !== "inProgress") out.push(...m.turnCompleted(threadId, turn));
     };
     for (const turn of turns) await feed(thread, turn);
+    this.restart.recover(thread, turns.at(-1));
     return out;
   }
 

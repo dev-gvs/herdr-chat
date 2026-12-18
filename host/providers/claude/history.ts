@@ -84,6 +84,10 @@ function emitAssistant(group: Rec[], ctx: Ctx, parent?: string): void {
     if (b.type === "thinking") return b.thinking ? { type: "thinking", text: String(b.thinking) } : null;
     if (b.type === "tool_use") {
       ctx.names.set(String(b.id), String(b.name ?? "tool"));
+      if ((b.name === "Agent" || b.name === "Task") && typeof b.input?.name === "string" && b.input.name) {
+        const alias = "name:" + b.input.name;
+        ctx.launches?.set(alias, ctx.launches.has(alias) ? "" : String(b.id));
+      }
       return { type: "toolCall", callId: String(b.id), name: String(b.name ?? "tool"), args: b.input };
     }
     return null;
@@ -155,7 +159,8 @@ function emitRecords(records: Rec[], ctx: Ctx, parent?: string): void {
         const name = ctx.names.get(String(b.tool_use_id)) ?? "tool";
         ctx.out.push({ ...toolEnded(b, name, r.toolUseResult, declined, parent), ...t });
         // A subagent's own steps live in their own file, nested under its card.
-        const agentId = r.toolUseResult?.agentId;
+        const agentId = r.toolUseResult?.agentId ?? r.toolUseResult?.agent_id ??
+          /(?:^|\n)agentId:\s*([\w-]+)/.exec(textOf(b.content))?.[1];
         if ((name === "Agent" || name === "Task") && typeof agentId === "string" && /^[\w-]+$/.test(agentId)) {
           if (ctx.visited.has(agentId)) continue;
           ctx.visited.add(agentId);
@@ -200,7 +205,21 @@ export function historyEvents(path: string, upTo?: string, launches?: Map<string
   const records = readTranscript(path);
   if (!records.length) return [];
   const ctx: Ctx = { launches, visited: new Set(), names: new Map(), out: [], sessionDir: join(dirname(path), basename(path).replace(/\.jsonl$/, "")) };
-  emitRecords(activeBranch(records, upTo), ctx);
+  const branch = activeBranch(records, upTo);
+  if (launches) {
+    const calls = new Set<string>();
+    for (const r of branch) {
+      if (r.type !== "assistant" || !Array.isArray(r.message?.content)) continue;
+      for (const b of r.message.content) if (b.type === "tool_use" && ["Agent", "Task"].includes(b.name)) calls.add(b.id);
+    }
+    // A launch can have progress records but no tool result after an interrupted turn.
+    for (const r of records) {
+      const call = r.parentToolUseID ?? r.parent_tool_use_id;
+      const agent = r.data?.agentId ?? r.agentId;
+      if (calls.has(call) && typeof agent === "string" && agent) launches.set(agent, call);
+    }
+  }
+  emitRecords(branch, ctx);
   flushShell(ctx);
   return ctx.out;
 }

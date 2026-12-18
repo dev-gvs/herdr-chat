@@ -29,7 +29,7 @@ import { pasteMarkdown } from "./pastelinks.js";
 import { div } from "gpui-kit";
 import { shared, setShared } from "herdr";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
-import { alpha, baseName, fileChip, icon, providerIcon, thumbnail } from "./util.js";
+import { glass, alpha, baseName, fileChip, icon, providerIcon, thumbnail } from "./util.js";
 import { retryButton, attachButton, composerFileRows, fileName, isPdf } from "./attach.js";
 import { follow } from "./menus.js";
 import { keyHint } from "./shortcuts.js";
@@ -598,7 +598,7 @@ export class Composer {
     const showStop = working && !c.question && (!showSend || c.stopPhase || c.editing);
     const dark = settings()?.dark !== false;
     const outline = (dark ? 0.05 : 0.08) + (this.focused ? 0.07 : 0) + (c.appearance?.contrast ? 0.12 : 0);
-    return v_flex().id("composer-card").w_full().rounded(16).border_1().border_color(shell ? alpha(t.ansi2, 0.5) : alpha(dark ? "#ffffff" : "#000000", outline)).bg(alpha((dark ? t.raised : t.surface) ?? t.surface, 0.97)).shadow_sm()
+    return v_flex().id("composer-card").w_full().rounded(16).border_1().border_color(shell ? alpha(t.ansi2, 0.5) : alpha(dark ? "#ffffff" : "#000000", outline)).bg(glass(t, (dark ? t.raised : t.surface) ?? t.surface)).shadow_sm()
       // Any press on the card (its padding, the footer row) is a press on the field: only the text area itself took it.
       .on_mouse_down("left", (_e, cx) => { this.ta.focus(); cx.timer.after(0, () => this.ta.focus()); })
       .when(Boolean(block), el => el.child(h_flex().id("fence-language").mx(10).mt(8).px(8).py(4).gap(6).items_center().rounded(6)

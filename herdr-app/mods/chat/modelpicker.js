@@ -6,7 +6,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { alpha, icon, modelIcon, providerIcon, uiScale } from "./util.js";
+import { glass, alpha, icon, modelIcon, providerIcon, uiScale } from "./util.js";
 import { rank } from "./composer.js";
 import { PLATFORM } from "./platform.js";
 
@@ -563,9 +563,9 @@ export class ModelPicker {
   // o: {width: the room it may take, onOutside(cx), onWheel}
   view(t, actions, o = {}) {
     const stacked = (o.width ?? STACK_BELOW) < STACK_BELOW;
-    const width = stacked ? Math.max(240, o.width ?? LIST_W) : LIST_W + EFFORT_W;
-    const room = Math.max(160, (o.height || 800) - 64);
-    const listH = stacked ? Math.min(224, Math.max(110, Math.floor(room * 0.52))) : Math.min(HEIGHT, room);
+    const width = stacked ? Math.max(120, o.width ?? LIST_W) : LIST_W + EFFORT_W;
+    const room = Math.max(106, (o.height || 800) - 64);
+    const listH = stacked ? Math.min(224, Math.max(72, Math.floor(room * 0.52))) : Math.min(HEIGHT, room);
     const effortH = stacked ? Math.min(256, room - listH) : listH;
     this.budget = this.listBudget(listH);
     const rule = alpha(t.border, 0.7);
@@ -614,7 +614,7 @@ export class ModelPicker {
     const effort = this.effortView(t, rule, muted40, stacked, effortH);
     const body = stacked ? v_flex().w(width).child(picker).child(effort) : h_flex().h(listH).child(picker).child(effort);
     const footer = this.footerView(t, rule, muted40);
-    let card = v_flex().id("model-picker").relative().w(width).rounded(8).border_1().border_color(t.border).bg(t.popover).shadow_lg().overflow_hidden()
+    let card = v_flex().id("model-picker").relative().w(width).rounded(8).border_1().border_color(t.border).bg(glass(t, t.popover, true)).shadow_lg().overflow_hidden()
       .on_scroll_wheel((_e, cx) => cx.stop_propagation())
       .child(body)
       .when(Boolean(footer), (e) => e.child(footer));
@@ -740,7 +740,7 @@ export class ModelPicker {
   // The permissions menu, over the effort column above the footer (side top, align end).
   modesMenu(t) {
     const m = this.src.modes();
-    return v_flex().id("model-picker-modes-menu").absolute().right(12).bottom(48).w(224).p(4).gap(2).rounded(8).border_1().border_color(t.border).bg(t.popover).shadow_lg()
+    return v_flex().id("model-picker-modes-menu").absolute().right(12).bottom(48).w(224).p(4).gap(2).rounded(8).border_1().border_color(t.border).bg(glass(t, t.popover, true)).shadow_lg()
       .on_mouse_down_out((_e, cx) => { if (this.modesOpen) { this.openModes(false); this.notify(cx); } })
       .children((m?.modes ?? []).map((x, i) => h_flex().id(`mode-${i}`).h(32).px(8).gap(8).items_center().rounded(4).cursor_pointer().text_size(14).text_color(t.foreground)
         .hover((s) => s.bg(alpha(t.foreground, 0.09)))

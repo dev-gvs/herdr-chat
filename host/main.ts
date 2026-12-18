@@ -162,7 +162,12 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
         ...(agentCommand ?? readChatConfig(appHome).agent(localSpec.harness).command ? { command: (agentCommand ?? readChatConfig(appHome).agent(localSpec.harness).command)! } : {}),
         log,
       })
-    : createAdapter(provider, { cwd, args: a.after, log, ...(agentCommand ? { command: agentCommand } : {}) });
+    : createAdapter(provider, {
+        cwd, args: a.after, log,
+        restartFile: process.env.HERDR_CHAT_CONTINUE_ON_RESTART === "1" && !handOver
+          ? join(stateDir, "chats", chatId + ".turn") : undefined,
+        ...(agentCommand ? { command: agentCommand } : {}),
+      });
   log(`serve chat=${chatId} cwd=${cwd} session=${session ?? "-"} provider=${provider}${localSpec ? ` local=${localSpec.id} (${localSpec.harness})` : ""} cmd=${agentCommand ?? "(default)"} pid=${process.pid}`);
   if (envApplied !== null) log(`envCommand: ${envApplied || "(no changes)"}`);
 

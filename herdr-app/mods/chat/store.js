@@ -74,6 +74,28 @@ export class Store {
     return true;
   }
 
+  gaps() {
+    const gaps = this.hasOlder && this.items.length ? [{ before: this.items[0].id }] : [];
+    for (const it of this.items) if (it.kind === "gap") gaps.push({ before: it.before, after: it.after });
+    return gaps;
+  }
+
+  insertWindow({ before, after, items, earlier, later }) {
+    const right = this.index.get(before);
+    if (right == null) return false;
+    const left = after ? this.index.get(after) : -1;
+    if (left == null || (after ? right !== left + 2 || this.items[right - 1].kind !== "gap" : right !== 0)) return false;
+    const gap = (a, b) => ({ id: "gap-" + b, kind: "gap", before: b, after: a });
+    const page = items.filter(it => !this.index.has(it.id));
+    if (!after) this.hasOlder = earlier;
+    if (earlier && after && page.length) page.unshift(gap(after, page[0].id));
+    if (later && page.length) page.push(gap(page[page.length - 1].id, before));
+    this.items.splice(left + 1, right - left - 1, ...page);
+    this.reindex();
+    this.version++;
+    return true;
+  }
+
   // Older items from `history`, in front.
   prepend(items, hasOlder) {
     const known = new Set(this.items.map((it) => it.id));

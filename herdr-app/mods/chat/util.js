@@ -1,5 +1,6 @@
 // Small shared pieces: icons, colors, spans, text helpers.
 
+import * as kit from "gpui-kit";
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { appHome, settings } from "herdr";
@@ -57,6 +58,12 @@ export function monoFont() {
 
 // "#rrggbb" + alpha (0..1) → "#rrggbbaa".
 // A color that already has an alpha keeps it, scaled.
+export function glass(t, color = t.background, dropdown = false) {
+  const dark = settings()?.dark !== false;
+  return kit.Background?.glass?.(alpha(color, dropdown ? 0.836 : 0.8), dark ? 16 : 12,
+    dropdown ? 1 : dark ? 1.08 : 1.14, 0.035) ?? color;
+}
+
 export function alpha(color, a) {
   if (typeof color !== "string" || !/^#[0-9a-fA-F]{6}/.test(color)) return color;
   const base = color.length >= 9 ? parseInt(color.slice(7, 9), 16) / 255 : 1;

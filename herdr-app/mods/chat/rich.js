@@ -4,7 +4,7 @@
 // The host splits and highlights (protocol.md v2 `Block`, `syn:` spans);
 // without blocks a message is one markdown block, as in v1.
 
-import { codeHeight } from "./appearance.js";
+import { codeHeight, uiSize } from "./appearance.js";
 import { div, image } from "gpui-kit";
 import { appHome } from "herdr";
 import { v_flex, h_flex, TextView } from "gpui-base";
@@ -206,9 +206,9 @@ export function copyButton(id, text, c, { size = 12, label = null } = {}) {
   const t = c.t;
   const done = c.copied(id);
   return h_flex().id(`copy-${id}`).h(24).px(6).gap(5).items_center().rounded(6).cursor_pointer()
-    .text_size(11.5).text_color(done ? t.ansi2 : t.dim).hover((s) => s.bg(t.hover).text_color(done ? t.ansi2 : t.foreground))
+    .text_size(uiSize(c, 11.5)).text_color(done ? t.ansi2 : t.dim).hover((s) => s.bg(t.hover).text_color(done ? t.ansi2 : t.foreground))
     .tooltip(done ? "Copied" : id.startsWith("code:") ? "Copy code" : "Copy").on_click((_e, cx) => c.copy(id, text, cx))
-    .child(icon(done ? "check" : "copy", size)).when(Boolean(label), (e) => e.child(done ? "Copied" : label));
+    .child(icon(done ? "check" : "copy", uiSize(c, size))).when(Boolean(label), (e) => e.child(done ? "Copied" : label));
 }
 
 const HTML = /^html?$/i;
@@ -217,16 +217,16 @@ const HTML = /^html?$/i;
 function previewButton(key, code, c) {
   const t = c.t;
   return h_flex().id(`preview-${key}`).h(24).px(6).gap(5).items_center().rounded(6).cursor_pointer()
-    .text_size(11.5).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+    .text_size(uiSize(c, 11.5)).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
     .tooltip("Show the page as it renders").on_click((_e, cx) => c.previewHtml(code, cx))
-    .child(icon("eye", 12)).child("Preview");
+    .child(icon("eye", uiSize(c, 12))).child("Preview");
 }
 
 function iconButton(id, name, tip, on, c, onClick) {
   const t = c.t;
   return h_flex().id(id).w(24).h(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
     .text_color(on ? t.foreground : t.dim).when(on, (e) => e.bg(t.raised ?? t.hover))
-    .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(onClick).child(icon(name, 12));
+    .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(onClick).child(icon(name, uiSize(c, 12)));
 }
 
 const wrapButton = (key, wrapped, c) => iconButton(`wrap-${key}`, "wrap-text", wrapped ? "Disable line wrap" : "Wrap lines", wrapped, c,
@@ -277,8 +277,8 @@ export function codeCard(key, lang, code, lines, open, c, find = null, title = n
   const command = runnableCommand(lang, code + "\n", open || streaming);
   const label = title || lang || "text";
   const head = h_flex().h(30).pl(12).pr(6).gap(8).items_center().text_color(t.dim)
-    .child(icon(fenceIcon(lang, title), 14))
-    .child(div().id(`lang-${key}`).flex_1().min_w(0).truncate().text_size(11.5).tooltip(label).child(label))
+    .child(icon(fenceIcon(lang, title), uiSize(c, 14)))
+    .child(div().id(`lang-${key}`).flex_1().min_w(0).truncate().text_size(uiSize(c, 11.5)).tooltip(label).child(label))
     .when(Boolean(open), (e) => e.child(spinner(11, t.dim)))
     .child(h_flex().flex_none().gap(2).items_center()
       .when(!open && !streaming && /^(md|markdown)$/i.test(lang), e => e.child(iconButton(`md-preview-${key}`,
@@ -297,7 +297,7 @@ export function codeCard(key, lang, code, lines, open, c, find = null, title = n
   const pageButton = (delta, label) => h_flex().id(`page-${key}-${delta}`).cursor_pointer().px(6)
     .hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { move(delta); cx.notify(); }).child(label);
   const foot = !rendered && n > CODE_CAP
-    ? h_flex().h(28).px(12).items_center().gap(6).border_t_1().border_color(c.line).text_size(11.5).text_color(t.muted)
+    ? h_flex().h(28).px(12).items_center().gap(6).border_t_1().border_color(c.line).text_size(uiSize(c, 11.5)).text_color(t.muted)
       .when(full && n > end - start, e => e.child(`${start + 1}–${end} of ${n}`)
         .when(start > 0, row => row.child(pageButton(-1, "Previous")))
         .when(end < n, row => row.child(pageButton(1, "Show more"))))
@@ -319,8 +319,8 @@ function mermaid(key, b, c, marks) {
   const rel = b.svg ? homeRel(b.svg, appHome()) : null;
   const size = rel ? c.svgSize(b.svg) : null;
   const head = h_flex().h(26).gap(4).items_center().justify_end()
-    .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(b.error && !rel ? "mermaid · shown as text" : ""))
-    .child(h_flex().id(`src-${key}`).h(22).px(6).gap(5).items_center().rounded(6).cursor_pointer().text_size(11.5).text_color(t.dim)
+    .child(div().flex_1().min_w(0).truncate().text_size(uiSize(c, 11.5)).text_color(t.dim).child(b.error && !rel ? "mermaid · shown as text" : ""))
+    .child(h_flex().id(`src-${key}`).h(22).px(6).gap(5).items_center().rounded(6).cursor_pointer().text_size(uiSize(c, 11.5)).text_color(t.dim)
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => c.toggle(`src:${key}`, cx))
       .child(icon(src ? "eye" : "code", 12)).child(src ? "Show diagram" : "Show code"))
     .when(Boolean(rel) && !src, (e) => e.child(h_flex().id(`zoom-${key}`).h(22).px(6).items_center().rounded(6).cursor_pointer().text_color(t.dim)

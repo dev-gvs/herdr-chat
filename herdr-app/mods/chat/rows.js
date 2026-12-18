@@ -71,7 +71,7 @@ function commentaryRows(rows, from) {
   let followed = false;
   for (let i = rows.length - 1; i >= from; i--) {
     const it = rows[i].kind === "item" ? rows[i].item : null;
-    if (it?.kind === "notice" && it.source === "host") followed = false;
+    if (it?.kind === "notice" && !it.taskResult && it.source === "host") followed = false;
     if (it?.kind !== "assistant") continue;
     if (followed && !it.streaming && !it.error && !CUT_SHORT.has(it.stopReason)) found.push(i);
     followed = true;
@@ -237,6 +237,12 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
     else rows.splice(tailIdx, 0, { id: `f-${r.assistants[r.assistants.length - 1].id}`, kind: "footer", footer: foot });
   };
   for (const it of items) {
+    if (it.kind === "gap") {
+      flush();
+      endRun(false, false);
+      rows.push(it);
+      continue;
+    }
     if (it.kind === "notice" && it.source === "session") {
       flush();
       endRun(true, false);
@@ -294,7 +300,7 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
     const compacting = state.phase === "compacting";
     const start = compacting ? items.findLast(it => it.source === "compaction" && !it.compaction)?.ts : rows[u]?.item.ts;
     const active = new Set((state.background ?? []).map(task => task.item));
-    const agents = items.filter(it => it.detail?.type === "agent" && (active.has(it.id) || ["pending", "running"].includes(it.status)));
+    const agents = items.filter(it => it.detail?.type === "agent" && (active.has(it.id) || state.foreground?.[it.toolCallId] || ["pending", "running"].includes(it.status)));
     rows.splice(u + 1, 0, { id: "working", kind: "working", since: start ?? null, compacting, agents });
   }
   if (state.pendingHandoff && isAgentSwitch(state.pendingHandoff)) {

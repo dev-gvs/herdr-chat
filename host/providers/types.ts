@@ -232,7 +232,10 @@ export type NormalizedEvent = Common &
      */
     | { type: "mcp_sign_in"; server: string; state: "needed" | "done" | "failed"; error?: string }
 
-    | { type: "task_finished"; callId?: string; task: string; label: string; status: "Finished" | "Failed" | "Stopped"; exitCode?: number }
+    | { type: "foreground"; callId: string; task: string | null }
+    | { type: "fallback"; from: string; to: string; reason?: string }
+    | { type: "mcp_issue"; server: string; status: string }
+    | { type: "task_finished"; callId?: string; task: string; label: string; status: "Finished" | "Failed" | "Stopped" | "Ended"; exitCode?: number }
     /** Every task the agent has running in the background now; it replaces the last list. */
     | { type: "background"; tasks: BackgroundTask[] }
 
@@ -359,6 +362,7 @@ export type StartInfo = {
 };
 
 export interface ProviderAdapter {
+  takeContinuation?(): string | null;
   readonly id: ProviderId;
   /** Display name: "Pi", "Claude Code", "Codex". */
   readonly name: string;
@@ -522,6 +526,7 @@ export interface ProviderAdapter {
  * the person, never the agent's own text: it can echo the address, which carries the code.
  */
 export interface McpSignIn {
+  disable?(server: string): Promise<void>;
   /** The page to approve on, or null when the server is signed in already. */
   start(server: string): Promise<{ url: string | null }>;
   /**
@@ -535,6 +540,7 @@ export interface McpSignIn {
 export type ForkPoint = { id: string; text: string };
 
 export type AdapterOptions = {
+  restartFile?: string;
   cwd: string;
   /** The agent's command (`pi`, `claude`, `codex`, or a test double). */
   command: string;

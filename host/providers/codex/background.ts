@@ -26,6 +26,8 @@ export type CodexBackgroundHost = {
 
 export class CodexBackground {
   private tasks: BackgroundTask[] = [];
+  private outcomes = new Map<string, { status: string; exitCode?: number }>();
+  private stopped = new Set<string>();
   private seen = new Map<string, number>();
   private outputs = new Map<string, string>();
   private timer: NodeJS.Timeout | null = null;
@@ -48,6 +50,8 @@ export class CodexBackground {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.outputs.clear();
+    this.outcomes.clear();
+    this.stopped.clear();
     this.seen.clear();
     if (this.tasks.length) {
       this.tasks = [];
@@ -69,10 +73,33 @@ export class CodexBackground {
     return { text, truncated: text.length >= TAIL };
   }
 
+  completed(item: Rec): void {
+    // A startup completion can precede the terminal leaving the live list.
+    if (item.status === "inProgress" || !this.tasks.some(t => t.callId === item.id)) return;
+    if (item.source === "unifiedExecStartup" && !item.exitCode && item.status === "completed") return;
+    this.outcomes.set(item.id, { status: item.status, exitCode: item.exitCode });
+  }
+
+  private finished(task: BackgroundTask): void {
+    const result = task.callId ? this.outcomes.get(task.callId) : undefined;
+    if (task.callId) this.outcomes.delete(task.callId);
+    this.seen.delete(task.id);
+    const stopped = this.stopped.delete(task.id);
+    this.h.emit({ type: "task_finished", task: task.id, callId: task.callId, label: task.command || "Background command",
+      status: stopped || result?.status === "interrupted" ? "Stopped" : result?.status === "failed" || result?.exitCode ? "Failed" : result ? "Finished" : "Ended",
+      ...(typeof result?.exitCode === "number" ? { exitCode: result.exitCode } : {}) });
+  }
+
   async terminate(processId: string): Promise<void> {
     const thread = this.h.thread();
     if (!thread) throw new Error("Codex has no thread open");
-    await this.h.request("thread/backgroundTerminals/terminate", { threadId: thread, processId });
+    this.stopped.add(processId);
+    try {
+      await this.h.request("thread/backgroundTerminals/terminate", { threadId: thread, processId });
+    } catch (e) {
+      this.stopped.delete(processId);
+      throw e;
+    }
     await this.refresh();
   }
 
@@ -85,6 +112,7 @@ export class CodexBackground {
   async refresh(): Promise<void> {
     const thread = this.h.thread();
     if (!thread || this.unsupported) return;
+    const previous = this.tasks;
     const data: Rec[] = [];
     try {
       let cursor: string | null = null;
@@ -100,7 +128,7 @@ export class CodexBackground {
       this.h.log(`thread/backgroundTerminals/list failed: ${msg}`);
       return;
     }
-    if (thread !== this.h.thread()) return;
+    if (thread !== this.h.thread() || previous !== this.tasks) return;
     const tasks = data.filter((t) => typeof t?.processId === "string").map((t): BackgroundTask => {
       const at = this.seen.get(t.processId) ?? Date.now();
       this.seen.set(t.processId, at);
@@ -110,6 +138,8 @@ export class CodexBackground {
         ...(typeof t.itemId === "string" ? { callId: t.itemId } : {}),
       };
     });
+    const ids = new Set(tasks.map(t => t.id));
+    for (const task of this.tasks) if (!ids.has(task.id)) this.finished(task);
     if (JSON.stringify(tasks) === JSON.stringify(this.tasks)) return;
     this.tasks = tasks;
     this.h.emit({ type: "background", tasks });

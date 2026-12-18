@@ -37,6 +37,10 @@ test("claude: a card per server that needs a sign-in (not claude.ai's connectors
     assert.deepEqual(notices.map((n: any) => n.text), ["MCP server broken didn't start\nbroken: failed to connect"]);
 
     // The browser is elsewhere: the address it landed on is pasted back, without its http://.
+    assert.deepEqual(c.state.mcpIssues, [{ server: "broken", status: "Failed to connect" }]);
+    await c.req("mcp_disable", { server: "broken" });
+    await c.waitFor(x => !x.state.mcpIssues?.length, 3000);
+    assert.equal(h.controls("mcp_toggle")[0].request.serverName, "broken");
     const { url } = await c.req("mcp_sign_in_start", { item: card(c, "linear").id });
     assert.match(url, /^https:\/\/mcp\.linear\.app\/authorize\?/);
     const { redirectUri, state } = redirect(url);

@@ -1177,3 +1177,11 @@ historyPending: boolean;   // the agent is starting on a session whose history i
 - `prompt_link` takes `{item}` or `{key}` and returns `{item, key}`. The key is the zero-based prompt ordinal and a digest of the session path and prompt. Paste `herdr-chat://<chat>/prompt/<key>` into a chat and press Enter to navigate to the prompt in an open chat in the same window.
 
 Markdown and tree blocks may have `favicons`, a map from lowercase hostnames to absolute paths in the media cache. The host requests icons from Google S2 for up to 12 external link domains per completed answer. The mod uses a globe while an icon is unavailable.
+
+## Thread navigation and provider controls (fork, additive)
+
+- With `incremental: true`, `find` returns matches for a bounded page and a `next` item id or null. Continue with the same query and `after: next`. The client adds the page totals and disables navigation while counting. Without the flag the host searches the whole timeline.
+- `history_window` takes `{target, gaps: [{before, after?}]}`. Each gap excludes its boundary ids. Omit `after` for the start of history. The host returns `{before, after?, items, earlier, later}` with up to 100 items around the target. For a target equal to the right boundary, the host returns the preceding page. The client can fetch either remaining gap independently and discards stale replies after a snapshot.
+- `state.foreground` maps tool call ids to active child task ids. Pass one id as `task` to `background_stop` to interrupt only that child. With no id the host stops only listed background work. In a completion notice, `taskResult.status` can be `Ended` when a process disappeared without a reported outcome.
+- `state.mcpIssues` lists affected servers and status summaries. For a reported server, `mcp_disable {server}` asks the provider to disable it. `state.fallback` has `from`, `to` and an optional reason after a provider reroute. Use `set_model` with the original model to switch back.
+- To opt in to restart continuation, set `HERDR_CHAT_CONTINUE_ON_RESTART=1` in the host environment before the turn starts. Codex must report the same thread and latest turn as interrupted within 15 minutes. The host consumes the record before sending a continuation request. Stop, outstanding approval requests and completed turns invalidate the record.

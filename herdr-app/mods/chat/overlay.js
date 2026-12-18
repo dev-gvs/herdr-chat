@@ -5,12 +5,10 @@ import * as kit from "gpui-kit";
 
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { icon, alpha } from "./util.js";
+import { glass, icon, alpha } from "./util.js";
 
-// A tinted card (a 7 % color over nothing) on the page's color, so the
-// timeline doesn't show through it. GPUI has no backdrop blur for T3's glass.
 export function solid(el, r, t) {
-  return el ? div().w_full().rounded(r).bg(t.background).child(el) : null;
+  return el ? div().w_full().rounded(r).bg(glass(t)).child(el) : null;
 }
 
 // T3's stack is pointer-events-auto over a pointer-events-none overlay. A GPUI

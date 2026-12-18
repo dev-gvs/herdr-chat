@@ -21,6 +21,8 @@ const isChild = (t, parent) => t.parent === parent && t.state === "live" && Bool
 function detailOf(d) {
   const x = d.tool?.detail;
   if (x?.type === "bash" && x.command) return { text: x.command, usedMessage: false };
+  if (x?.path) return { text: [x.path, x.diff].filter(Boolean).join("\n"), usedMessage: false };
+  if (x?.server || x?.app) return { text: [x.app, x.server, d.tool.title].filter(Boolean).join(" · "), usedMessage: false };
   if (d.tool?.title) return { text: d.tool.title, usedMessage: false };
   if (d.message) return { text: d.message, usedMessage: true };
   return { text: d.title, usedMessage: false };
@@ -170,7 +172,8 @@ export class ChildApprovals {
     const allow = choices.find((x) => x.kind === "allow");
     const primary = [deny, allow].filter(Boolean);
     const more = choices.filter((x) => !primary.includes(x));
-    const canRespond = k.conn.status === "connected" && !k.responding;
+    const disconnected = k.conn.status !== "connected" || ["error", "exited"].includes(k.store.state.phase);
+    const canRespond = !disconnected && !k.responding;
     const id = (s) => `child-${k.address}-${s}`;
     const button = (ch) => h_flex().items_center().gap(4).id(id(`choice-${ch.id}`)).flex_none().text_size(12).font_medium()
       .text_color(ch.kind === "allow" ? t.foreground : t.muted)
@@ -192,14 +195,14 @@ export class ChildApprovals {
     return v_flex().id(id("card")).p(12).rounded(8).border_1().border_color(t.border).bg(t.background).text_size(12)
       .child(div().mb(8).font_medium().text_color(t.foreground).child(`Approval needed from ${k.title}`))
       .child(div().id(id("detail")).max_h(160).overflow_y_scroll().font_family(c.mono).text_color(t.foreground).child(detail.text))
-      .when(k.conn.status !== "connected", (e) => e.child(div().mt(8).text_color(t.blocked)
-        .child("The sub-agent's chat isn't connected. Open it from the agents list to respond.")))
+      .when(disconnected, e => e.child(div().mt(8).text_color(t.blocked)
+        .child("Provider disconnected. Open the child chat and interrupt or restart it to respond.")))
+      .when(Boolean(allow?.warning), e => e.child(div().mt(4).text_color(t.blocked).child(allow.warning)))
       .when(Boolean(reason), (e) => e.child(div().mt(8).text_color(t.muted).child(reason)))
       .child(h_flex().mt(8).gap(8).flex_wrap().items_center()
         .children(primary.map(button))
         .when(more.length > 0, (e) => e.child(Popup.new(id("more-popup"), trigger).anchor("bottom_right")
           .when(k.moreOpen && canRespond, (p) => p.content(div().pb(4).child(menu))))))
-      .when(k.conn.status !== "connected", e => e.child(div().text_color(t.blocked).child("Provider disconnected. Reconnect or restart the child chat to respond.")))
       .when(k.error != null, (e) => e.child(div().mt(8).text_color(t.ansi1).child(k.error)));
   }
 }

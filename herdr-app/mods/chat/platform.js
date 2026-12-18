@@ -3,7 +3,7 @@
 // desktop, and Ctrl+C and the other Ctrl editing keys are a text field's.
 
 import os from "os";
-import { exec } from "herdr";
+import * as herdr from "herdr";
 import { firstKeystroke } from "./chord.js";
 
 // The app's runtime says "macos" (not Node's "darwin").
@@ -38,10 +38,20 @@ export const PLATFORM = {
 };
 
 let motionPreference;
+let checkedAt = 0;
 export function reducedMotion() {
-  if (PLATFORM.win) return false;
-  const [cmd, args] = mac ? ["defaults", ["read", "com.apple.universalaccess", "reduceMotion"]]
-    : ["gsettings", ["get", "org.gnome.desktop.interface", "enable-animations"]];
-  return motionPreference ??= exec(cmd, args, { timeout: 1500 })
-    .then(r => r.code === 0 && r.stdout.trim() === (mac ? "1" : "false")).catch(() => false);
+  if (motionPreference && Date.now() - checkedAt < 12000) return motionPreference;
+  checkedAt = Date.now();
+  const [cmd, args] = PLATFORM.win
+    ? ["reg.exe", ["query", "HKCU\\Control Panel\\Desktop\\WindowMetrics", "/v", "MinAnimate"]]
+    : mac ? ["defaults", ["read", "com.apple.universalaccess", "reduceMotion"]]
+    : ["sh", ["-c", `case "$XDG_CURRENT_DESKTOP" in
+      *KDE*) kreadconfig6 --file kdeglobals --group KDE --key AnimationDurationFactor --default 1 ;;
+      *XFCE*) xfconf-query -c xsettings -p /Net/EnableAnimations ;;
+      *Cinnamon*) gsettings get org.cinnamon.desktop.interface enable-animations ;;
+      *) gsettings get org.gnome.desktop.interface enable-animations ;;
+    esac`]];
+  return motionPreference = herdr.exec(cmd, args, { timeout: 1500 }).then(r => r.code === 0 &&
+    (PLATFORM.win ? /MinAnimate\s+REG_SZ\s+0/.test(r.stdout) : mac ? r.stdout.trim() === "1" :
+      /^(?:false|0(?:\.0+)?)$/.test(r.stdout.trim()))).catch(() => false);
 }

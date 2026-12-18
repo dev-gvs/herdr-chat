@@ -106,6 +106,9 @@ export type ChatState = {
   git: GitState | null;
   /** What the agent has running in the background (protocol v3.8); [] none. */
   background: WireBackgroundTask[];
+  foreground?: Record<string, string>;
+  fallback?: { from: string; to: string; reason?: string } | null;
+  mcpIssues?: { server: string; status: string }[];
   /** The account's usage-limit windows (limits.ts); null: the agent reports none. */
   limits: UsageLimits | null;
   /** The last run stopped on a usage limit, and what happens at the reset. */
@@ -482,7 +485,7 @@ export class Chat {
     this.stopping = false;
     this.runActive = false;
     this.expectRun = 0;
-    this.set({ background: [] });
+    this.set({ background: [], foreground: {}, fallback: null, mcpIssues: [] });
     this.ready = new Promise((r) => (this.readyResolve = r));
     const conflict = sessionFile ? this.findConflict(sessionFile, opts.agentGuard !== false) : null;
     if (conflict) {
@@ -671,6 +674,11 @@ export class Chat {
       if (gen !== this.generation) return;
     }
     if (this.state.phase === "starting") this.set({ phase: this.runActive || info.streaming ? "working" : "idle" });
+    const resume = this.adapter.takeContinuation?.();
+    if (resume && this.state.phase === "idle" && !this.busy && !this.dialogs.length && !this.held.length) {
+      this.notice("info", "Continuing the interrupted turn after a host restart.");
+      void this.send({ text: resume, source: "external" }).catch(e => this.notice("error", errText(e)));
+    }
     this.readyResolve?.();
     void this.checkpoints.probe().then((c) => {
       if (gen !== this.generation) return;
@@ -896,9 +904,25 @@ export class Chat {
         this.opts.onVersion?.(ev.version);
         return;
       case "exited":
-        this.set({ background: [] });
+        this.set({ background: [], foreground: {}, mcpIssues: [] });
         this.onExit(ev);
         return;
+      case "foreground": {
+        const foreground = { ...this.state.foreground };
+        if (ev.task) foreground[ev.callId] = ev.task;
+        else delete foreground[ev.callId];
+        this.set({ foreground });
+        return;
+      }
+      case "fallback":
+        this.set({ fallback: { from: ev.from, to: ev.to, reason: ev.reason } });
+        return;
+      case "mcp_issue": {
+        const issues = (this.state.mcpIssues ?? []).filter(x => x.server !== ev.server);
+        if (ev.status) issues.push({ server: ev.server, status: ev.status });
+        this.set({ mcpIssues: issues });
+        return;
+      }
       case "task_finished": {
         const item = ev.callId ? this.timeline.toolsByCall.get(ev.callId) : undefined;
         const target = item && this.timeline.get(item);
@@ -1799,6 +1823,7 @@ export class Chat {
 
   async setModel(provider: string, id: string): Promise<void> {
     await this.requireAgent().setModel(provider, id);
+    if (this.state.fallback) this.set({ fallback: null });
     this.refreshStats();
   }
 
@@ -2176,6 +2201,23 @@ export class Chat {
     return { items: r.items.map(toWire), hasOlder: r.hasOlder };
   }
 
+  historyWindow(target: string, gaps: { before: string; after?: string }[]) {
+    const items = this.timeline.items;
+    const index = new Map(items.map((item, i) => [item.id, i]));
+    const at = index.get(target);
+    for (const { before, after } of gaps) {
+      const right = index.get(before);
+      const left = after ? index.get(after) : -1;
+      if (right == null || left == null || at == null || at <= left || at > right) continue;
+      const start = Math.max(left + 1, at - (at === right ? 100 : 50));
+      const end = Math.min(right, start + 100);
+      const page = items.slice(start, end);
+      for (const it of page) this.render.prepare(it);
+      return { before, after, items: page.map(toWire), earlier: start > left + 1, later: end < right };
+    }
+    throw new Error("History changed. Search again.");
+  }
+
   find(query: unknown): FindResult {
     return findInItems(this.timeline.items, typeof query === "string" ? query : "");
   }
@@ -2211,6 +2253,8 @@ export class Chat {
   async backgroundStop(task: unknown): Promise<Record<string, never>> {
     const a = this.requireAgent();
     if (!a.stopTask) throw new Error(`${this.agent} can't stop background work from the chat.`);
+    if (typeof task === "string" && task && !this.state.background.some(t => t.id === task)
+        && !Object.values(this.state.foreground ?? {}).includes(task)) throw new Error("Task already ended");
     const ids = typeof task === "string" && task ? [task] : this.state.background.map((t) => t.id);
     await Promise.all(ids.map((id) => a.stopTask!(id)));
     return {};
@@ -2464,6 +2508,12 @@ export class Chat {
       case "refresh_limits":
         await this.adapter.refreshLimits?.();
         return { limits: this.state.limits };
+      case "mcp_disable": {
+        const mcp = this.requireAgent().mcpSignIn;
+        if (!mcp?.disable || !this.state.mcpIssues?.some(x => x.server === a.server)) throw new Error("Server unavailable");
+        await mcp.disable(a.server);
+        return {};
+      }
       case "mcp_sign_in_start":
         return this.mcpSignInStart(String(a.item ?? ""));
       case "mcp_sign_in_complete":
@@ -2604,9 +2654,19 @@ export class Chat {
         if (!messages.some(m => m.role === "assistant")) throw new Error("Finish a turn here first");
         return { messages };
       }
+      case "history_window":
+        return this.historyWindow(a.target, a.gaps);
       case "history":
         return this.history(a.before, a.limit);
       case "find":
+        if (a.incremental) {
+          const items = this.timeline.items;
+          const offset = a.after ? items.findIndex(it => it.id === a.after) + 1 : 0;
+          if (a.after && !offset) return this.find(a.query);
+          const end = Math.min(items.length, offset + (offset ? 1000 : 100));
+          const result = findInItems(items.slice(offset, end), String(a.query ?? ""));
+          return { ...result, next: end < items.length ? items[end - 1]?.id : null };
+        }
         return this.find(a.query);
       case "media_retry":
         return { retried: this.retryMedia(typeof a.item === "string" ? [a.item] : undefined) };

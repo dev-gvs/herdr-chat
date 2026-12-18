@@ -30,7 +30,7 @@ export function applyLinkChips(el, src, opts) {
   if (!t || typeof el.link_chip !== "function") return el;
   const dark = isDarkTheme(t);
   const size = opts.appearance?.prose?.size ?? 14;
-  if (src.includes("herdr-note://")) el.link_chip({ prefix: "herdr-note://", color: t.accent, weight: 600, px: 3, radius: 4, gap: 0, underline_hover: false });
+  if (src.includes("herdr-note://")) el.link_chip({ prefix: "herdr-note://", color: t.accent, weight: 600, font_size: size * 11 / 14, min_width: size * 16 / 14, px: 0, radius: 4, gap: 0, underline_hover: false });
   const mentionInk = dark ? "#3db6cf" : "#007890";
   const pdfInk = dark ? "#f2716c" : "#b33738";
   const seen = new Set();

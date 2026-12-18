@@ -850,6 +850,12 @@ async function control(rec) {
       return scenario.usage ? ok(scenario.usage) : fail("Unsupported control request subtype: get_usage");
     case "mcp_status":
       return ok({ mcpServers: mcpServers.map((m) => ({ name: m.name, status: m.status, scope: mcpScope(m), config: { type: "http" } })) });
+    case "mcp_toggle": {
+      const m = mcpServers.find((x) => x.name === request.serverName);
+      if (!m || request.enabled !== false) return fail("Invalid server");
+      m.status = "disabled";
+      return ok();
+    }
     case "mcp_authenticate":
     case "mcp_oauth_callback_url":
     case "mcp_reconnect": {

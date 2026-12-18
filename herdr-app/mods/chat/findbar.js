@@ -2,7 +2,7 @@
 // a bar over the top right of the timeline. The host counts the matches in
 // the whole timeline (protocol.md v3.8 `find`), loaded here or not, so the
 // count covers history this chat hasn't paged in yet; stepping to such a
-// match pages history until its message is here. Matches in prose, user
+// match requests a page around its message. Matches in prose, user
 // messages, fenced code, mermaid source and folded content are highlighted,
 // the current one stronger; stepping to a match in a folded block expands it.
 
@@ -232,7 +232,7 @@ export class FindBar {
         this.search(cx, { fromView: true, debounce: true });
       });
     }
-    if (!this.open && cx.timer?.after) {
+    if (!this.open && this.view.appearance?.motion !== false && cx.timer?.after) {
       this.entering = true;
       cx.timer.after(16, (cx) => { this.entering = false; cx.notify(); });
     }
@@ -279,7 +279,24 @@ export class FindBar {
       if (gen !== this.gen) return;
       let r;
       try {
-        r = await this.view.req("find", { query: q }, cx);
+        r = { matches: [], total: 0 };
+        let after, previewed = false;
+        do {
+          const page = await this.view.req("find", { query: q, incremental: true, after }, cx);
+          if (gen !== this.gen || !this.open) return;
+          r.matches.push(...(page?.matches ?? []));
+          r.total += page?.total ?? 0;
+          after = page?.next;
+          if (after && r.total && !previewed && this.searched !== q) {
+            this.result = r;
+            this.index = 0;
+            this.searched = q;
+            this.status = "counting";
+            previewed = true;
+            this.go(cx);
+            cx.notify();
+          }
+        } while (after);
       } catch (e) {
         if (gen !== this.gen) return;
         this.status = "error";
@@ -289,11 +306,11 @@ export class FindBar {
         return;
       }
       if (gen !== this.gen || !this.open) return;
-      const moved = this.searched !== q || fromView;
+      const moved = this.status !== "counting" && (this.searched !== q || fromView);
       this.result = { matches: r?.matches ?? [], total: r?.total ?? 0 };
       this.searched = q;
       this.status = null;
-      this.index = keep ? this.indexOf(keep) : this.indexFrom(start);
+      this.index = moved ? this.indexFrom(start) : keep ? this.indexOf(keep) : 0;
       if (moved) this.go(cx);
       this.view.debug.mark();
       cx.notify();
@@ -339,7 +356,7 @@ export class FindBar {
 
   step(delta, cx) {
     const total = this.result?.total ?? 0;
-    if (!total || this.status === "loading") return;
+    if (!total || this.status === "loading" || this.status === "counting") return;
     this.index = (((this.index + delta) % total) + total) % total;
     this.go(cx);
     this.view.debug.mark();
@@ -380,19 +397,28 @@ export class FindBar {
     return this.open && mode === "zen" ? "hideAll" : mode;
   }
 
-  // Brings message `id` on screen (a match, a quoted answer): pages history
-  // until it's here, opens the fold it's folded into, then scrolls to it,
-  // `frac()` of the way down it.
   bring(id, cx, frac = () => 0, occurrence = null) {
     const v = this.view;
     this.bringing = id;
+    this.destination = { id, frac, occurrence };
     if (v.store.get(id)) return this.reveal(id, frac(), occurrence, cx);
-    if (this.paging || !v.store.hasOlder) return;
+    if (this.paging || !(v.store.gaps?.().length ?? v.store.hasOlder)) return;
     this.paging = true;
     cx.spawn(async (cx) => {
       try {
+        const snapshot = v.store.snapshots;
+        if (v.store.gaps) {
+          try {
+            const page = await v.req("history_window", { target: id, gaps: v.store.gaps() }, cx);
+            if (snapshot !== v.store.snapshots) return;
+            if (v.store.insertWindow(page) && !page.after) v.timeline.prepended(page.items);
+          } catch (e) {
+            if (!/unknown|unsupported/i.test(message(e))) throw e;
+          }
+        }
         while (this.bringing === id && !v.store.get(id) && v.store.hasOlder) {
           const d = await v.req("history", { before: v.store.items[0]?.id, limit: PAGE }, cx);
+          if (snapshot !== v.store.snapshots) return;
           const older = d?.items ?? [];
           v.timeline.prepended(older);
           v.store.prepend(older, d?.hasOlder);
@@ -404,7 +430,7 @@ export class FindBar {
         this.paging = false;
       }
       const want = this.bringing;
-      if (want !== id && want) this.bring(want, cx);
+      if (want !== id && want) this.bring(want, cx, this.destination.frac, this.destination.occurrence);
       else if (v.store.get(id)) this.reveal(id, frac(), occurrence, cx);
       v.debug.mark();
       cx.notify();
@@ -486,7 +512,7 @@ export class FindBar {
     cx.spawn(async (cx) => {
       await cx.sleep(REFRESH);
       this.refreshing = false;
-      if (this.open && this.searched === this.trimmed() && !this.paging && this.status !== "loading") this.search(cx);
+      if (this.open && this.searched === this.trimmed() && !this.paging && this.status !== "loading" && this.status !== "counting") this.search(cx);
     });
   }
 
@@ -513,9 +539,10 @@ export class FindBar {
       const top = (bounds.y - (this.view.selection.root?.y ?? 0)) / scale;
       const height = bounds.height / scale;
       const bottom = timeline.viewH - timeline.pad - 8;
-      if (bottom <= 8) return;
+      const inset = this.open ? 56 : 8;
+      if (bottom <= inset) return;
       this.pendingReveal = null;
-      const dy = top < 8 || height > bottom - 8 ? 8 - top : Math.min(0, bottom - top - height);
+      const dy = top < inset || height > bottom - inset ? inset - top : Math.min(0, bottom - top - height);
       timeline.scrollBy(dy);
       cx.notify();
     };
@@ -530,6 +557,7 @@ export class FindBar {
   }
 
   label() {
+    if (this.status === "counting") return "1/…";
     if (this.status === "loading") return "Searching…";
     if (this.status === "error") return "Search failed";
     if (!this.trimmed()) return "";
@@ -542,7 +570,7 @@ export class FindBar {
     if (!this.open) return null;
     const total = this.result?.total ?? 0;
     const none = Boolean(this.trimmed()) && !this.status && total === 0;
-    const navOff = total === 0 || this.status === "loading";
+    const navOff = total === 0 || this.status === "loading" || this.status === "counting";
     const btn = (id, ic, tip, off, fn) => h_flex().id(id).size(22).flex_none().items_center().justify_center().rounded(6)
       .text_color(t.dim).tooltip(tip)
       .when(!off, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { cx.stop_propagation(); fn(cx); }))
@@ -552,7 +580,7 @@ export class FindBar {
     for (const a of ACTIONS) field = field.on_action(a, (_e, cx) => this.action(a, cx));
     field = field.child(Input.new(this.input).h(28).px(4).text_size(13).bg(alpha(t.background, 0)).border_0());
     return h_flex().id("find-bar").opacity(this.entering ? 0 : 1)
-      .transition("opacity", { duration: 150, easing: "ease-out" }).w(width).h(36).pl(8).pr(4).gap(2).items_center()
+      .transition("opacity", { duration: this.view.appearance?.motion === false ? 0 : 150, easing: "ease-out" }).w(width).h(36).pl(8).pr(4).gap(2).items_center()
       .rounded(10).border_1().border_color(t.input).bg(t.popover).shadow_md().text_color(t.foreground)
       .child(field)
       .child(div().id("find-count").min_w(40).text_center()

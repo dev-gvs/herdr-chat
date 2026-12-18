@@ -261,10 +261,21 @@ export function queueChips(v, s, t, c) {
         });
         return thumb ?? fileChip(key + "-file-" + j, name, t);
       });
-      const action = (op, tip, glyph, title = "") => h_flex().id(key + "-" + op).h(20).px(4).rounded(5).gap(4)
+      const action = (op, tip, glyph, title = "") => {
+        const control = key + "-" + op;
+        c.queueOrder?.push(control);
+        const focus = c.queueFocus?.get(control);
+        return h_flex().id(control)
+        .when(!!focus, el => el.track_focus(focus).tab_stop(true).focus(s => s.bg(t.hover).text_color(t.foreground))
+          .on_key_down((ev, cx) => {
+            if (!["enter", "space"].includes(ev.key)) return;
+            cx.stop_propagation();
+            if (!ev.is_held) v.queueRow(op, id, cx);
+          })).h(20).px(4).rounded(5).gap(4)
         .items_center().cursor_pointer().hover(st => st.bg(t.hover).text_color(t.foreground)).tooltip(tip)
         .on_click((_e, cx) => { cx.stop_propagation(); v.queueRow(op, id, cx); })
         .child(icon(glyph, 12)).when(Boolean(title), el => el.child(title));
+      };
       const bubble = v_flex().id(key + "-body").max_w(width).gap(8).rounded(16).border_1()
         .border_color(editing ? alpha(t.accent, 0.6) : alpha(t.muted, 0.4)).px(12).py(8)
         .text_size(14).line_height("20px").text_color(editing ? t.foreground : t.muted)
@@ -285,8 +296,8 @@ export function queueChips(v, s, t, c) {
         controls.child(div().px(4).text_color(t.foreground).child(v.editingQueued?.saving ? "Saving" : "Editing in the composer"))
           .child(action("cancel", "Cancel editing (Esc)", "x", "Cancel"));
       } else if (can) {
-        controls.child(h_flex().gap(2).items_center().opacity(v.queueHover === key || v.colW() < 480 ? 1 : 0)
-          .transition("opacity", { duration: 200, easing: "ease-out" })
+        controls.child(h_flex().gap(2).items_center().opacity(v.queueHover === key || v.colW() < 480 || [...(c.queueFocus ?? [])].some(([k, h]) => k.startsWith(key + "-") && h.is_focused()) ? 1 : 0)
+          .transition("opacity", { duration: c.appearance?.motion === false ? 0 : 200, easing: "ease-out" })
           .when(pos > 0, e => e.child(action("up", "Move up", "chevron-up")))
           .when(pos >= 0 && pos + 1 < q.heldIds.length, e => e.child(action("down", "Move down", "chevron-down")))
           .when(!fresh && (steer || s.capabilities?.steer !== false), e => e.child(steer
@@ -297,7 +308,7 @@ export function queueChips(v, s, t, c) {
       }
       return v_flex().id(key).flex_none().max_w(v.colW()).items_end().gap(4)
         .on_hover((on, cx) => { if (on || v.queueHover === key) { v.queueHover = on ? key : null; cx.notify(); } })
-        .child(bubble).child(controls.child(div().child(label)));
+        .child(bubble).child(controls.child(div().tooltip("Queued " + (i + 1) + " of " + rows.length + " · Not sent").child(label)));
     }))
     .when(rows.length > 3, e => e.child(div().id("queue-expand").pr(4).text_size(12).text_color(t.muted)
       .cursor_pointer().on_click((_e, cx) => { v.queueOpen = !v.queueOpen; cx.notify(); })

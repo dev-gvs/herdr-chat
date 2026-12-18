@@ -30,6 +30,7 @@ test("codex: a background terminal stays listed after the turn, shows its output
     assert.match((await c.req("background_output", { task: "77" })).text, /ready on :5173\nGET \//);
     await c.req("background_stop", { task: "77" });
     await c.waitFor((x) => x.state.background?.length === 0, 5000, "stopped");
+    assert.equal(c.items.find(i => i.taskResult)?.taskResult.status, "Stopped");
     assert.equal(h.requests("thread/backgroundTerminals/terminate").at(-1).params.processId, "77");
   } finally {
     await h.stop();

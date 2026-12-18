@@ -5,7 +5,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, ScrollHandle } from "gpui-base";
-import { alpha, icon } from "./util.js";
+import { glass, alpha, icon } from "./util.js";
 import { SPACE } from "./space.js";
 import { commandLine, toolIcon, toolTitle } from "./cards.js";
 import { diffView } from "./rich.js";
@@ -114,7 +114,7 @@ export class DialogCard {
     // own options.
     const [head, ...rest] = String(d.title ?? "").split("\n");
     const more = rest.join("\n").trim();
-    return v_flex().gap(8).p(12).rounded(10).border_1().border_color(t.blocked).bg(t.popover)
+    return v_flex().gap(8).p(12).rounded(10).border_1().border_color(t.blocked).bg(glass(t))
       .child(h_flex().gap(8).items_center()
         .child(icon("alert", 13).text_color(t.blocked))
         .child(div().flex_1().min_w(0).text_size(13).font_semibold().text_color(t.foreground).truncate().child(head))
@@ -130,7 +130,7 @@ export class DialogCard {
 
   frame(d, pending, t, answer, iconName, cancelLabel) {
     const left = d.timeoutAt ? Math.max(0, Math.round((d.timeoutAt - Date.now()) / 1000)) : null;
-    return v_flex().gap(SPACE.block).p(12).rounded(14).border_1().border_color(alpha(t.blocked, 0.7)).bg(t.popover).shadow_md()
+    return v_flex().gap(SPACE.block).p(12).rounded(14).border_1().border_color(alpha(t.blocked, 0.7)).bg(glass(t)).shadow_md()
       .child(h_flex().gap(8).items_center()
         .child(icon(iconName, 14).text_color(t.blocked))
         .child(div().flex_1().min_w(0).text_size(13).font_semibold().text_color(t.foreground).child(d.title || "The agent asks"))

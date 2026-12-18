@@ -15,6 +15,7 @@ export class ClaudeMcp implements McpSignIn {
   private emit: (ev: NormalizedEvent) => void;
   private log: (msg: string) => void;
   /** Failed servers already told, once per adapter: init comes with every turn. */
+  private issues = new Map<string, string>();
   private failedTold = new Set<string>();
   /** Servers whose card is up and not yet signed in. */
   private needed = new Set<string>();
@@ -31,6 +32,7 @@ export class ClaudeMcp implements McpSignIn {
   started(): void {
     this.stop();
     this.needed.clear();
+    this.issues.clear();
     void this.check(0);
   }
 
@@ -44,7 +46,7 @@ export class ClaudeMcp implements McpSignIn {
   private async check(tries: number): Promise<void> {
     const list = await this.status();
     if (!list) return;
-    this.onServers(list);
+    this.onServers(list, tries >= 15);
     if (tries < 15 && list.some((s) => s?.status === "pending")) this.settleTimer = setTimeout(() => void this.check(tries + 1), POLL_MS);
   }
 
@@ -62,12 +64,29 @@ export class ClaudeMcp implements McpSignIn {
   }
 
   /** init's `mcp_servers` (`source`) or mcp_status's `mcpServers` (`scope`). */
-  onServers(list: Rec[]): void {
+  async disable(server: string): Promise<void> {
+    if (!this.issues.has(server)) throw new Error("Server status changed");
+    try {
+      await this.live()({ subtype: "mcp_toggle", serverName: server, enabled: false }, 10_000);
+    } catch {
+      throw new Error("Claude could not disable this MCP server. Check its configuration.");
+    }
+    this.issues.delete(server);
+    this.emit({ type: "mcp_issue", server, status: "" });
+  }
+
+  onServers(list: Rec[], timedOut = false): void {
     const failed: Rec[] = [];
     for (const m of list) {
       if (typeof m?.name !== "string") continue;
       // Every claude.ai connector the person never connected reports needs-auth: those are claude.ai's to sign in.
       if (m.source === "claudeai" || m.scope === "claudeai") continue;
+      const status = m.status === "failed" ? "Failed to connect" : timedOut && m.status === "pending" ? "Still connecting after 30s" : "";
+      if ((this.issues.get(m.name) ?? "") !== status) {
+        if (status) this.issues.set(m.name, status);
+        else this.issues.delete(m.name);
+        this.emit({ type: "mcp_issue", server: m.name, status });
+      }
       if (m.status === "needs-auth") {
         if (this.needed.has(m.name)) continue;
         this.needed.add(m.name);

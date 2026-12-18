@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Popover, TextareaState, Textarea } from "gpui-base";
 import * as herdr from "herdr";
-import { alpha, icon, monoFont, uiScale } from "./util.js";
+import { glass, alpha, icon, monoFont, uiScale } from "./util.js";
 import { PLATFORM } from "./platform.js";
 import { blocking } from "./overlay.js";
 import { contextEntry, isContextToken, selectableTerminals, selectionText, terminalLabel } from "./context.js";
@@ -80,9 +80,9 @@ export class ChipPopover {
     return false;
   }
 
-  show(kind, token, bounds, cx, { align = "right" } = {}) {
+  show(kind, token, bounds, cx, { align = "right", source, rowY } = {}) {
     this.release();
-    this.open = { kind, token, bounds, align };
+    this.open = { kind, token, bounds, align, source, rowY };
     this.confirming = false;
     if (kind === "comment") {
       const saved = this.quotes.cited.get(token)?.comment ?? "";
@@ -165,7 +165,7 @@ export class ChipPopover {
     this.close(cx);
   }
 
-  view(t, root) {
+  view(t, root, timeline, overlay = 0) {
     const o = this.open;
     if (!o) return null;
     if (o.kind === "comment" && !this.quotes.cited.has(o.token)) return null;
@@ -179,9 +179,14 @@ export class ChipPopover {
       : (o.bounds ? (o.bounds.x + o.bounds.width - r.x) / k : (r.width || 640) / k) - width;
     const left = Math.max(MARGIN, Math.min(rawLeft, maxLeft));
     const height = (r.height || 480) / k;
-    const top = o.bounds ? (o.bounds.y - r.y) / k : height - 100;
-    const above = top >= Math.min(240, height / 2);
-    const edge = above ? height - top + GAP : top + (o.bounds?.height ?? 0) / k + GAP;
+    const y = timeline?.offsets?.get(o.source);
+    const offset = Number.isFinite(y) && Number.isFinite(o.rowY) ? y - timeline.top - o.rowY : 0;
+    const top = (o.bounds ? (o.bounds.y - r.y) / k : height - 100) + offset;
+    const bottom = top + (o.bounds?.height ?? 0) / k;
+    const limit = Math.max(96, height - (o.source ? overlay : 0));
+    const above = top >= Math.min(240, limit / 2) || top > limit - bottom;
+    const edge = Math.max(MARGIN, Math.min(height - 96 - MARGIN, above
+      ? height - Math.min(limit, top) + GAP : Math.max(0, bottom) + GAP));
     const card = o.kind === "comment" ? this.commentCard(t) : this.detailsCard(t);
     const backdrop = div().id("chip-popover-backdrop").absolute().top(0).left(0).size_full()
       .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.outside(cx); })
@@ -191,7 +196,7 @@ export class ChipPopover {
       .child(blocking(v_flex().id("chip-popup").absolute().left(left).w(width)
         .when(above, e => e.bottom(edge)).when(!above, e => e.top(edge))
         .max_h(Math.max(96, height - edge - MARGIN)).overflow_y_scroll()
-        .rounded(8).border_1().border_color(t.border).bg(t.popover).shadow_lg().child(card)));
+        .rounded(8).border_1().border_color(t.border).bg(glass(t)).shadow_lg().child(card)));
   }
 
   commentCard(t) {
@@ -249,7 +254,7 @@ export function contextCard(id, entry, t) {
     .bg(alpha(ink, 0.1)).text_color(ink).text_size(12.5).font_medium().hover((s) => s.bg(alpha(ink, 0.18)))
     .child(icon(iconOf(entry.kind), 12)).child(div().min_w(0).truncate().child(entry.label));
   return h_flex().child(Popover.new(id).anchor("bottom_left").trigger(chip)
-    .content(div().w(W_DETAILS).p(8).rounded(8).border_1().border_color(t.border).bg(t.popover).shadow_lg()
+    .content(div().w(W_DETAILS).p(8).rounded(8).border_1().border_color(t.border).bg(glass(t)).shadow_lg()
       .child(contextDetails(entry, t, id))));
 }
 
