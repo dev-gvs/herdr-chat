@@ -644,7 +644,7 @@ export function tool(it, c) {
       .when(Boolean(fileRest), (e) => e.child(div().flex_none().font_family(c.mono).text_size(uiSize(c, 12)).text_color(t.dim).child(fileRest)))
     : div().min_w(0).truncate().text_color(t.muted).tooltip(label).child(label);
   const app = d.server || d.app || program(d.command);
-  const site = c.siteIcons?.size && /https?:\/\/([\w.-]+)/i.exec(d.url || label)?.[1];
+  const site = /https?:\/\/([\w.-]+)/i.exec(d.url || label)?.[1];
   const domain = site?.toLowerCase() || (d.server && (d.server.includes(".") ? d.server : d.server + ".com"));
   const logo = c.desktopIcons?.get(app) || c.siteIcons?.get(domain);
   const favicon = logo && homeRel(logo, appHome());

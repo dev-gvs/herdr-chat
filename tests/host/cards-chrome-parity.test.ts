@@ -98,3 +98,13 @@ test("only finished empty answers need a placeholder", () => {
   assert.ok(render({ interrupted: true }).includes("Interrupted"));
   assert.ok(render({ stopReason: "aborted" }).includes("Stopped"));
 });
+
+test("tool rows render with an empty favicon cache and after it fills", () => {
+  const siteIcons = new Map<string, string>();
+  const c = { ...ctx(), siteIcons, desktopIcons: new Map() };
+  const entry = { id: "web", name: "fetch", title: "Fetch https://EXAMPLE.com", status: "done" };
+  assert.ok(find(tool(entry, c), "tool-web"));
+  assert.ok(find(tool({ ...entry, detail: { type: "generic", server: "github" } }, c), "tool-web"));
+  siteIcons.set("example.com", "/tmp/example.png");
+  assert.ok(find(tool(entry, c), "tool-web"));
+});
