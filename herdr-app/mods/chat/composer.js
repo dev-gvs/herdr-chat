@@ -597,9 +597,15 @@ export class Composer {
     const showSend = typed || busy || !working || c.editing || c.question;
     const showStop = working && !c.question && (!showSend || c.stopPhase || c.editing);
     const dark = settings()?.dark !== false;
-    const outline = (dark ? 0.05 : 0.08) + (this.focused ? 0.07 : 0) + (c.appearance?.contrast ? 0.12 : 0);
-    return v_flex().id("composer-card").w_full().rounded(16).border_1().border_color(shell ? alpha(t.ansi2, 0.5) : alpha(dark ? "#ffffff" : "#000000", outline)).bg(glass(t, (dark ? t.raised : t.surface) ?? t.surface)).shadow_sm()
-      // Any press on the card (its padding, the footer row) is a press on the field: only the text area itself took it.
+    const branded = dark && settings()?.theme === "t3-chat";
+    const outline = (dark ? 0.05 : 0.08) + (c.appearance?.contrast ? 0.12 : 0);
+    const border = branded ? "#241e28" : alpha(dark ? "#ffffff" : "#000000", outline);
+    return v_flex().id("composer-card").relative().w_full().rounded(16).border_1()
+      .border_color(shell ? alpha(t.ansi2, 0.5) : border)
+      .bg(glass(t, (dark ? t.raised : t.surface) ?? t.surface))
+      .when(!dark, e => e.shadow_xs())
+      .when(dark, e => e.child(div().absolute().inset_0().rounded(15).border_t_1()
+        .border_color(branded ? alpha("#432d48", 0.12) : alpha("#ffffff", 0.03))))
       .on_mouse_down("left", (_e, cx) => { this.ta.focus(); cx.timer.after(0, () => this.ta.focus()); })
       .when(Boolean(block), el => el.child(h_flex().id("fence-language").mx(10).mt(8).px(8).py(4).gap(6).items_center().rounded(6)
         .bg(t.background).text_color(t.muted).text_size(12).cursor_pointer().tooltip("Change code language")

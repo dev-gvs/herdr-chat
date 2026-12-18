@@ -58,10 +58,21 @@ export function monoFont() {
 
 // "#rrggbb" + alpha (0..1) → "#rrggbbaa".
 // A color that already has an alpha keeps it, scaled.
+export function chatGrain(width, height) {
+  const size = settings()?.theme === "t3-chat" ? 128 : 256;
+  const tiles = [];
+  for (let y = 0; y < height; y += size) {
+    for (let x = 0; x < width; x += size) {
+      tiles.push(image(`mods/${MOD}/grain-${size}.svg`).absolute().left(x).top(y).size(size));
+    }
+  }
+  return div().absolute().inset_0().overflow_hidden().children(tiles);
+}
+
 export function glass(t, color = t.background, dropdown = false) {
   const dark = settings()?.dark !== false;
   return kit.Background?.glass?.(alpha(color, dropdown ? 0.836 : 0.8), dark ? 16 : 12,
-    dropdown ? 1 : dark ? 1.08 : 1.14, 0.035) ?? color;
+    dropdown ? 1 : dark ? 1.08 : 1.14, 0) ?? color;
 }
 
 export function alpha(color, a) {

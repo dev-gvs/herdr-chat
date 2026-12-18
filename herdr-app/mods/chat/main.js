@@ -85,7 +85,7 @@ import { saveDraft, restoreDraft, blocked, edges, navigate, pasteToComposer } fr
 import { blocking, solid, topFade, fileDragOverlay } from "./overlay.js";
 import { PlanCards } from "./plancard.js";
 import { McpCards } from "./mcpcard.js";
-import { MOD, PROVIDERS, PROVIDER_NAMES, alpha, baseName, count, hexId, homeRel, icon, message, monoFont, plural, providerIcon, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
+import { MOD, PROVIDERS, PROVIDER_NAMES, alpha, chatGrain, baseName, count, hexId, homeRel, icon, message, monoFont, plural, providerIcon, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
 
 const WIDTHS = { comfortable: 736, wide: 1152, full: Infinity };
 // The composer floats over the timeline (T3 Code's composer overlay): OVERLAY_TOP is the
@@ -4383,12 +4383,12 @@ export default class HerdrChat extends View {
         .child(div().font_medium().child(this.sendNotice.title))
         .when(Boolean(this.sendNotice.detail), b => b.child(div().text_color(t.muted).child(this.sendNotice.detail)))))
       .child(v_flex().relative().w_full().gap(8).pb(4)
-        .child(div().absolute().left(0).right(0).h(20).bottom(0).bg(t.background))
+        .when(!empty && !this.timeline.atEnd, e => e.child(div().absolute().left(0).right(0).h(20).bottom(0).bg(t.background)))
         .when(Boolean(stashTab), el => el.child(h_flex().justify_end().pr(14).mb(-9).child(stashTab)))
         .when(!this.dialog?.form || this.dialog.form.collapsed, el => el.child(composer))
         .children([solid(widgetTray(this, below, t), 10, t)].filter(Boolean))
         // A flash message and the branch, under the card.
-        .child(h_flex().h(16).mt(-4).px(6).gap(10).items_center().rounded(6).when(Boolean(hintText) || Boolean(s.git?.name) || !this.sub, (e) => e.bg(t.background))
+        .child(h_flex().h(16).mt(-4).px(6).gap(10).items_center().rounded(6)
           .child(empty && !hintText ? folderChip(this, t) : div().flex_1().min_w(0).text_size(11).truncate().text_color(this.flashText ? t.blocked : t.dim).child(hintText ?? ""))
           .when(Boolean(this.sideOf && Number.isInteger(props()?.base)), e => e.child(h_flex().id("branch-return").gap(4).items_center()
             .text_size(11.5).text_color(t.muted).cursor_pointer().hover(s => s.text_color(t.foreground))
@@ -4414,6 +4414,7 @@ export default class HerdrChat extends View {
       .on_drop((e, cx) => { if (!this.modalOpen()) this.drop(e.paths ?? [], cx); else this.setFileDrag(false, cx); })
       .on_mouse_move(pointer)
       .on_mouse_up("left", pointer)
+      .child(chatGrain(this.widthPt / uiScale(), this.heightPt / uiScale()))
       .children(this.sub ? [this.subBar(t)] : []);
     if (typeof root.on_file_drag === "function") root = root.on_file_drag((e, cx) => this.setFileDrag(e.active, cx));
     for (const a of Object.keys(SHORTCUTS)) root = root.on_action(actionName(a), (_e, cx) => this.shortcut(a, cx));
