@@ -68,6 +68,11 @@ export function withDocuments(text: string, paths: string[], documents: boolean)
   const blocks: DocumentBlock[] = [];
   const lines: string[] = [];
   for (const p of paths) {
+    if (!isPdfPath(p)) {
+      if (!statSync(p).isFile()) throw new Error("Missing attachment: " + p);
+      lines.push(attachedFileLine(displayName(p), p));
+      continue;
+    }
     const bytes = readPdf(p);
     const name = displayName(p);
     lines.push(attachedFileLine(name, p));

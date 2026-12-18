@@ -49,7 +49,7 @@ import { isAgentSwitch, switchLabel } from "./switchrow.js";
 import { space } from "./space.js";
 import { branchChip, emptyState, folderChip, footerControls, planStrip, queueChips, queueLabels, recentSessions, widgetTray } from "./chrome.js";
 import { openFile } from "./files.js";
-import { isPdf, openWithSystem, pickFiles } from "./attach.js";
+import { openWithSystem, pickFiles } from "./attach.js";
 import { TurnDiff } from "./turndiff.js";
 import { Composer, promptLengthMessage, rank, stopButton, richText, setRichText } from "./composer.js";
 import { Picker, menuView, slashItems, wheel as wheelMenu } from "./menus.js";
@@ -65,7 +65,8 @@ import { syncShine } from "./shine.js";
 import { CodeView, owners } from "./codeview.js";
 import { Viewer, readSvgSize } from "./viewer.js";
 import { blockImages, gallery, mediaSource } from "./mdimages.js";
-import { MediaMenu } from "./mediamenu.js";
+import { reducedMotion } from "./platform.js";
+import { MediaMenu, saveAttachment } from "./mediamenu.js";
 import { FileLinkMenu } from "./linkmenu.js";
 import { isExternalUrl, parseFileTarget } from "./mdlinks.js";
 import { TermBar } from "./termbar.js";
@@ -99,9 +100,6 @@ let VIEWS = 0;
 
 // Draft excerpts must not persist in Herdr's shared settings.
 const inbox = () => globalThis[Symbol.for("herdr-chat.inbox")] ??= new Map();
-
-const IMAGE = /\.(png|jpe?g|jfif|gif|webp)$/i;
-
 
 export default class HerdrChat extends View {
   init(_props, cx) {
@@ -162,6 +160,7 @@ export default class HerdrChat extends View {
     this.modalFocus = cx.focus_handle();
     this.questionFocus = cx.focus_handle();
     this.workFocus = new Map();
+    this.desktopIcons = new Map();
     this.workOrder = [];
     this.full = new Map();
     this.typingUntil = 0;
@@ -205,6 +204,13 @@ export default class HerdrChat extends View {
     this.homeDir = home();
     this.prefs = loadPrefs();
     this.appearance = loadAppearance(this.chat);
+    cx.spawn(async cx => {
+      this.systemReduced = await reducedMotion();
+      if (this.systemReduced && this.appearance.motion == null) {
+        this.appearance = { ...this.appearance, motion: false };
+        cx.notify();
+      }
+    });
     this.contentWidth = localStorage.getItem("herdr-chat:width") ?? "comfortable";
     this.openAtLastUserMessage = localStorage.getItem("herdr-chat:openAtLastUser") === "true";
     this.visibility = localStorage.getItem("herdr-chat.visibility") ?? "showAll";
@@ -969,9 +975,28 @@ export default class HerdrChat extends View {
 
   // Finished code blocks become retained views (codeview.js): made here, in
   // the record handler (never in render), updated when their props change.
+  syncIcons(items, cx) {
+    const names = new Set();
+    for (const it of items) {
+      const name = it.detail?.server || it.detail?.app || it.detail?.command?.trim().split(/\s+/)[0]?.split("/").pop();
+      if (name && /^[a-z0-9][a-z0-9_.-]{0,79}$/i.test(name) && !this.desktopIcons.has(name)) names.add(name);
+      if (names.size === 48) break;
+    }
+    if (!names.size) return;
+    for (const name of names) this.desktopIcons.set(name, null);
+    cx.spawn(async cx => {
+      try {
+        const { paths } = await this.req("desktop_icons", { names: [...names] }, cx);
+        for (const [name, path] of Object.entries(paths)) this.desktopIcons.set(name, path);
+        if (Object.keys(paths).length) cx.notify();
+      } catch { /* Older hosts have semantic icons only. */ }
+    });
+  }
+
   syncCode(cx) {
     const seen = new Set();
     const items = this.store.items;
+    this.syncIcons(items.slice(-400), cx);
     this.siteIcons = new Map();
     for (let i = Math.max(0, items.length - 400); i < items.length; i++) {
       const it = items[i];
@@ -1059,6 +1084,7 @@ export default class HerdrChat extends View {
       this.announcer.seed(this.sessionKey(), this.store.items, this.store.state);
     } else if (rec.t === "patch") {
       const fresh = [];
+      this.syncIcons(rec.upsert ?? [], cx);
       if (this.appearance?.motion !== false) for (const it of rec.upsert ?? []) {
         if (!it.streaming || !it.blocks) continue;
         const prev = this.store.get(it.id);
@@ -1394,10 +1420,11 @@ export default class HerdrChat extends View {
       return;
     }
     if (name === "font") {
-      const value = changeAppearance(this.appearance, rest);
+      const value = changeAppearance(loadAppearance(this.chat), rest);
       if (!value) return this.flash("Use /font prose|composer|code 10–22 [family], ui 10–16 [family], contrast on|off, motion on|off, diff default|blue-orange or reset", cx);
       localStorage.setItem(appearanceKey(this.chat), JSON.stringify(value));
-      this.appearance = value;
+      this.appearance = this.systemReduced && value.motion == null ? { ...value, motion: false } : value;
+      this.timeline.reducedMotion = this.appearance.motion === false;
       this.timeline.heights.clear();
       this.syncCode(cx);
       return this.flash("Chat appearance updated", cx);
@@ -1490,9 +1517,15 @@ export default class HerdrChat extends View {
 
   drop(paths, cx, folder = false) {
     this.fileDragActive = false;
+    const form = this.dialog?.form;
+    if (form && !form.collapsed && this.visibleDialog()?.method === "questions") {
+      const q = form.questions[form.cur.q];
+      if (!q?.allowOther) return this.flash("Choose an option for this question", cx);
+      return form.addFiles(q, paths, cx);
+    }
     let text = this.composer.value;
     for (const p of paths) {
-      if (!folder && (IMAGE.test(p) || isPdf(p))) {
+      if (!folder) {
         this.attachImage(this.composer.addChip(p, { pending: true }), cx);
         continue;
       }
@@ -1539,12 +1572,20 @@ export default class HerdrChat extends View {
     this.debug.mark();
     cx.notify();
     try {
-      const { path, size, bytes } = await this.req(chip.pdf ? "attach_file" : "attach_image", { path: chip.path }, cx);
-      if (this.composer.chips.includes(chip)) Object.assign(chip, chip.pdf ? { path, bytes } : { path, size: size ?? null });
+      const { path, size, bytes, directory } = await this.req(chip.pdf ? "attach_file" : chip.file ? "stage_file" : "attach_image", { path: chip.path }, cx);
+      if (directory) {
+        const i = this.composer.chips.indexOf(chip);
+        if (i >= 0) {
+          this.composer.chips.splice(i, 1);
+          this.drop([chip.path], cx, true);
+        }
+        return;
+      }
+      if (this.composer.chips.includes(chip)) Object.assign(chip, chip.file ? { path, bytes } : { path, size: size ?? null });
       else this.req("detach_image", { path }).catch(() => {});
     } catch (e) {
       // Older hosts accept the original path at send time.
-      if (this.composer.chips.includes(chip) && !/^Unknown op/.test(message(e))) {
+      if (this.composer.chips.includes(chip) && (chip.file && !chip.pdf || !/^Unknown op/.test(message(e)))) {
         chip.error = message(e);
         this.flash(chip.error, cx);
       }
@@ -1602,13 +1643,12 @@ export default class HerdrChat extends View {
       const items = slashItems(list, w.query);
       const same = prev?.kind === "slash" && prev.query === w.query && prev.start === w.start;
       const sel = same ? Math.min(prev.sel, Math.max(0, items.length - 1)) : 0;
-      this.composer.menu = items.length ? { kind: "slash", query: w.query, items, sel, start: w.start, skillsOnly: Boolean(w.skillsOnly) } : null;
+      this.composer.menu = { kind: "slash", query: w.query, items, sel, start: w.start, skillsOnly: Boolean(w.skillsOnly) };
       return;
     }
     if (prev?.kind === "files" && prev.query === w.query && prev.start === w.start) return;
     const models = this.mentionModels(w.query);
-    const prevFiles = prev?.kind === "files" ? prev.items.filter((x) => typeof x === "string" || x?.type !== "model") : [];
-    const menu = { kind: "files", query: w.query, start: w.start, items: [...models, ...prevFiles], sel: 0, loading: true };
+    const menu = { kind: "files", query: w.query, start: w.start, items: [...models], sel: 0, loading: true };
     this.composer.menu = menu;
     const token = (this.filesToken = (this.filesToken ?? 0) + 1);
     if (!this.liveModels && this.conn.status === "connected" && this.agent) {
@@ -1634,12 +1674,12 @@ export default class HerdrChat extends View {
         const files = (d?.files ?? []).map((p) => (p.endsWith("/") ? { type: "dir", path: p } : p));
         menu.items = [...freshModels, ...files];
         menu.loading = false;
-        if (!menu.items.length) this.composer.menu = null;
+
       } catch {
         if (this.composer.menu === menu) {
           const freshModels = this.mentionModels(w.query);
           if (freshModels.length) { menu.items = freshModels; menu.loading = false; }
-          else this.composer.menu = null;
+          else { menu.items = []; menu.loading = false; menu.error = "Workspace search unavailable"; }
         }
       }
       this.debug.mark();
@@ -1788,7 +1828,19 @@ export default class HerdrChat extends View {
       case "effort":
         if (!this.hasThinking()) return this.flash(`${this.providerName()} has no thinking levels for this model`, cx);
         return toggle("model", () => this.openEffort(cx));
-      case "cycleEffort": return this.cycleEffort(cx);
+      case "copyThread": {
+        const ref = this.conn.hostTerminal()?.address ?? this.chat;
+        this.copy("thread", ref, cx);
+        return this.flash("Copied thread reference · " + ref, cx);
+      }
+      case "toggleRead": return this.fire("toggle_read", {}, cx, (r, cx) => this.flash(r.unread ? "Marked unread" : "Marked read", cx));
+      case "previousEffort":
+      case "cycleEffort": {
+        const held = this.effortKey;
+        this.effortKey = { action: a, at: Date.now() };
+        if (held?.action === a && Date.now() - held.at < 1000) return;
+        return this.cycleEffort(cx, a === "previousEffort" ? -1 : 1);
+      }
       case "mode": return toggle("permission", () => this.openModePicker(cx));
       case "cycleMode": return this.cycleMode(cx);
       case "stop":
@@ -1842,12 +1894,12 @@ export default class HerdrChat extends View {
     this.fire("set_permission_mode", { mode: next.id }, cx);
   }
 
-  // The next thinking level (effort) the current model allows, wrapping around.
-  cycleEffort(cx) {
+  cycleEffort(cx, direction = 1) {
     if (!this.hasThinking()) return this.flash(`${this.providerName()} has no thinking levels for this model`, cx);
     const levels = this.thinkingLevels();
     if (!levels.length) return this.flash(`${this.providerName()} has no thinking levels for this model`, cx);
-    const next = levels[(levels.indexOf(this.store.state.thinking) + 1) % levels.length]; // unknown or unset: the first
+    const current = levels.indexOf(this.store.state.thinking);
+    const next = levels[((current < 0 && direction < 0 ? 0 : current) + direction + levels.length) % levels.length];
     this.flash(`Thinking: ${next}`, cx);
     this.fire("set_thinking", { level: next }, cx);
   }
@@ -3990,10 +4042,23 @@ export default class HerdrChat extends View {
       openAgent: (id, cx) => { this.expanded.add("kids:" + id); this.find.bring(id, cx); },
       stopAgent: (id, cx) => this.bgWork.control("bg:stop:" + id, cx),
       background: this.store.state.background ?? [],
+      reviseCommand: (command, cx) => {
+        this.composer.focus();
+        this.composer.ta.replace(command);
+        cx.notify();
+      },
+      replyTitle: id => {
+        const items = this.store.items;
+        const titles = [];
+        for (let i = items.indexOf(this.store.get(id)) - 1; i >= 0 && items[i].kind !== "user"; i--) {
+          if (items[i].detail?.type === "agent") titles.unshift(items[i].detail.description || items[i].title);
+        }
+        return titles.filter(Boolean).join(", ");
+      },
       workFocus: this.workFocus, workOrder: [], workKey: (id, action, cx) => this.workKey(id, action, cx),
       t, width: this.width, appearance: this.appearance, mono: this.appearance?.code?.family ?? monoFont(), tasks: this.tasks, expanded: this.expanded, full: this.full, cwd: this.cwd, colW: this.colW(), viewH: this.timeline.viewH || 800, now: Date.now(),
       workScroll: this.workScroll, onGroupScroll: () => { this.saveReadingPosition(); this.debug.mark(); },
-      siteIcons: this.siteIcons, codeBg: t.background, line: alpha(t.border, 0.7), hover: this.hover, activity: this.activity(),
+      desktopIcons: this.desktopIcons, siteIcons: this.siteIcons, codeBg: t.background, line: alpha(t.border, 0.7), hover: this.hover, activity: this.activity(),
       codeView: (key) => this.codeViews.get(key)?.entity ?? null,
       toggle: (id, cx) => this.toggle(id, cx), more: (id, cx) => this.more(id, cx),
       userBodyH: (id) => this.userBodyHeights.get(id) ?? 0,
@@ -4010,6 +4075,12 @@ export default class HerdrChat extends View {
       openFile: (p, line, cx) => this.openFile(p, line, cx), openLink: (u, cx) => this.openLink(u, cx),
       openLinkMenu: (u, pos, cx, source) => this.openLinkMenu(u, pos, cx, source), openFileMenu: (id, e, info, cx) => this.openFileMenu(id, e, info, cx),
       editResend: (it, cx) => this.editResend(it, cx),
+      downloadAttachment: (file, cx) => cx.spawn(async cx => {
+        try {
+          const saved = await saveAttachment(file);
+          if (saved) this.flash("Saved " + saved.dest, cx);
+        } catch (e) { this.flash(message(e), cx); }
+      }),
       openAttachment: (p, cx) => this.openAttachment(p, cx), openTurnDiff: (ch, abs, cx) => this.openTurnDiff(ch, abs, cx),
       setHover: (id, on, cx) => this.setHover(id, on, cx), svgHover: this.svgHover ?? null,
       setSvgHover: (key, on, cx) => this.setSvgHover(key, on, cx), groupOpen: (id) => this.groups.get(id),
@@ -4137,6 +4208,7 @@ export default class HerdrChat extends View {
       const text = this.composer.message().replace(/\s+$/, "");
       this.promptTooLong = promptLengthMessage(text, this.quotes.wrap(text, this.composer));
     }
+    this.timeline.reducedMotion = this.appearance?.motion === false;
     const question = working && this.visibleDialog()?.method === "questions" && !this.dialog?.form?.collapsed;
     if (this.dialog?.form) this.composer.askCard = this.dialog.form.collapsed ? null : "questions";
     const abort = cx => this.abort(cx);
@@ -4145,7 +4217,11 @@ export default class HerdrChat extends View {
     const footer = shell ? h_flex().min_w(0).gap(2).items_center().child(shellChip(this, t)).child(footerControls(this, t, { width: this.colW() - 170 }))
       : footerControls(this, t, { width: this.colW() - 50 });
     const hintText = this.flashText?.text ?? null;
+    const stashTab = !question && this.stash?.badge(t, { tiny: this.colW() < 500 });
     const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, shell, question, abort,
+      chooseLanguage: (languages, current, apply, cx) => this.openPicker(new Picker("language", "Search languages",
+        languages.map(l => ({ label: l.label, value: l.id, detail: l.id, current: l.id === current })),
+        (it, cx) => { this.closePicker(cx); apply(it.value); }, { empty: "No languages found" }), cx),
       nav: () => blocked(this) ? [] : edges(this.composer.ta), navigate: (key, cx) => navigate(this, key, cx),
       retryAttachment: this.conn.status === "connected" ? (ch, cx) => this.retryAttachment(ch, cx) : null,
       compactTokens: shell ? null : this.compactTokens(), keepHistory: this.keepHistory, toggleCompact: cx => this.toggleCompact(cx),
@@ -4183,8 +4259,26 @@ export default class HerdrChat extends View {
               .child(forcing ? "Force stopping..." : "Force stop")))));
       })
       .children([this.childApprovals.view(t, c, { hideAttention: Boolean(this.visibleDialog()) })].filter(Boolean))
+      .when(this.picker?.kind === "mention" && Boolean(menu), e => e.child(menu))
       .when(Boolean(this.visibleDialog()), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), { offline: this.conn.status !== "connected",
         ...c, room: this.dialogRoom(), questionFocus: this.questionFocus,
+        pickAnswerFiles: (form, q, cx) => cx.spawn(async cx => {
+          try {
+            const paths = await pickFiles(this.cwd);
+            if (paths.length && this.dialog.form === form) form.addFiles(q, paths, cx);
+          } catch (e) { this.flash(message(e), cx); }
+        }),
+        mentionAnswer: (form, q, cx) => {
+          const refs = terminals().filter(x => x.state === "live" && x.labels?.["herdr-chat.chat"]);
+          this.openPicker(new Picker("mention", "Mention a thread", refs.map(x => ({
+            value: x.address, label: x.name || x.title || x.address, detail: x.labels["herdr-chat.chat"],
+          })), (it, cx) => {
+            this.closePicker(cx);
+            if (this.dialog.form !== form) return;
+            form.focusOther(q);
+            form.others.get(q.id).replace("@" + it.value + " ");
+          }), cx);
+        },
         focusAnswer: () => this.focusInput(),
         hideDialogMessage: Boolean(s.dialog?.method === "permission" && s.dialog.message?.trim() && this.store.items.some((it) => it.kind === "proposed_plan" && it.text?.trim() === s.dialog.message.trim())),
         stop: question ? stopButton(t, abort, this.colW() < 640 ? 32 : 28, this.stopPhase) : null,
@@ -4199,7 +4293,7 @@ export default class HerdrChat extends View {
       .children([this.quotes.banner(t, { go: (id, cx, text) => this.find.jump(id, cx, text), cancel: (cx) => { this.quotes.reply = null; this.debug.mark(); cx.notify(); } })].filter(Boolean))
       .when(Boolean(this.heldSend), e => {
         const pending = this.composer.chips.filter(ch => ch.pending);
-        const noun = pending.some(ch => ch.pdf) ? "attachment" : "image";
+        const noun = pending.some(ch => ch.file) ? "attachment" : "image";
         const title = pending.length === 1 ? `Sending once ${noun} is ready` : `Sending once ${pending.length} ${noun}s are ready`;
         const spinner = icon("loader-2", 14);
         return e.child(h_flex().id("held-send").items_center().rounded(10).p(10).gap(8).bg(t.raised).text_size(13)
@@ -4214,6 +4308,7 @@ export default class HerdrChat extends View {
         // Paint the page background from below the composer's top radius all the way to the pane's
         // bottom edge so scrolled timeline text never peeks under the context strip or bottom corners.
         .child(div().absolute().left(0).right(0).top(16).bottom(0).bg(t.background))
+        .when(Boolean(stashTab), el => el.child(h_flex().justify_end().pr(14).mb(-9).child(stashTab)))
         .when(!this.dialog?.form || this.dialog.form.collapsed, el => el.child(composer))
         .children([solid(widgetTray(this, below, t), 10, t)].filter(Boolean))
         // A flash message and the branch, under the card.
@@ -4237,6 +4332,7 @@ export default class HerdrChat extends View {
         if (Math.abs(sz.height - this.heightPt) > 0.5) { this.heightPt = sz.height; cx.notify(); }
         if (Math.abs(sz.width - this.widthPt) > 0.5) { this.widthPt = sz.width; this.sized(this.width); cx.notify(); }
       })
+      .on_key_up(() => { this.effortKey = null; })
       .on_key_down((e, cx) => pasteToComposer(this, e, cx))
       .on_drop((e, cx) => { if (!this.modalOpen()) this.drop(e.paths ?? [], cx); else this.setFileDrag(false, cx); })
       .on_mouse_move(pointer)
@@ -4268,6 +4364,8 @@ export default class HerdrChat extends View {
     });
     this.syncWorkFocus(c.workOrder, cx);
     syncShine(this, c.shineLabels, cx);
+    const sides = this.sub || this.timeline.atEnd ? [] : sideChatsOf(this.chat);
+    const sideWaiting = sides.length && terminals().some(term => term.status === "blocked" && sides.some(side => side.chat === term.labels?.["herdr-chat.chat"]));
     const waiting = (s.background?.filter(task => task.needsUserAction).length ?? 0) + c.approvals.length;
     if (this.timeline.atEnd || this.find.open) this.latestButton = null;
     else if (!this.latestButton) {
@@ -4293,7 +4391,8 @@ export default class HerdrChat extends View {
             .text_size(12).font_medium().text_color(t.foreground).cursor_pointer()
             .hover((x) => x.border_color(t.border)).on_click((_e, cx) => this.control("latest", cx))
             .child(icon("chevron-down", 14).text_color(t.muted)).child("Scroll to end")
-            .when(waiting > 0, x => x.child(div().text_color(t.blocked).child(`· ${waiting} waiting`)))
+            .when(Boolean(sideWaiting), x => x.child(div().text_color(t.blocked).child("· Side chat waiting")))
+            .when(waiting > 0, x => x.child(div().text_color(t.blocked).child(waiting === 1 ? "· Subagent waiting" : `· ${waiting} subagents waiting`)))
             .when(queued > 0, (x) => x.child(div().text_color(t.muted).child(`· ${queued} queued`))))))
         // The composer and what stacks on it float over the timeline's bottom, which scrolls on under them.
         .child(div().absolute().left(0).right(0).bottom(0).pt(OVERLAY_TOP).child(this.column(div().child(blocking(bottom, (e, cx) => this.wheelTimeline(e, cx))))))));

@@ -876,7 +876,7 @@ export class CodexAdapter implements ProviderAdapter {
         const qs: Rec[] = Array.isArray(p.questions) ? p.questions : [];
         const questions: Question[] = qs.map((q, i) => ({
           id: str(q.id) ?? `q${i}`, ...(str(q.header) ? { header: q.header } : {}), question: str(q.question) ?? "",
-          options: (Array.isArray(q.options) ? q.options : []).map((o: Rec) => ({ label: String(o?.label ?? ""), ...(str(o?.description) ? { description: o.description } : {}) })),
+          options: (Array.isArray(q.options) ? q.options : []).map((o: Rec) => ({ label: String(o?.label ?? ""), ...(str(o?.preview) ? { preview: o.preview } : {}), ...(str(o?.description) ? { description: o.description } : {}) })),
           multiSelect: false, allowOther: q.isOther === true || !Array.isArray(q.options) || !q.options.length,
         }));
         ask = { id: askId, kind: "questions", title: questions.length === 1 ? questions[0]!.header || "Codex has a question" : "Codex has some questions", questions };

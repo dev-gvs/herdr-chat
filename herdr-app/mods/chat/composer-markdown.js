@@ -402,3 +402,17 @@ export function toggleWrap(value, start, end, marker) {
   }
   return { start, end, replacement: `${marker}${sel}${marker}`, selStart: start + n, selEnd: end + n };
 }
+
+export function activeFence(value, cursor, tokens = []) {
+  const open = fenceAround(value, lineAt(value, cursor).start, tokens);
+  if (!open) return null;
+  const header = lineAt(value, open.start);
+  const start = open.start + header.text.indexOf(open.fence) + open.fence.length;
+  let at = header.end + 1;
+  while (at < value.length) {
+    const line = lineAt(value, at);
+    if (isClosingFence(line.text, open.fence)) break;
+    at = line.end + 1;
+  }
+  return { start, end: header.end, info: open.info, caret: Math.max(header.end + 1, at - 1) };
+}

@@ -1,6 +1,6 @@
 import { font } from "./appearance.js";
 import { settings } from "herdr";
-import { pasteLinks } from "./pastelinks.js";
+import { pasteMarkdown } from "./pastelinks.js";
 // The composer: a growing Textarea, its key bindings, the slash and @file
 // menus, image chips and prompt history. The view owns what Enter, Esc and
 // the menus do (main.js `actions`); this keeps the text state and the keys.
@@ -37,7 +37,7 @@ import { quoteChip } from "./quote.js";
 import { grouped } from "./changedtree.js";
 import { PLATFORM } from "./platform.js";
 import { navKeys } from "./composer-nav.js";
-import { codeIndentEdit, filterCodeLanguages, inCodeBlock, innerRange, isListLine, languageEdit, languageQueryAt, listIndent, listOutdent,
+import { codeIndentEdit, activeFence, filterCodeLanguages, inCodeBlock, innerRange, isListLine, languageEdit, languageQueryAt, listIndent, listOutdent,
   markdownSpans, newlineEdit, spanEndingAt, toggleWrap } from "./composer-markdown.js";
 
 const CONTEXTS = ["HerdrChatMenu", "HerdrChatEmpty", "HerdrChatComposer", "HerdrChatAsk", "HerdrChatQuestions"];
@@ -179,7 +179,7 @@ export class Composer {
   // field's change event follows), else what a paste of no text does (an image).
   pasteKey(cx) {
     const text = cx.read_from_clipboard();
-    if (text) this.ta.replace(pasteLinks(text, cx.read_clipboard_html?.()));
+    if (text) this.ta.replace(inCodeBlock(this.value, this.selection().start, this.tokenRanges()) ? text : pasteMarkdown(text, cx.read_clipboard_html?.()));
     else this.onPasteOther?.(cx);
   }
 
@@ -353,10 +353,10 @@ export class Composer {
 
   codeMenu() {
     const q = languageQueryAt(this.value, this.cursor, this.tokenRanges());
-    const items = q?.query ? filterCodeLanguages(q.query) : [];
-    if (!items.length) return null;
+    if (!q?.query) return null;
+    const items = filterCodeLanguages(q.query);
     const prev = this.menu?.kind === "code" && this.menu.query === q.query ? this.menu : null;
-    return { kind: "code", query: q.query, items, sel: prev ? Math.min(prev.sel, items.length - 1) : 0 };
+    return { kind: "code", query: q.query, items, sel: prev && items.length ? Math.min(prev.sel, items.length - 1) : 0 };
   }
 
   insertLanguage(item) {
@@ -432,7 +432,8 @@ export class Composer {
   // A PDF (attach.js) is a row of the file list: `bytes` its size when the host says.
   addChip(path, { pending = false, size = null, bytes = null } = {}) {
     const pdf = isPdf(path);
-    const chip = { path, size, label: pdf ? fileName(path) : baseName(path), pending, ...(pdf ? { pdf, bytes } : {}) };
+    const file = !/\.(png|jpe?g|jfif|gif|webp)$/i.test(path);
+    const chip = { path, size, file, label: file ? fileName(path) : baseName(path), pending, ...(file ? { pdf, bytes } : {}) };
     this.chips.push(chip);
     return chip;
   }
@@ -530,9 +531,9 @@ export class Composer {
   // footer row `c.footer` (model, thinking, context; statuses, ⋯) and the
   // send / stop button. `c` is the view's render context (cards.js).
   view(t, c) {
-    const files = this.chips.map((chip, i) => ({ chip, i })).filter((x) => x.chip.pdf);
+    const files = this.chips.map((chip, i) => ({ chip, i })).filter((x) => x.chip.file);
     const chips = this.chips.map((ch, i) => {
-      if (ch.pdf) return null;
+      if (ch.file) return null;
       const x = div().id(`chip-x-${i}`).cursor_pointer().rounded(4).hover((s) => s.text_color(t.foreground).bg(t.hover))
         .on_click((_e, cx) => { cx.stop_propagation(); this.removeChip(i); cx.notify(); }).child(icon("x", 11));
       const thumb = ch.pending || ch.error
@@ -549,6 +550,7 @@ export class Composer {
       }
       return fileChip(`chip-${i}`, ch.label, t).pr(6).bg(t.raised).child(x);
     }).filter(Boolean);
+    const block = this.focused && this.value.includes("\n") ? activeFence(this.value, this.selection().start, this.tokenRanges()) : null;
     const nav = c.nav?.() ?? [];
     let wrap = div().id("composer-box").w_full().min_w(0).key_context([this.context(), ...this.mdContext(), ...nav.map(k => `HerdrChatNav${k}`)].join(" "));
     for (const key of nav) wrap = wrap.on_action(`herdrchat_nav_${key}`, (_e, cx) => c.navigate(key, cx));
@@ -599,6 +601,17 @@ export class Composer {
     return v_flex().id("composer-card").w_full().rounded(16).border_1().border_color(shell ? alpha(t.ansi2, 0.5) : alpha(dark ? "#ffffff" : "#000000", outline)).bg(alpha((dark ? t.raised : t.surface) ?? t.surface, 0.97)).shadow_sm()
       // Any press on the card (its padding, the footer row) is a press on the field: only the text area itself took it.
       .on_mouse_down("left", (_e, cx) => { this.ta.focus(); cx.timer.after(0, () => this.ta.focus()); })
+      .when(Boolean(block), el => el.child(h_flex().id("fence-language").mx(10).mt(8).px(8).py(4).gap(6).items_center().rounded(6)
+        .bg(t.background).text_color(t.muted).text_size(12).cursor_pointer().tooltip("Change code language")
+        .on_click((_, cx) => {
+          cx.stop_propagation();
+          const source = this.value;
+          c.chooseLanguage(filterCodeLanguages(""), block.info, (id) => {
+            if (source !== this.value) return;
+            this.applyEdit({ start: block.start, end: block.end, replacement: id, cursorAfter: block.caret + id.length - (block.end - block.start) });
+            this.focus();
+          }, cx);
+        }).child(icon("code", 14)).child(block?.info || "Plain text").child(icon("chevron-down", 12))))
       .child(wrap)
       .when(files.length > 0, (e) => e.child(composerFileRows(files, t, { retry: c.retryAttachment, open: (p, cx) => c.openAttachment?.(p, cx), remove: (i, cx) => { this.removeChip(i); cx.notify(); } })))
       .when(chips.length > 0, (e) => e.child(h_flex().px(12).mb(12).gap(8).flex_wrap().children(chips)))

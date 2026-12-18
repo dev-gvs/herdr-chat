@@ -1,7 +1,7 @@
 // The composer's images (protocol.md "Attachments"): a pasted or dropped image
 // is a file of the chat's own, so the chat can show it before it's sent (the
 // app shows only files under its home). They live with the chat, not one host.
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, statSync, copyFileSync, constants, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { clipboardFile, clipboardImage, readImage } from "./clipboard.ts";
@@ -57,6 +57,52 @@ export class Attachments {
     return { path: out, name, bytes: bytes.length, pages: estimatePdfPages(bytes) };
   }
 
+  stage(path: string) {
+    if (isPdfPath(path)) return this.fromPdf(path);
+    const stat = statSync(path);
+    if (stat.isDirectory()) return { directory: true };
+    if (!stat.isFile() || /[\r\n]/.test(path)) throw new Error("Select a regular file");
+    if (stat.size > 256 * 1024 * 1024) throw new Error("Attachment exceeds 256 MiB");
+    const name = basename(path);
+    const out = this.newPath(name);
+    copyFileSync(path, out, constants.COPYFILE_EXCL);
+    chmodSync(out, 0o600);
+    return { path: out, name, bytes: stat.size };
+  }
+
+  stash(id: string, action: string, paths: string[]) {
+    if (!/^s-[a-z0-9]+-[a-z0-9]+$/.test(id)) throw new Error("Invalid stash ID");
+    const root = join(dirname(this.dir), ".stash", id);
+    if (action === "delete") {
+      rmSync(root, { recursive: true, force: true });
+      return {};
+    }
+    if (action !== "save" && action !== "restore") throw new Error("Invalid stash action");
+    const saving = action === "save";
+    const created: string[] = [];
+    try {
+      if (saving) mkdirSync(root, { recursive: true, mode: 0o700 });
+      const copies = paths.map((path, i) => {
+        const name = basename(path).replace(/^\d{10,}-[a-f0-9]{6}-/, "");
+        const out = saving ? join(root, i + "-" + shortened(basename(path))) : this.newPath(name.replace(/^\d+-\d{10,}-[a-f0-9]{6}-/, ""));
+        try {
+          if (!statSync(path).isFile()) throw new Error("Missing attachment");
+          copyFileSync(path, out, constants.COPYFILE_EXCL);
+          created.push(out);
+          chmodSync(out, 0o600);
+          return out;
+        } catch (error) {
+          if (saving || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          return null;
+        }
+      });
+      return { paths: copies };
+    } catch (error) {
+      for (const path of created) rmSync(path, { force: true });
+      throw error;
+    }
+  }
+
   /** A copy of an image file. Throws with a user-facing message. */
   fromFile(path: string): ImageFile {
     const { bytes } = readImage(path);
@@ -86,7 +132,7 @@ export class Attachments {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
     }
-    const closed = names.filter((c) => c !== basename(this.dir) && !open.has(c) && !live(c));
+    const closed = names.filter((c) => c !== ".stash" && c !== basename(this.dir) && !open.has(c) && !live(c));
     const removed = closed.filter((c) => this.closed.has(c));
     for (const c of removed) rmSync(join(root, c), { recursive: true, force: true });
     this.closed = new Set(closed.filter((c) => !removed.includes(c)));

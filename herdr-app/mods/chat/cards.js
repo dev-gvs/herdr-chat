@@ -239,7 +239,7 @@ function sentFiles(it, c, width) {
   const key = `user-files:${it.id}`;
   const { visible, label } = fileList(it.files, c.expanded.has(key));
   return v_flex().items_end().gap(4).max_w(width)
-    .child(userFileCards(visible, it.id, c.t, c.openAttachment).max_w(width).rounded(14).bg(c.t.raised))
+    .child(userFileCards(visible, it.id, c.t, c.openAttachment, c.downloadAttachment).max_w(width).rounded(14).bg(c.t.raised))
     .when(Boolean(label), (e) => e.child(div().id(key).cursor_pointer().px(8).py(4).rounded(6)
       .text_size(uiSize(c, 12)).text_color(c.t.muted).hover((s) => s.bg(c.t.hover))
       .on_click((_e, cx) => { cx.stop_propagation(); c.toggle(key, cx); }).child(label)));
@@ -348,10 +348,10 @@ const REPORT_LINES = 10;
 // then its text with each quote's card where its chip was.
 export function quotedBody(it, sent, marks, c, w = c.colW * 0.80 - 2 * SPACE.bubble.x) {
   const kids = [];
-  if (sent.reply) kids.push(quoteCard(`reply-card-${it.id}`, sent.reply, c.t, c.goTo, w));
+  if (sent.reply) kids.push(quoteCard(`reply-card-${it.id}`, sent.reply, c.t, c.goTo, w, c.replyTitle?.(sent.reply.messageId), c.appearance?.prose?.size));
   sent.parts.forEach((p, i) => {
     if (p.context) return kids.push(contextCard(`context-${it.id}-${i}`, p.context, c.t));
-    if (typeof p !== "string") return kids.push(quoteCard(`quote-card-${it.id}-${i}`, p.quote, c.t, c.goTo, w));
+    if (typeof p !== "string") return kids.push(quoteCard(`quote-card-${it.id}-${i}`, p.quote, c.t, c.goTo, w, "", c.appearance?.prose?.size));
     if (p.trim()) kids.push(proseBox(c).child(prose(`md-${it.id}-q${i}`, userWhitespace(p), null, null, null, marks, { t: c.t, surface: "user" })));
   });
   // Cards fill their width, so the bubble is as wide as a bubble gets.
@@ -416,7 +416,7 @@ const WORK_H = 24;
 const ROW_H = 28; // a standalone work row: 24 px plus 2 px above and below
 function workIcon(name, c, color) {
   return h_flex().size(24).flex_none().items_center().justify_center()
-    .child(icon(name, 16).text_color(color ?? c.t.dim).opacity(color ? 1 : 0.7));
+    .child(icon(name, uiSize(c, 16)).text_color(color ?? c.t.dim).opacity(color ? 1 : 0.7));
 }
 function shine(el, on, c, id, text) {
   if (!on || !text || !c.shineLabels || c.shineLabels.has(id)) return el;
@@ -431,7 +431,7 @@ function workButton(el, id, c) {
     .on_click((_e, cx) => { handle?.focus(); c.toggle(id, cx); });
   if (!handle) return el;
   el = el.track_focus(handle).tab_stop(true).key_context("HerdrChatWork")
-    .focus((s) => s.bg(c.t.hover));
+    .focus((s) => s.bg(c.t.hover).border_1().border_color(alpha(c.t.accent, 0.7)));
   for (const action of ["toggle", "leave", "prev", "next"]) {
     el = el.on_action(`herdrchat_work_${action}`, (_e, cx) => c.workKey(id, action, cx));
   }
@@ -592,7 +592,9 @@ export function toolIcon(d, name) {
   if (Object.hasOwn(TOOL_ICON, d?.type)) return TOOL_ICON[d.type];
   const key = String(d?.tool || name || d?.type || "").toLowerCase().replace(/[-_ ]/g, "");
   if (/pullrequest|gitreview|reviewpr|^pr$/.test(key)) return "git-pull-request";
-  if (/web|fetch/.test(key)) return "globe";
+  if (/screenshot|computeruse|desktop|openapp/.test(key)) return "panel";
+  if (/database|sql|server/.test(key)) return "cpu";
+  if (/browser|web|fetch/.test(key)) return "globe";
   if (/todo|plan/.test(key)) return "list-todo";
   if (/^ask|message/.test(key)) return "message-circle";
   if (/agent|task/.test(key)) return "bot";
@@ -600,7 +602,12 @@ export function toolIcon(d, name) {
   if (/grep|find|search|glob/.test(key)) return "search";
   if (/edit|write|patch/.test(key)) return "square-pen";
   if (/read|view|inspect/.test(key)) return "eye";
-  return "wrench";
+  if (/image|photo/.test(key)) return "image";
+  if (/gitbranch|checkout/.test(key)) return "git-branch";
+  if (/commit/.test(key)) return "git-commit";
+  if (/folder|directory/.test(key)) return "folder";
+  if (/permission|approval/.test(key)) return "shield";
+  return d?.server || /^mcp/.test(key) ? "plug" : "wrench";
 }
 
 export function tool(it, c) {
@@ -609,9 +616,8 @@ export function tool(it, c) {
   if (d.type === "agent") return agentCard(it, d, c);
   const added = d.added ?? null, removed = d.removed ?? null;
   const running = it.status === "running" || it.status === "pending";
-  const expandable = running || Boolean(oneLine(it.output) || it.outputTruncated || it.result || it.images?.length ||
+  const details = running || Boolean(oneLine(it.output) || it.outputTruncated || it.result || it.images?.length ||
     d.diffLines?.length || d.diff || d.command || d.bytes != null || !/^(?:\{\s*\}|\[\s*\]|null)?$/.test(oneLine(it.args)));
-  const open = expandable && c.expanded.has(it.id);
   const failed = it.status === "error";
   const program = (cmd) => (oneLine(cmd).split(" ").find((w) => w && !/^\w+=/.test(w)) ?? "").split("/").pop();
   const isFileTool = Boolean(VERB[d.type] && d.path);
@@ -620,6 +626,10 @@ export function tool(it, c) {
   const label = running && d.type === "bash" && program(d.command) ? `Running ${program(d.command)}`
     : d.type === "bash" ? oneLine(d.command ?? String(it.title ?? "").replace(/^\$\s*/, "")) || it.name
     : isFileTool ? `${VERB[d.type]} ${fileShown}${fileRest}` : oneLine(it.title) || it.name;
+  const clipped = !details && Array.from(label || "").length * uiSize(c, 7) > (c.colW ?? 640) - 74;
+  const expandable = details || clipped || failed;
+  const open = expandable && c.expanded.has(it.id);
+  const severe = failed && /rate limit|quota exceeded|unauthenticated|authentication required|account verification|usage limit/i.test(String(it.output || it.result || label));
   const qaPreview = !open ? questionAnswerPreview(it) : null;
   const titleEl = isFileTool
     ? h_flex().min_w(0).gap(4).items_center().text_color(failed ? t.ansi1 : t.muted)
@@ -633,23 +643,34 @@ export function tool(it, c) {
         .child(fileShown))
       .when(Boolean(fileRest), (e) => e.child(div().flex_none().font_family(c.mono).text_size(uiSize(c, 12)).text_color(t.dim).child(fileRest)))
     : div().min_w(0).truncate().text_color(t.muted).tooltip(label).child(label);
-  const site = !failed && c.siteIcons?.size && /https?:\/\/([\w.-]+)/i.exec(d.url || label)?.[1];
-  const favicon = site && homeRel(c.siteIcons.get(site.toLowerCase()), appHome());
+  const app = d.server || d.app || program(d.command);
+  const site = c.siteIcons?.size && /https?:\/\/([\w.-]+)/i.exec(d.url || label)?.[1];
+  const domain = site?.toLowerCase() || (d.server && (d.server.includes(".") ? d.server : d.server + ".com"));
+  const logo = c.desktopIcons?.get(app) || c.siteIcons?.get(domain);
+  const favicon = logo && homeRel(logo, appHome());
   const head = h_flex().id(`tool-${it.id}`).min_h(ROW_H).gap(6).items_center().text_size(uiSize(c, 14))
     .when(expandable, e => workButton(e.cursor_pointer(), it.id, c))
     .when(!expandable, e => e.on_hover((h, cx) => c.setHover(`w:${it.id}`, h, cx)))
     .when(Boolean(d.path && c.openFileMenu), (e) => e.on_mouse_down("right", (ev, cx) => c.openFileMenu(`tool-${it.id}`, ev, { path: d.path, line: lineOf(d) }, cx)))
-    .child(favicon ? h_flex().size(24).flex_none().items_center().justify_center().child(image(favicon).size(16).rounded(2)) : workIcon(toolIcon(d, it.name), c, failed ? alpha(t.ansi1, 0.4) : it.status === "declined" ? alpha(t.blocked, 0.7) : null))
+    .child(severe ? workIcon("alert", c, t.ansi1) : favicon ? h_flex().size(24).flex_none().items_center().justify_center().child(image(favicon).size(uiSize(c, 16)).rounded(2)).when(failed, e => e.child(icon("x", 9).text_color(t.ansi1))) : workIcon(toolIcon(d, it.name), c, failed ? alpha(t.ansi1, 0.4) : it.status === "declined" ? alpha(t.blocked, 0.7) : null))
     .child(shine(titleEl, running && !isFileTool, c, it.id, label))
     .when(Boolean(qaPreview), (e) => e.child(div().min_w(0).truncate().text_size(uiSize(c, 12.5)).text_color(t.foreground).child(`· ${qaPreview}`)))
-    .when(d.type === "edit" && (added != null || removed != null), (e) => e.child(h_flex().flex_none().gap(6).font_family(c.mono).text_size(uiSize(c, 12))
+    .when((open || !details) && d.type === "edit" && (added != null || removed != null), (e) => e.child(h_flex().flex_none().gap(6).font_family(c.mono).text_size(uiSize(c, 12))
       .child(tabular(div()).text_color(t.diffAdd ?? t.ansi2).child(`+${compactCount(added ?? 0)}`)).child(tabular(div()).text_color(t.diffDelete ?? t.ansi1).child(`-${compactCount(removed ?? 0)}`))))
     .when(d.type === "bash" && d.exitCode != null && d.exitCode !== 0, (e) => e.child(div().flex_none().text_size(uiSize(c, 12)).text_color(t.ansi1).child(`exit ${d.exitCode}`)))
     .when(it.status === "declined", (e) => e.child(div().flex_none().text_size(uiSize(c, 12)).text_color(t.blocked).child("Declined")))
     .child(workTail(it.id, it.ts, c, expandable ? open : null));
-  const body = open ? toolBodyView(it.result && !it.output ? { ...it, output: String(it.result) } : it, d, c, lineOf) : null;
+  const body = open && !details ? div().text_size(uiSize(c, 14)).text_color(t.muted).child(label) : open ? toolBodyView(it.result && !it.output ? { ...it, output: String(it.result) } : it, d, c, lineOf) : null;
   return v_flex()
-    .child(head).children(body ? [div().ml(30).mt(2).mb(6).child(body)] : [])
+    .child(head)
+    .when(open && failed, el => el.child(h_flex().ml(30).gap(8).items_center().text_size(uiSize(c, 12))
+      .child(div().text_color(severe ? t.ansi1 : t.muted).child(severe ? "Check usage limits or account access" : "Tool failed"))
+      .child(div().id("copy-failure-" + it.id).cursor_pointer().text_color(t.accent)
+        .on_click((_, cx) => c.copy("failure-" + it.id, String(it.output || it.result || label), cx))
+        .child(c.copied?.("failure-" + it.id) ? "Copied" : "Copy error"))
+      .when(Boolean(d.command), e => e.child(div().id("revise-command-" + it.id).cursor_pointer().text_color(t.accent)
+        .on_click((_, cx) => c.reviseCommand(d.command, cx)).child("Edit command")))))
+    .children(body ? [div().ml(30).mt(2).mb(6).child(body)] : [])
     .children(it.images?.length ? [div().ml(30).pb(6).child(images(it.images, it.imageSizes, it.id, c))] : []);
 }
 
@@ -784,7 +805,8 @@ function agentCard(it, d, c) {
     body = v_flex().ml(12).border_l_1().border_color(c.line).pl(12).py(4).gap(4).children(live.map((k) => liveRow(k, c)));
   }
   return v_flex()
-    .child(head).children(body ? [body] : []);
+    .child(head)
+    .children(body ? [body] : []);
 }
 
 function liveRow(k, c) {

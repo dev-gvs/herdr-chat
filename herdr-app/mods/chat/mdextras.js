@@ -106,6 +106,7 @@ const disclosures = new Map();
 
 export function extraView(key, b, c, marks, render, { div, h_flex, v_flex, alpha, icon }) {
   const t = c.t;
+  const scale = (c.appearance?.prose?.size ?? 14) / 14;
   const ink = alpha(t.foreground, 0.9);
   const line = alpha(t.border, 0.6);
   if (b.kind === "alert") {
@@ -115,16 +116,16 @@ export function extraView(key, b, c, marks, render, { div, h_flex, v_flex, alpha
     const color = (isLight ? light : dark) ?? t.accent;
     return v_flex().min_w(0).my(4).border_l_2().border_color(border ? alpha(border, .7) : color)
       .pl(12).gap(6).text_color(ink)
-      .child(h_flex().items_center().gap(6).font_medium().text_color(color).child(icon(name, 14).text_color(color))
+      .child(h_flex().items_center().gap(6).font_medium().text_color(color).child(icon(name, 14 * scale).text_color(color))
         .child(b.title ?? b.alertKind[0].toUpperCase() + b.alertKind.slice(1)))
       .when(!!b.body, el => el.child(render("body", b.body)));
   }
   if (b.kind === "footnotes") {
-    return v_flex().min_w(0).mt(20).pt(12).border_t_1().border_color(line).gap(6).text_size(12).text_color(t.muted)
+    return v_flex().min_w(0).mt(20).pt(12).border_t_1().border_color(line).gap(6).text_size(12 * scale).text_color(t.muted)
       .children(b.items.map(({ label, body }, i) => h_flex().items_start().gap(6)
-        .child(div().min_w(16).text_center().text_size(11).font_semibold().child(render("label-" + i, label)))
+        .child(div().min_w(16).text_center().text_size(11 * scale).font_semibold().child(render("label-" + i, label)))
         .child(div().min_w(0).flex_1().child(render("note-" + i, body)))
-        .child(div().id(key + "-back-" + i).min_w(16).text_center().rounded(4).text_size(11).font_semibold().text_color(t.accent).hover(s => s.bg(t.hover))
+        .child(div().id(key + "-back-" + i).min_w(16).text_center().rounded(4).text_size(11 * scale).font_semibold().text_color(t.accent).hover(s => s.bg(t.hover))
           .when(c.noteRefs?.has(b.items[i].id), e => e.cursor_pointer().tooltip("Back to reference")
             .on_click((_, cx) => c.jumpNote(c.noteRefs.get(b.items[i].id), cx))).child("↩"))));
   }
@@ -143,7 +144,7 @@ export function extraView(key, b, c, marks, render, { div, h_flex, v_flex, alpha
   if (c.noteTarget && b.body.includes("[^" + c.noteTarget + "]")) open = true;
   return v_flex().min_w(0).my(8).border_t_1().border_b_1().border_color(line)
     .child(h_flex().id("details-" + key).w_full().py(8).gap(8).items_center().cursor_pointer()
-      .text_size(14).font_medium().text_color(t.foreground)
+      .text_size(14 * scale).font_medium().text_color(t.foreground)
       .on_click((_e, cx) => { disclosures.set(id, !open); cx.notify(); })
       .child(icon(open ? "chevron-down" : "chevron-right", 16).text_color(t.muted))
       .child(div().flex_1().min_w(0).child(summary)))

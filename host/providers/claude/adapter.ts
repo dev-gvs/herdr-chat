@@ -566,7 +566,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (name === "AskUserQuestion" && Array.isArray(input.questions)) {
       const questions = input.questions.map((q: Rec, i: number) => ({
         id: `q${i}`, ...(typeof q.header === "string" ? { header: q.header } : {}), question: String(q.question ?? ""),
-        options: Array.isArray(q.options) ? q.options.map((o: Rec) => questionOption(String(o.label ?? ""), o.description)) : [],
+        options: Array.isArray(q.options) ? q.options.map((o: Rec) => questionOption(String(o.label ?? ""), o.description, o.preview)) : [],
         multiSelect: q.multiSelect === true, allowOther: true,
       }));
       this.asks.set(id, { requestId: id, kind: "questions", request: r });
@@ -920,9 +920,10 @@ function restoresCost(version: string): boolean {
   return a !== 2 ? a > 2 : b !== 1 ? b > 1 : c >= 280;
 }
 
-function questionOption(label: string, description: unknown): Question["options"][number] {
+function questionOption(label: string, description: unknown, preview?: unknown): Question["options"][number] {
   return {
     label,
+    ...(typeof preview === "string" && preview ? { preview } : {}),
     ...(typeof description === "string" && description !== label ? { description } : {}),
     ...(/\(recommended\)\s*$/i.test(label) ? { recommended: true } : {}),
   };

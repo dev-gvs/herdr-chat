@@ -118,6 +118,13 @@ export class Timeline {
     this.want = this.turnAnchor = this.anchor = null;
     this.extraPad = 0;
     this.sticky = false;
+    if (this.reducedMotion) {
+      this.motion = null;
+      this.top = to;
+      if (follow) this.toBottom();
+      cx.notify();
+      return;
+    }
     cx.spawn(async ctx => {
       const start = Date.now();
       while (this.motion === motion) {

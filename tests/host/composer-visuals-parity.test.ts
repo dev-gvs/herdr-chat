@@ -121,3 +121,27 @@ test("HTML paste restores matching links without changing spacing, code or misma
   for (const source of ['<a href="javascript:foo">Guide</a>', '<pre><a href="https://a.test">Guide</a></pre>', null])
     assert.equal(pasteLinks("Guide", source), "Guide");
 });
+
+test("paste lists, quotes and code only for matching clipboard fragments", async () => {
+  const { pasteMarkdown } = await import("../../herdr-app/mods/chat/pastelinks.js");
+  assert.equal(pasteMarkdown("• first\n• next", "<ul><li><b>first</b><ol start='3'><li>next</li></ol></li></ul>"), "- **first**\n    3. next");
+  assert.equal(pasteMarkdown("word", "<blockquote><em>word</em></blockquote>"), "> *word*");
+  assert.equal(pasteMarkdown("hello", "<b>different</b>"), "hello");
+  assert.equal(pasteMarkdown("hello", "<b hidden>hello</b>"), "hello");
+  assert.equal(pasteMarkdown("hello", "<code>hello</code>"), "`hello`");
+});
+
+test("active fence language change preserves code and focuses its end", async () => {
+  const { activeFence } = await import("../../herdr-app/mods/chat/composer-markdown.js");
+  const draft = "before\n~~~ts\nconst n = 0;\n~~~\nafter";
+  const block = activeFence(draft, draft.indexOf("const"))!;
+  assert.equal(draft.slice(block.start, block.end), "ts");
+  assert.equal(block.caret, draft.indexOf(";") + 1);
+  assert.equal(activeFence(draft, draft.length), null);
+});
+
+test("stash snippets preserve emoji sequences at the boundary", async () => {
+  const { snippet } = await import("../../herdr-app/mods/chat/stash.js");
+  const line = "a".repeat(89) + "👩‍💻";
+  assert.equal(snippet({ text: line + "b" }), line + "…");
+});

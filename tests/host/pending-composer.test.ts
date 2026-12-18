@@ -92,3 +92,26 @@ test("Claude retries initialization, then omits user MCP servers only for the fi
     rmSync(dir, { force: true, recursive: true });
   }
 });
+
+test("question references stay with their own answer and clear on single-choice selection", () => {
+  const questions = ["a", "b"].map(id => ({ id, options: [{ label: "yes" }], allowOther: false }));
+  const form = new QuestionsForm(questions, { onChange() {}, focusComposer() {}, scroll: null });
+  for (const q of questions) form.others.set(q.id, { value: () => "", set_value() {} });
+  form.addFiles(questions[0], ["/tmp/example file.pdf"], { notify() {} });
+  form.setOrToggle(questions[1], 0);
+  assert.deepEqual(form.answers(), { a: '@"/tmp/example file.pdf"', b: "yes" });
+  form.setOrToggle(questions[0], 0);
+  assert.deepEqual(form.answers(), { a: "yes", b: "yes" });
+});
+
+test("previous and next effort wrap at both ends", () => {
+  const changes: string[] = [];
+  const view = Object.assign(Object.create(Chat.prototype), {
+    hasThinking: () => true, thinkingLevels: () => ["low", "high"], flash() {},
+    store: { state: { thinking: "low" } },
+    fire(_op: string, args: {level: string}) { changes.push(args.level); this.store.state.thinking = args.level; },
+  });
+  view.cycleEffort({}, -1);
+  view.cycleEffort({}, 1);
+  assert.deepEqual(changes, ["high", "low"]);
+});

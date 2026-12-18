@@ -21,6 +21,8 @@ own Linux keys, the desktop and the chat's text fields leave free:
 | `focusComposer` | Ctrl+L |
 | `newChat` | Ctrl+Alt+N |
 | `find` | Ctrl+Shift+F |
+| `copyThread` | Ctrl+Alt+Shift+C |
+| `toggleRead` | Ctrl+Alt+U |
 | `stash` | Ctrl+S |
 | `citeSelection` | Ctrl+Alt+C |
 
@@ -41,7 +43,10 @@ Konsole's Ctrl+Alt+T).
 | `followUp` | ⌥↩ (`alt-enter`) | Sends the message. While the agent works, it **queues a follow-up**: the message waits in the Follow-up queue and is sent when the run ends, one per run. |
 | `model` | ⇧⌘M (`cmd-shift-m`) | Opens the model picker. Press it again to close the picker. In the picker: ↑↓ move, Enter picks (the picker stays open on the model's effort levels), → at the end of the search goes to the effort levels and ← back, ← in an empty search or ⇧⇥ goes to the agents on the left, ⇧⌘↑ / ⇧⌘↓ switch agent, ⌘1–⌘9 pick one of the first nine models, Esc closes it. These are fixed. |
 | `effort` | ⇧⌘T (`cmd-shift-t`) | Opens the model picker with the keyboard in the model's effort levels. |
-| `cycleEffort` | none | Switches to the next thinking level the model allows, wrapping around, and says it in the hint line ("Thinking: high"). It works only in the composer, and not while a menu is open. |
+| `copyThread` | ⌘⌥⇧C | Copy the active chat terminal address or its chat ID when disconnected. |
+| `toggleRead` | ⌘⌥U | Toggle an idle chat between read and unread. |
+| `previousEffort` | Ctrl+Shift+, | Step back through the model’s thinking levels. |
+| `cycleEffort` | Ctrl+Shift+. | Switches to the next thinking level the model allows, wrapping around, and says it in the hint line ("Thinking: high"). It works only in the composer, and not while a menu is open. |
 | `mode` | ⇧⌘A (`cmd-shift-a`) | Opens the permission-mode picker (Claude Code, Codex, Antigravity). |
 | `cycleMode` | ⇧⇥ (`shift-tab`) | Switches to the next permission mode. For an agent with no permission modes (Pi), it switches to the next thinking level. It works only in the composer, and not while a menu is open. |
 | `stop` | ⌃C (`ctrl-c`) | Stops the agent's run. Esc stops it too. |

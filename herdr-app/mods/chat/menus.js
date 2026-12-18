@@ -62,8 +62,11 @@ function card(t, o) {
 // menu: {kind, query, items, sel, top}; o: {onPick(index, cx), onWheel, onOutside, keys(name) → "⇧⌘M"|null}
 export function menuView(menu, t, o) {
   if (!menu?.items?.length) {
-    if (menu?.kind === "files" && menu.loading) return card(t, { id: "menu-card", onOutside: o.onOutside }).child(div().px(10).py(8).text_size(12).text_color(t.dim).child("Searching files…"));
-    return null;
+    if (!menu) return null;
+    const hint = menu.error || (menu.kind === "files" ? menu.loading ? "Searching workspace files..." : "No matching files. Try another name or path."
+      : menu.kind === "code" ? "No languages found"
+      : menu.skillsOnly ? "No matching skills. Try another skill name." : "No matching commands. Try another command.");
+    return card(t, { id: "menu-card", onOutside: o.onOutside }).child(div().px(10).py(8).text_size(12).text_color(t.dim).child(hint));
   }
   const { start, list } = windowOf(menu.items, menu, ROWS);
   const rows = list.map((it, k) => {
@@ -73,18 +76,19 @@ export function menuView(menu, t, o) {
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); o.onPick(i, cx); });
     if (sel) row = row.bg(t.selected);
     if (menu.kind === "code") {
-      row = row.child(icon("code", 12).text_color(t.dim))
+      row = row.child(icon(it.id === menu.query ? "check" : "code", 16).text_color(t.dim))
         .child(div().flex_1().text_size(12.5).text_color(t.foreground).child(it.label))
         .child(div().text_size(11.5).text_color(t.dim).child(it.id));
     } else if (menu.kind === "slash") {
       const key = o.keys?.(it.name);
-      row = row.child(div().flex_none().text_size(12.5).text_color(t.foreground).child(`/${it.name}`))
+      row = row.child(icon(it.source === "skill" ? "sparkles" : "terminal", 16).text_color(t.muted))
+        .child(div().max_w("45%").truncate().font_medium().text_size(12).text_color(t.foreground).child(`/${it.name}`))
         .when(Boolean(it.args), (e) => e.child(div().flex_none().text_size(11.5).text_color(t.dim).child(it.args)))
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(it.description ?? ""))
         .when(Boolean(key), (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(key)))
         .when(Boolean(SOURCE[it.source]), (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(SOURCE[it.source])));
     } else if (it && typeof it === "object" && it.type === "model") {
-      row = row.child(providerIcon(it.agent, 13))
+      row = row.child(providerIcon(it.agent, 16))
         .child(div().flex_none().text_size(12.5).text_color(t.foreground).child(it.label ?? it.name ?? it.id))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(it.detail ?? ""))
         .child(div().flex_none().text_size(10.5).text_color(t.dim).child("model"));
@@ -95,8 +99,8 @@ export function menuView(menu, t, o) {
       const slash = clean.lastIndexOf("/");
       const name = (slash >= 0 ? clean.slice(slash + 1) : clean) + (isDir ? "/" : "");
       const dir = slash >= 0 ? clean.slice(0, slash) : "";
-      row = row.child(icon(isDir ? "folder" : "file-text", 12).text_color(t.dim))
-        .child(div().flex_none().text_size(12.5).text_color(t.foreground).child(name))
+      row = row.child(icon(isDir ? "folder" : "file-text", 16).text_color(t.dim))
+        .child(div().max_w("45%").truncate().font_medium().text_size(12).text_color(t.foreground).child(name))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(dir));
     }
     return row;
@@ -108,7 +112,7 @@ export function menuView(menu, t, o) {
   const footer = h_flex().px(10).pt(4).gap(10).text_size(10.5).text_color(t.dim)
     .child(div().flex_1().child(`${countText}${more}`))
     .child("↑↓ choose · Enter " + (menu.kind === "slash" && !menu.skillsOnly ? "run" : "insert") + (menu.skillsOnly ? "" : " · Tab complete") + " · Esc close");
-  return card(t, { id: "menu-card", onWheel: (dy, cx) => o.onWheel(dy, cx), onOutside: o.onOutside })
+  return card(t, { id: "menu-card", onWheel: (dy, cx) => o.onWheel(dy, cx), onOutside: o.onOutside }).max_h(288)
     .child(v_flex().gap(1).children(rows)).child(footer);
 }
 
@@ -130,7 +134,7 @@ export class Picker {
     this.onQuery = onQuery;
     this.progress = null; // {done, total} while the list is still being read (total 0: not known yet)
     this.onChoose = onChoose;
-    this.input = InputState.new({ placeholder: "Filter…" });
+    this.input = InputState.new({ placeholder: kind === "language" ? "Search languages" : "Filter…" });
     this.query = "";
     this.all = [];
     this.setItems(items);

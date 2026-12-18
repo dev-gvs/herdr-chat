@@ -342,21 +342,22 @@ const escapeMd = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/
 
 // The inset card a quote or a reply is in a sent message (t3code's ResponseCard):
 // at most two lines, the quoted words marked in their context; a click goes to the answer.
-export function quoteCard(id, citation, t, go, width = 480) {
+export function quoteCard(id, citation, t, go, width = 480, title = "", size = 14) {
   const whole = !citation.prefix && !citation.suffix;
   const fits = Math.max(40, Math.floor(((width - 20) / 6.6) * 2) - 2);
   const cut = (s) => (s.length > fits ? `${s.slice(0, fits).trimEnd()}…` : s);
   const md = whole ? escapeMd(flat(citation.text))
     : `${citation.prefix ? `…${escapeMd(flat(citation.prefix))}` : ""}<mark color="${alpha(t.foreground, 0.12)}">${escapeMd(flat(citation.text))}</mark>${citation.suffix ? `${escapeMd(flat(citation.suffix))}…` : ""}`;
-  const card = v_flex().id(id).w_full().min_w(0).max_h(54).overflow_hidden().px(10).py(6).rounded(8).cursor_pointer()
-    .bg(alpha("#000000", settings()?.dark === false ? 0.10 : 0.35)).hover((s) => s.bg(alpha("#000000", 0.4)))
-    .text_size(13).line_height("17px").text_color(t.muted)
+  const card = v_flex().id(id).w_full().min_w(0).max_h((title ? 32 : 14) + size * 3).overflow_hidden().px(10).py(6).rounded(8).cursor_pointer()
+    .bg(alpha("#000000", settings()?.dark === false ? 0.10 : 0.35)).hover((s) => s.bg(alpha("#000000", settings()?.dark === false ? 0.14 : 0.50)))
+    .text_size(size).line_height(size * 1.5 + "px").text_color(t.muted)
+    .when(Boolean(title), e => e.child(div().truncate().text_size(12).line_height("16px").font_medium().text_color(alpha(t.foreground, 0.8)).child(title)))
     .tooltip(whole ? "Go to the response this replies to" : "Go to quoted response")
     .on_click((_e, cx) => go(citation.messageId, cx, citation.text))
     .child(clampLines(TextView.markdown(`${id}-md`, md), 2, () =>
       TextView.markdown(`${id}-md`, whole ? escapeMd(cut(flat(citation.text))) : md)));
   if (!citation.comment) return card;
   return v_flex().w_full().min_w(0).gap(6).child(card)
-    .child(v_flex().w_full().min_w(0).text_size(14).text_color(t.foreground)
+    .child(v_flex().w_full().min_w(0).text_size(size).text_color(t.foreground)
       .children(citation.comment.split("\n").map((l) => div().child(l || " "))));
 }

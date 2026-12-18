@@ -110,3 +110,31 @@ test("composer images: copied under the state dir, kept while a message or the c
   assert.equal(again.exitCode, 0, "SIGTERM ends the host as a restart's kill does");
   assert.ok(existsSync(composed!), "a killed host keeps the attachments: a restart that falls back to a kill starts a new host for the composer");
 });
+
+test("stashed video survives two closed-chat sweeps and restores as a file reference", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { Attachments } = await import("../../host/attachments.ts");
+  const { withDocuments, splitAttachedFiles } = await import("../../host/documents.ts");
+  const root = mkdtempSync(join(tmpdir(), "stash-"));
+  try {
+    const first = new Attachments(join(root, "attachments", "first"));
+    const second = new Attachments(join(root, "attachments", "second"));
+    const source = join(root, "example.mp4");
+    writeFileSync(source, "test video");
+    const video = first.stage(source);
+    assert.ok("path" in video && video.path);
+    const entry = "s-test-video";
+    const saved = first.stash(entry, "save", [video.path]).paths![0]!;
+    for (let i = 0; i < 2; i++) second.sweepClosed(new Set(), () => false);
+    assert.equal(existsSync(video.path), false);
+    const file = second.stash(entry, "restore", [saved]).paths![0]!;
+    second.stash(entry, "delete", []);
+    assert.equal(existsSync(saved), false);
+    assert.equal(readFileSync(file, "utf8"), "test video");
+    const sent = withDocuments("Inspect", [file], true);
+    assert.deepEqual(sent.blocks, []);
+    assert.equal(splitAttachedFiles(sent.text).files[0]?.name, "example.mp4");
+    assert.throws(() => second.stash("../bad", "delete", []));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

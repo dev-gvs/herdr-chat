@@ -3,6 +3,7 @@
 // only through host/providers/types.ts.
 import { mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { desktopIconCandidates } from "./platform.ts";
 import { commandLines, execFileResolved, unwrapEnv } from "./process.ts";
 import { programName } from "./providers/tui.ts";
 import { createHash, randomUUID } from "node:crypto";
@@ -22,7 +23,7 @@ import type { GitState } from "./git.ts";
 import { SessionCatalog } from "./sessions.ts";
 import type { SessionList } from "./sessions.ts";
 import { loadImages } from "./clipboard.ts";
-import { isPdfPath, withDocuments } from "./documents.ts";
+import { withDocuments } from "./documents.ts";
 import type { Attachments, PdfFile } from "./attachments.ts";
 import type { ImageFile } from "./imagesize.ts";
 import { Renderer, diffLines, warmRender } from "./render.ts";
@@ -238,6 +239,7 @@ export class Chat {
 
   private runActive = false;
   private watched = false;
+  private unread = false;
   private runAborted = false;
   private abortSeq = 0;
   private expectRun = 0;
@@ -1252,6 +1254,7 @@ export class Chat {
 
   onTerminalState: (state: "working" | "blocked" | "done" | "error" | "idle", msg?: string) => void = () => {};
   private terminalState(state: "working" | "blocked" | "done" | "error" | "idle", msg?: string): void {
+    this.unread = state === "done" || state === "error";
     if (this.dialogs.length && state !== "blocked") {
       this.onTerminalState("blocked", this.dialogs[0]!.title);
       return;
@@ -1365,15 +1368,16 @@ export class Chat {
     }
     if (this.state.phase === "starting") await this.whenReady(30_000);
     const agent = this.requireAgent();
-    const pdfPaths = imagePaths.filter(isPdfPath);
-    const rasterPaths = imagePaths.filter((p) => !isPdfPath(p));
+    const raster = (path: string) => /\.(png|jpe?g|jfif|gif|webp)$/i.test(path);
+    const filePaths = imagePaths.filter(p => !raster(p));
+    const rasterPaths = imagePaths.filter(raster);
     let message = text;
     let images: ImageBlock[] = rasterPaths.length ? (await loadImages(rasterPaths)).map((i) => ({ data: i.data, mimeType: i.mimeType })) : [];
     if (images.length && !this.state.capabilities.images) {
       message += (message ? "\n\n" : "") + rasterPaths.map((p) => `[Image available at: ${p}]`).join("\n");
       images = [];
     }
-    const pdfs = withDocuments(message, pdfPaths, Boolean(this.state.capabilities.documents));
+    const pdfs = withDocuments(message, filePaths, Boolean(this.state.capabilities.documents));
     message = pdfs.text;
     const mode = args.mode === "steer" || args.mode === "followUp" ? args.mode : "auto";
     const working = this.busy;
@@ -2515,6 +2519,10 @@ export class Chat {
       case "new_session":
         await this.newSession();
         return {};
+      case "toggle_read":
+        if (this.busy || this.dialogs.length || this.state.phase !== "idle") throw new Error("Finish the current turn first");
+        this.terminalState(this.unread ? "idle" : "done");
+        return { unread: this.unread };
       case "set_watched":
         this.watched = a.on === true;
         return {};
@@ -2548,6 +2556,26 @@ export class Chat {
         return this.clipboardImage();
       case "attach_image":
         return this.opts.attachments.fromFile(String(a.path ?? ""));
+      case "desktop_icons": {
+        const paths: Record<string, string> = {};
+        if (!this.opts.imageDir || !Array.isArray(a.names)) return { paths };
+        for (const name of a.names.slice(0, 48)) {
+          if (typeof name !== "string") continue;
+          const source = desktopIconCandidates(name).find(path => existsSync(path));
+          if (!source) continue;
+          try {
+            mkdirSync(this.opts.imageDir, { recursive: true });
+            const dest = join(this.opts.imageDir, "icon-" + name + ".png");
+            writeFileSync(dest, readFileSync(source), { mode: 0o600 });
+            paths[name] = dest;
+          } catch { /* A removed application can disappear during lookup. */ }
+        }
+        return { paths };
+      }
+      case "stage_file":
+        return this.opts.attachments.stage(String(a.path ?? ""));
+      case "stash_files":
+        return this.opts.attachments.stash(String(a.entry), String(a.action), Array.isArray(a.paths) ? a.paths.map(String) : []);
       case "attach_file":
         return this.opts.attachments.fromPdf(String(a.path ?? ""));
       case "detach_image":

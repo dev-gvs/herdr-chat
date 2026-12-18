@@ -1,5 +1,7 @@
 {
   "steerQueued": "ctrl-shift-enter",
+  "copyThread": "ctrl-alt-shift-c",
+  "toggleRead": "ctrl-alt-u",
   "model": "ctrl-shift-m",
   "effort": "ctrl-shift-i",
   "mode": "ctrl-shift-a",

@@ -7,7 +7,7 @@
 // card always shows what it will send.
 
 import { div } from "gpui-kit";
-import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
+import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import { alpha, icon } from "./util.js";
 import { SPACE } from "./space.js";
 
@@ -21,6 +21,7 @@ export class QuestionsForm {
     this.onChange = onChange;
     this.focusComposer = focusComposer;
     this.picked = new Map(); // question id → Set of option labels
+    this.files = new Map();
     this.others = new Map(); // question id → InputState ("Other")
     this.otherFocus = null; // the question id whose Other field has the keyboard
     questions.forEach((q, qi) => {
@@ -75,6 +76,13 @@ export class QuestionsForm {
 
   digit(n, cx) {
     this.pick(this.cur.q, n - 1, cx);
+  }
+
+  addFiles(q, paths, cx) {
+    if (!this.others.has(q.id)) return;
+    this.files.set(q.id, [...new Set([...(this.files.get(q.id) ?? []), ...paths])]);
+    this.otherChanged(q, cx);
+    cx.notify();
   }
 
   setOther(qi, text) {
@@ -170,6 +178,7 @@ export class QuestionsForm {
     if (!q.multiSelect) {
       set.clear();
       if (this.otherText(q)) this.others.get(q.id).set_value("");
+      this.files.delete(q.id);
     }
     if (set.has(label)) set.delete(label); else set.add(label);
   }
@@ -211,7 +220,8 @@ export class QuestionsForm {
   }
 
   otherText(q) {
-    return this.others.get(q.id)?.value().trim() ?? "";
+    const refs = (this.files.get(q.id) ?? []).map(path => "@" + JSON.stringify(path));
+    return [this.others.get(q.id)?.value().trim(), ...refs].filter(Boolean).join("\n");
   }
 
   answered(q) {
@@ -280,7 +290,7 @@ export class QuestionsForm {
               .flex().items_center().justify_center().child(on ? icon("check", 10).text_color(t.accent_foreground ?? t.background) : div())
             : div().flex_none().w(14).h(14).rounded_full().border_1().border_color(on ? t.accent : t.input)
               .flex().items_center().justify_center().child(on ? div().w(6).h(6).rounded_full().bg(t.accent) : div());
-          return h_flex().id(`dlg-q-${q.id}-${i}`).min_h(32).px(10).py(5).gap(10).items_center().rounded(10)
+          const button = h_flex().id(`dlg-q-${q.id}-${i}`).min_h(32).px(10).py(5).gap(10).items_center().rounded(10)
             .when(lit(i), e => e.bg(alpha(t.foreground, 0.05))).cursor_pointer()
             .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.pick(qi, i, cx); cx.notify(); })
             .child(mark)
@@ -288,9 +298,21 @@ export class QuestionsForm {
               .child(div().text_size(14).font_medium().text_color(t.foreground).child(o.label))
               .when(Boolean(o.description), (e) => e.child(div().text_size(11.5).text_color(t.dim).child(o.description))))
             .when(i < 9, (e) => e.child(div().flex_none().rounded(4).px(5).py(2).bg(alpha(t.foreground, 0.06)).text_size(11).text_color(t.dim).child((this.otherFocus ? "Alt+" : "") + (i + 1))));
+          if (!o.preview) return button;
+          return v_flex().gap(4).child(button).child(div().ml(32).mr(8).p(8).rounded(8).bg(t.background)
+            .text_size(13).text_color(t.muted).child(TextView.markdown(`option-${q.id}-${i}`, o.preview)));
         }))));
     };
     const editor = v_flex().min_w(0)
+        .children((this.files.get(q.id) ?? []).map((path, i) => h_flex().id("answer-file-" + i).items_center().gap(6).px(12).py(4)
+          .cursor_pointer().tooltip("Remove " + path).on_click((_, cx) => {
+            this.files.get(q.id).splice(i, 1);
+            this.otherChanged(q, cx);
+            cx.notify();
+          }).child(icon("paperclip", 14)).child(div().truncate().text_size(12).child(path)).child(icon("x", 12))))
+        .when(this.others.has(q.id), e => e.child(h_flex().gap(12).px(12).py(4).text_color(t.muted).text_size(12)
+          .child(div().id("answer-attach").cursor_pointer().on_click((_, cx) => c.pickAnswerFiles(this, q, cx)).child("Attach files"))
+          .child(div().id("answer-mention").cursor_pointer().on_click((_, cx) => c.mentionAnswer(this, q, cx)).child("@ Mention"))))
         .when(!this.others.has(q.id), e => e.child(div().px(12).py(8).text_color(t.muted).text_size(14).child("Choose an option above")))
         .when(this.others.has(q.id), (e) => e.child(div().id(`dlg-other-${q.id}`).key_context("HerdrChatDialog")
           .on_key_down((ev, cx) => {

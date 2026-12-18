@@ -1,8 +1,3 @@
-// Files attached in the composer besides images (protocol.md v3.8): PDFs.
-// A PDF chip is a row of the composer's file list, and a sent one a card on
-// its message, as in T3 Code (ComposerAttachmentFileList, UserFileCard). The
-// paperclip opens the system's file dialog; what it picks goes in as a drop.
-
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Popover } from "gpui-base";
 import * as herdr from "herdr";
@@ -23,7 +18,11 @@ export function formatSize(bytes) {
 
 const extension = (name) => /\.([a-z0-9]{1,8})$/i.exec(name)?.[1]?.toUpperCase() ?? "File";
 
-function fileIcon(t, size = 14) {
+const video = path => /\.(mp4|webm|mkv|mov|m4v|avi)$/i.test(path);
+
+function fileIcon(t, size = 14, path = "") {
+  if (video(path)) return h_flex().size(size + 12).rounded(6).bg(t.background).items_center().justify_center().child(icon("play", size));
+  if (!isPdf(path)) return icon("file-text", size).text_color(t.muted);
   return div().flex_none().text_color(t.ansi1).child(icon("file", size));
 }
 
@@ -39,7 +38,7 @@ export function retryButton(ch, i, t, retry) {
 
 export function composerFileRows(chips, t, { open, remove, retry }) {
   return v_flex().px(12).mb(12).gap(4).children(chips.map(({ chip, i }) => h_flex().id(`file-chip-${i}`).min_w(0).py(4).gap(8).items_center().text_size(14)
-    .child(fileIcon(t))
+    .child(fileIcon(t, 14, chip.path))
     .child(div().id(`file-chip-open-${i}`).min_w(0).flex_1().truncate().text_color(t.foreground).cursor_pointer()
       .hover((s) => s.underline()).on_click((_e, cx) => open(chip.path, cx)).child(chip.label))
     .when(Boolean(chip.error), e => e.child(retryButton(chip, i, t, retry)))
@@ -50,14 +49,16 @@ export function composerFileRows(chips, t, { open, remove, retry }) {
 }
 
 // A sent message's files: a card each, "PDF · 1.2 MB" under the name; a click opens the file.
-export function userFileCards(files, owner, t, open) {
+export function userFileCards(files, owner, t, open, download) {
   return v_flex().gap(6).children(files.map((f, i) => h_flex().id(`file-${owner}-${i}`).w(256).max_w_full().gap(10).items_center()
     .py(8).pl(8).pr(10).rounded(14).bg(alpha(t.background, 0.45)).cursor_pointer().tooltip(f.bytes == null ? `${f.path} (no longer there)` : f.path)
     .on_click((_e, cx) => open(f.path, cx))
-    .child(h_flex().flex_none().w(36).h(36).items_center().justify_center().rounded(8).bg(alpha(t.background, 0.6)).child(fileIcon(t, 16)))
+    .child(h_flex().flex_none().w(36).h(36).items_center().justify_center().rounded(8).bg(alpha(t.background, 0.6)).child(fileIcon(t, 16, f.path)))
     .child(v_flex().min_w(0).flex_1()
       .child(div().truncate().text_size(13).text_color(t.foreground).font_medium().child(f.name))
-      .child(div().text_size(11.5).text_color(t.dim).child(f.bytes == null ? extension(f.name) : `${extension(f.name)} · ${formatSize(f.bytes)}`)))));
+      .child(div().text_size(11.5).text_color(t.dim).child(f.bytes == null ? extension(f.name) : `${extension(f.name)} · ${formatSize(f.bytes)}`)))
+    .when(Boolean(download && f.bytes != null), el => el.child(h_flex().id(`download-${owner}-${i}`).p(5).rounded(6).tooltip("Download")
+      .hover(s => s.bg(t.hover)).on_click((_, cx) => { cx.stop_propagation(); download(f, cx); }).child(icon("arrow-down", 15))))));
 }
 
 // The paperclip in the composer's footer.

@@ -179,7 +179,7 @@ export class Minimap {
     const n = this.list.length;
     const hit = hitStrip(gutter);
     if (hit.width <= 0) { this.geo = null; return null; }
-    const height = railHeight(n, viewH);
+    const height = Math.min(railHeight(n, viewH), Math.max(1, viewH - 2 * (NAV + 8)));
     const top = (viewH - height) / 2;
     this.geo = { left: hit.left, top, width: hit.width, height };
     const focused = this.focus?.is_focused() ?? false;
@@ -201,18 +201,22 @@ export class Minimap {
       const d = activeMark == null ? null : Math.abs(m - activeMark);
       const scale = d == null ? FISHEYE[3] : FISHEYE[Math.min(d, 3)];
       const color = lit ? alpha(t.foreground, 0.55) : alpha(t.muted, d === 0 ? 0.6 : 0.25);
-      return div().id("mark-" + m).transition("width", { duration: 150, easing: "ease-out" }).absolute().left(0).top(4 + topPct(m, marks) * height - 1).h(2).w(STRIP_W * scale).rounded(1).bg(color);
+      return div().id("mark-" + m).transition("width", { duration: this.v.appearance?.motion === false ? 0 : 150, easing: "ease-out" }).absolute().left(0).top(4 + topPct(m, marks) * height - 1).h(2).w(STRIP_W * scale).rounded(1).bg(color);
     }) : [];
 
     let rail = div().id("minimap-rail").absolute().left(0).top(NAV + 6 - 4).w(hit.width).h(height + 8).cursor_pointer()
       .key_context(KEYS)
       .on_scroll_wheel((e, cx) => { cx.stop_propagation(); this.v.wheelTimeline(e, cx); })
-      .on_mouse_down("left", () => { this.pressed = true; })
+      .on_mouse_down("left", (e, cx) => {
+        this.pressed = true;
+        this.active = this.pointerAt(e);
+        cx.notify();
+      })
       .on_mouse_up("left", () => { this.pressed = false; })
       .on_mouse_move((e, cx) => {
         if (e.pressed_button && !this.pressed) { this.passThrough = true; cx.notify(); return; }
         const i = this.pointerAt(e);
-        if (i != null && i !== this.active) { this.active = i; cx.notify(); }
+        if (i != null && i !== this.active) { this.active = i; if (this.pressed) this.v.timeline.reveal(this.list[i].id, 0, TARGET); cx.notify(); }
       })
       // T3 lets go of the keyboard focus after a click: the keys go back to the composer.
       .on_click((_e, cx) => {
@@ -242,8 +246,8 @@ export class Minimap {
       const y = NAV + 6 + topPct(active, n) * height;
       const user = userLine(turn.item.text ?? "") || "User message";
       const answer = turn.answer ? clampLines(TextView.markdown(`map-${turn.id}`, turn.answer), 3, () => answerLines(turn.answer)) : null;
-      return div().absolute().left(HIT_LEFT).top(y - 100).h(200).w(CARD_W).flex().flex_col().justify_center()
-        .child(v_flex().p(12).rounded(12).border_1().border_color(alpha(t.border, 0.7)).bg(t.popover).shadow_lg()
+      return div().absolute().left(HIT_LEFT).top(clamp(y - 100, NAV + 6 - top, Math.max(NAV + 6 - top, viewH - top + NAV + 6 - 200))).h(Math.min(200, viewH)).w(Math.min(CARD_W, Math.max(96, (this.v.width || 400) - hit.left - HIT_LEFT - 12))).flex().flex_col().justify_center()
+        .child(v_flex().p(12).rounded(12).border_1().border_color(alpha(t.border, 0.7)).bg(alpha(t.popover, 0.97)).shadow_lg()
           .child(div().text_size(14).line_height("20px").font_medium().text_color(t.foreground).truncate().child(user))
           .when(Boolean(answer), (e) => e.child(div().mt(4).text_size(14).line_height("20px").text_color(t.muted).child(answer))));
     })() : null;

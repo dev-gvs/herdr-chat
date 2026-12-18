@@ -3,6 +3,7 @@
 // desktop, and Ctrl+C and the other Ctrl editing keys are a text field's.
 
 import os from "os";
+import { exec } from "herdr";
 import { firstKeystroke } from "./chord.js";
 
 // The app's runtime says "macos" (not Node's "darwin").
@@ -29,9 +30,18 @@ export const PLATFORM = {
    * Shift+Insert, whatever its pane shows. Both paste the clipboard here, as GTK and Qt apps do
    * (an X11 terminal's Shift+Insert pastes the PRIMARY selection instead).
    */
-  pasteChords: mac ? [] : ["ctrl-shift-v", "shift-insert"],
+  pasteChords: mac ? ["cmd-v"] : ["ctrl-v", "ctrl-shift-v", "shift-insert"],
   /** How the viewer's hint writes "zoom with the modifier and the wheel". */
   zoomScroll: mac ? "⌘ scroll" : "Ctrl+scroll",
   /** Whether a chord's first key is a text field's own (copy, select all…): the chat leaves it to the field. */
   fieldOwns: (chord) => fieldKeys.has(firstKeystroke(chord, mac)),
 };
+
+let motionPreference;
+export function reducedMotion() {
+  if (PLATFORM.win) return false;
+  const [cmd, args] = mac ? ["defaults", ["read", "com.apple.universalaccess", "reduceMotion"]]
+    : ["gsettings", ["get", "org.gnome.desktop.interface", "enable-animations"]];
+  return motionPreference ??= exec(cmd, args, { timeout: 1500 })
+    .then(r => r.code === 0 && r.stdout.trim() === (mac ? "1" : "false")).catch(() => false);
+}

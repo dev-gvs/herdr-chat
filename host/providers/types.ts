@@ -109,7 +109,7 @@ export type Question = {
   header?: string;
   question: string;
   /** `recommended`: the agent suggests this option (the card starts on it). */
-  options: { label: string; description?: string; recommended?: boolean }[];
+  options: { label: string; description?: string; preview?: string; recommended?: boolean }[];
   multiSelect: boolean;
   allowOther: boolean;
 };

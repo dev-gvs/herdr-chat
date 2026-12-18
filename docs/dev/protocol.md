@@ -323,6 +323,10 @@ type ToolDetail =
 | `files` | `query`, `limit?` | `{files: string[]}` | cwd-relative paths, fuzzy-ranked. `git ls-files` (else a bounded walk), cached and refreshed every 30 s |
 | `clipboard_image` | | `{path: string \| null, size?}` | saves the clipboard image as an attachment, `<stateDir>/attachments/<chat>/<ms>-<hex>-paste.png` (macOS: osascript «class PNGf»; Linux: `wl-paste` on Wayland, else `xclip` on X11, a PNG only); null when the clipboard holds none. An error when the host can't read the clipboard at all (Linux: no `wl-paste`/`xclip`, or neither `WAYLAND_DISPLAY` nor `DISPLAY`), its message for the person. `size` (v3.7): its pixel size `{w, h}`, or null |
 | `attach_image` | `path` | `{path, size}` | a copy of an image file (a drop) as an attachment, `<ms>-<hex>-<name>` (a name over 200 bytes is shortened, its extension kept). It checks the file as `send` does and fails with the same messages (type, unreadable or over 64 MiB, not a valid PNG/JPEG/GIF/WebP). `size` (v3.7): its pixel size `{w, h}`, or null |
+| `stage_file` | `path` | `{path, name, bytes}` or `{directory:true}` | Copy a regular file up to 256 MiB into the chat. The host sends non-image files as local references. Directories stay in the prompt as mentions. |
+| `stash_files` | `entry, action, paths?` | `{paths}` or `{}` | Save copies outside per-chat cleanup, restore to the receiving chat or delete by stash ID. A null restored path means an unreadable file. |
+| `desktop_icons` | `names` | `{paths}` | Resolve up to 48 installed application names into cached PNG paths when available. |
+| `toggle_read` | — | `{unread}` | Change attention status for an idle terminal without changing pending approvals. |
 | `attach_file` | `path` | `{path, name, bytes, pages}` | v3.8: a copy of a PDF (a drop or the paperclip) as an attachment, named as `attach_image` names one. It fails with "Could not read file (or larger than 64 MiB)", "File is empty" or "Not a valid PDF file". `pages`: the page count when the page tree can be read without decoding streams, else null |
 | `detach_image` | `path` | `{}` | the chip's ✕: removes an attachment, unless a held or queued message lists it. Any path outside the chat's attachments is left alone |
 | `sweep_attachments` | `open: string[]` | `{removed: string[]}` | `open`: the chats with a pane in the app's layout. Removes the attachments of other chats that have no pane and no live host, once two calls in a row agree (see "Attachments") |
@@ -436,8 +440,10 @@ built-ins with the agent's commands:
 // method "questions": the agent asks the user (Claude AskUserQuestion, Codex requestUserInput).
 { id; method: "questions"; title: string;
   questions: { id: string; header?: string; question: string;
-               options: { label: string; description?: string; recommended?: boolean }[]; multiSelect: boolean; allowOther: boolean }[] }
+               options: { label: string; description?: string; preview?: string; recommended?: boolean }[]; multiSelect: boolean; allowOther: boolean }[] }
 ```
+
+The client displays optional Markdown in `preview` separately from the choice. Free-form answers may include local file paths and terminal mentions as text.
 
 An option's `recommended` marks the one the agent suggests: the card's highlight starts there. Claude
 marks it with a "(Recommended)" suffix, which stays in the label because the answer must echo the label.

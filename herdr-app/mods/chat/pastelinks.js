@@ -42,3 +42,69 @@ export function pasteLinks(plain, html) {
   }
   return href !== null || plain.slice(pos).trim() ? plain : result + plain.slice(last);
 }
+
+// Clipboard fragments may include unrelated page markup. Require agreement with
+// the plain selection after stripping generated bullets and layout whitespace.
+export function pasteMarkdown(plain, html) {
+  if (!html || html.length > 2_000_000 || /<(?:script|style|table|iframe|object|svg)\b|\shidden\b|display\s*:\s*none|visibility\s*:\s*hidden/i.test(html)) return plain;
+  if (!/<(?:strong|b|em|i|del|s|strike|code|pre|blockquote|hr|ol|ul|h[1-6])\b/i.test(html)) return pasteLinks(plain, html);
+  const stack = [], lists = [];
+  const marks = { strong: "**", b: "**", i: "*", em: "*", s: "~~", del: "~~", strike: "~~", code: "`" };
+  let out = "", visible = "", pre = false, quote = 0;
+  const line = () => { if (out && !out.endsWith("\n")) out += "\n"; };
+  const append = text => {
+    if ((!out || out.endsWith("\n")) && quote) out += "> ".repeat(quote);
+    out += text;
+  };
+  for (const [part] of html.matchAll(/<!--[\s\S]*?-->|<[^>]*>|[^<]+|</g)) {
+    if (part[0] !== "<") {
+      const text = decode(part);
+      visible += text;
+      if (!pre && !text.trim() && (!out || out.endsWith("\n"))) continue;
+      append(pre ? text : text.replace(/\s+/g, " "));
+      continue;
+    }
+    const tag = /^<(\/?)([a-z0-9]+)\b/i.exec(part);
+    if (!tag) continue;
+    const [, close, name] = tag, k = name.toLowerCase();
+    if (pre && k !== "pre") { if (k === "br") line(); continue; }
+    if (k === "br") { line(); continue; }
+    if (k === "hr") { line(); append("---\n"); continue; }
+    if (!Object.hasOwn(marks, k) && !/^(a|p|div|blockquote|pre|ol|ul|li|h[1-6])$/.test(k)) continue;
+    if (close) {
+      const frame = stack.pop();
+      if (frame?.k !== k) return plain;
+      if (frame.end) out += frame.end;
+      else line();
+      if (k === "pre") { pre = false; line(); append("```\n"); }
+      if (k === "blockquote") quote--;
+      if (k === "ul" || k === "ol") lists.pop();
+      continue;
+    }
+    if (stack.length > 64) return plain;
+    let end = marks[k] || "";
+    if (end) append(end);
+    else if (k === "a") {
+      const url = decode(/\shref\s*=\s*["']([^"']+)["']/i.exec(part)?.[1] || "");
+      if (!/^(https?:\/\/|mailto:)/i.test(url) || /[\s<>\\\x00-\x1f]/.test(url)) return plain;
+      append("[");
+      end = "](" + url.replace(/[()]/g, "\\$&") + ")";
+    } else {
+      if (!(k === "p" && stack.at(-1)?.k === "li" && /[-.] $/.test(out))) line();
+      if (k === "blockquote") quote++;
+      if (k === "ol" || k === "ul") lists.push({ ordered: k === "ol", n: Number(/\bstart=["']?(\d+)/i.exec(part)?.[1] || 1) });
+      if (k === "li") {
+        const list = lists.at(-1);
+        if (!list) return plain;
+        append("    ".repeat(lists.length - 1) + (list.ordered ? list.n++ + ". " : "- "));
+      }
+      if (k === "pre") { pre = true; append("```\n"); }
+      if (/^h\d$/.test(k)) append("#".repeat(+k[1]) + " ");
+    }
+    stack.push({ k, end });
+  }
+  const compact = s => s.replace(/\s/g, "");
+  const bare = plain.replace(/^[ \t]*(?:[•◦▪*+-]|\d+[.)])\s+/gm, "");
+  if (stack.length || (compact(visible) !== compact(plain) && compact(visible) !== compact(bare))) return plain;
+  return out.trimEnd() || plain;
+}

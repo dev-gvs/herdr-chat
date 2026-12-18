@@ -90,14 +90,18 @@ export async function copyImage(path) {
 
 // The cached file copied into a picked folder, under a name not taken there: {dest, renamed}, or null when
 // cancelled. By a shell, not the mod's fs: that writes only under the app's own folders.
-async function save(src, into = null) {
+export function saveAttachment(file) {
+  return save(file, null, String(file.name).replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/^\.*$/, "attachment"));
+}
+
+async function save(src, into = null, attachment = null) {
   if (PLATFORM.win) throw new Error("saving isn't available on Windows yet");
-  const folder = into ?? (await pickFolder({ prompt: "Save image to" }));
+  const folder = into ?? (await pickFolder({ prompt: attachment ? "Save file to" : "Save image to" }));
   if (!folder) return null;
-  const name = fileName(src);
+  const name = attachment ?? fileName(src);
   const dot = name.lastIndexOf(".");
   const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
-  const script = 'dest="$1/$2"; n=2; while [ -e "$dest" ]; do dest="$1/$3 ($n)$4"; n=$((n+1)); done; cp -- "$5" "$dest" && printf %s "$dest"';
+  const script = 'dest="$1/$2"; n=2; while [ -e "$dest" ] || [ -L "$dest" ]; do dest="$1/$3 ($n)$4"; n=$((n+1)); done; cp -- "$5" "$dest" && printf %s "$dest"';
   const r = await exec("sh", ["-c", script, "sh", folder.replace(/\/+$/, ""), name, stem, ext, src.path], { timeout: 30_000 });
   if (r.code !== 0 || !r.stdout) throw new Error((r.stderr || r.stdout).trim() || `can't write in ${folder}`);
   return { dest: r.stdout, renamed: baseName(r.stdout) !== name };

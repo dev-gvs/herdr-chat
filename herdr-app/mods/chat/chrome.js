@@ -92,8 +92,6 @@ export function footerControls(v, t, { width }) {
     .content(div().pb(4).child(v.picker.view(t, (a, cx) => v.action(a, cx), { width: v.colW(), height: v.heightPt / uiScale(), onOutside: (cx) => v.outside(cx) }))) : trigger);
   const u = s.usage;
   const usage = [];
-  const stash = v.stash?.badge(t, { tiny });
-  if (stash) usage.push(stash);
   if (u && (u.percent != null || u.contextTokens != null)) {
     const color = u.percent > 90 ? t.ansi1 : u.percent > 75 ? t.blocked : t.muted;
     usage.push(chipEl("chip-context", t).when(tiny, (e) => e.px(6)).text_color(color)
