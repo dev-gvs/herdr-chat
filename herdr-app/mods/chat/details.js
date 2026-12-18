@@ -14,7 +14,7 @@ import { h_flex, v_flex, Popover } from "gpui-base";
 import { alpha, baseName, icon, plural } from "./util.js";
 import { planProgress } from "./cards.js";
 import { presentBackground } from "./background.js";
-import { remaining } from "./limits.js";
+import { remaining, usageMode, usageToggle } from "./limits.js";
 
 export const SECTIONS = [
   { id: "workspace", label: "Workspace", on: true },
@@ -82,11 +82,30 @@ export function detailsModel(v) {
     sideChats: v.sub ? [] : sideChatsOf(v.chat),
     plan,
     limits: (s.limits?.windows ?? []).map((w) => ({ label: w.label, left: remaining(w) })),
-    context: s.usage?.contextWindow ? { tokens: s.usage.contextTokens, window: s.usage.contextWindow, percent: s.usage.percent, cost: s.usage.cost } : null,
+    context: s.usage?.contextWindow ? { tokens: s.usage.contextTokens, window: s.usage.contextWindow, percent: s.usage.percent, cost: s.usage.cost, ...contextMetrics(s.usage) } : null,
   };
 }
 
 const kTokens = (n) => (n == null ? "?" : n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n));
+
+export function contextMetrics(u) {
+  const percent = u.percent ?? (u.contextTokens != null && u.contextWindow ? 100 * u.contextTokens / u.contextWindow : null);
+  const threshold = u.autoCompactThreshold;
+  const tick = threshold > 0 && threshold < u.contextWindow ? 100 * threshold / u.contextWindow : null;
+  const exact = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const tip = [["Used", u.contextTokens], ["Capacity", u.contextWindow], ["Auto-compact", tick == null ? null : threshold],
+    ["Input", u.inputTokens], ["Cached input", u.cachedInputTokens], ["Output", u.outputTokens]]
+    .filter(([, n]) => n != null).map(([label, n]) => label + " " + exact(n)).join("\n");
+  return { percent, tick, tip };
+}
+
+function contextBar(m, t) {
+  const fill = Math.min(100, Math.max(0, m.percent ?? 0));
+  const color = fill >= 90 ? t.ansi1 : fill >= 80 ? t.ansi3 : t.accent;
+  return div().px(8).py(5).child(div().id("context-bar").relative().h(6).rounded(3).bg(alpha(t.foreground, .12)).tooltip(m.tip)
+    .child(div().h(6).rounded(3).w(fill + "%").bg(color))
+    .when(m.tick != null, el => el.child(div().absolute().top(-2).h(10).w(2).left(m.tick + "%").bg(t.foreground))));
+}
 
 export function detailsChip(v, t) {
   const open = Boolean(v.detailsOpen);
@@ -104,6 +123,7 @@ function detailsCard(v, t) {
   const m = detailsModel(v);
   v.detailsShown = m;
   const shown = shownSections();
+  v.usageCollapsed ??= readJson("herdr-chat:usage-collapsed", false);
   const row = (id, iconName, label, value, { tip = null, onClick = null, muted = false } = {}) =>
     h_flex().id(id).min_h(26).px(8).gap(8).items_center().rounded(6).text_size(12)
       .when(Boolean(tip), (e) => e.tooltip(tip))
@@ -113,7 +133,13 @@ function detailsCard(v, t) {
       .child(div().flex_1().min_w(0).truncate().text_color(muted ? t.dim : t.foreground).child(value ?? ""));
   const section = (id, title, rows) => (shown[id] && rows.length
     ? [v_flex().id(`details-${id}`).py(4).gap(1).border_t_1().border_color(alpha(t.border, 0.6))
-      .child(div().px(8).pb(2).text_size(11).text_color(t.dim).child(title)).children(rows)]
+      .child(id === "usage" ? h_flex().id("usage-disclosure").px(8).pb(2).gap(4).items_center().cursor_pointer()
+        .text_size(11).text_color(t.dim).child(icon(v.usageCollapsed ? "chevron-right" : "chevron-down", 11)).child(title)
+        .on_click((_, cx) => { v.usageCollapsed = !v.usageCollapsed;
+          localStorage.setItem("herdr-chat:usage-collapsed", JSON.stringify(v.usageCollapsed));
+          cx.notify(); })
+        : div().px(8).pb(2).text_size(11).text_color(t.dim).child(title))
+      .children(id === "usage" && v.usageCollapsed ? [] : rows)]
     : []);
   const go = (what) => (cx) => v.control(`details:${what}`, cx);
 
@@ -133,8 +159,10 @@ function detailsCard(v, t) {
   const sides = m.sideChats.map((x) => row(`details-side-${x.chat}`, "messages-square", "", x.text || "Side chat", { tip: "Go to that chat", onClick: go(`side:${x.chat}`) }));
   const tasks = m.plan ? [row("details-plan", "list-checks", "Plan", `${m.plan.done} of ${m.plan.total} done${m.plan.current ? ` · ${m.plan.current}` : ""}`,
     { onClick: go("plan") })] : [];
-  const usage = m.limits.map((w, i) => row(`details-limit-${i}`, "gauge", w.label, `${w.left}% left`));
-  const context = m.context ? [row("details-context", "circle-half", "Context", `${kTokens(m.context.tokens)} of ${kTokens(m.context.window)}${m.context.percent != null ? ` · ${Math.round(m.context.percent)}%` : ""}${m.context.cost ? ` · $${m.context.cost.toFixed(2)}` : ""}`)] : [];
+  const used = usageMode();
+  const usage = m.limits.length ? [usageToggle(t), ...m.limits.map((w, i) => row(`details-limit-${i}`, "gauge", w.label,
+    used ? `${100 - w.left}% used` : `${w.left}% left`))] : [];
+  const context = m.context ? [row("details-context", "circle-half", "Context", `${kTokens(m.context.tokens)} of ${kTokens(m.context.window)}${m.context.percent != null ? ` · ${Math.round(m.context.percent)}%` : ""}${m.context.cost ? ` · $${m.context.cost.toFixed(2)}` : ""}`, { tip: m.context.tip }), contextBar(m.context, t)] : [];
 
   const blocks = [
     ...section("workspace", "Workspace", workspace),

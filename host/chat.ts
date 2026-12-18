@@ -86,7 +86,7 @@ export type ChatState = {
   thinking: string | null;
   /** The agent's current plan (Timeline.plan), shown above the composer; null: none. */
   plan: Plan | null;
-  usage: { contextTokens: number | null; compactAt?: number; contextWindow: number | null; percent: number | null; cost: number | null } | null;
+  usage: { contextTokens: number | null; compactAt?: number; autoCompactThreshold?: number; inputTokens?: number; cachedInputTokens?: number; outputTokens?: number; contextWindow: number | null; percent: number | null; cost: number | null } | null;
   queue: Queue;
   dialog: Dialog | null;
   dialogsPending: number;
@@ -193,7 +193,7 @@ export type ChatOptions = {
  * item, shown at send time (a queued one shows in the queue until delivered).
  * `text` and `images` (paths) are what was sent, for taking a queued one back.
  */
-type Sent = { source: UserSource; from?: string; item?: string; text: string; images: string[] };
+type Sent = { steer?: boolean; source: UserSource; from?: string; item?: string; text: string; images: string[] };
 /** A follow-up the host holds until the run settles. */
 type Held = { freshSession?: boolean; editing?: boolean; id: string; text: string; images: string[]; from?: string };
 const NO_QUEUE: EventOf<"queue_changed"> = { type: "queue_changed", steering: [], followUp: [] };
@@ -897,6 +897,18 @@ export class Chat {
         this.set({ background: [] });
         this.onExit(ev);
         return;
+      case "task_finished": {
+        const item = ev.callId ? this.timeline.toolsByCall.get(ev.callId) : undefined;
+        const target = item && this.timeline.get(item);
+        if (target && target.kind === "tool" && target.detail.type === "agent") {
+          target.status = ev.status === "Failed" ? "error" : ev.status === "Stopped" ? "declined" : "done";
+          this.timeline.touch(target.id);
+        }
+        const n = this.timeline.addNotice(ev.status === "Failed" ? "error" : "info", "host", ev.label);
+        n.taskResult = { status: ev.status, item, exitCode: ev.exitCode };
+        this.schedule();
+        return;
+      }
       case "background":
         this.set({ background: ev.tasks.map(({ callId, ...t }) => {
           const item = callId ? this.timeline.toolsByCall.get(callId) : undefined;
@@ -1036,8 +1048,10 @@ export class Chat {
         ? "Compaction cancelled."
         : `Compaction failed: ${ev.error ?? "unknown error"}`;
     const level = ev.outcome === "failed" ? "error" : "info";
-    if (this.compactionNotice) this.timeline.updateNotice(this.compactionNotice, { text, level });
-    else this.timeline.addNotice(level, "compaction", text);
+    const id = this.compactionNotice ?? this.timeline.addNotice(level, "compaction", text).id;
+    this.timeline.updateNotice(id, { text, level, compaction: {
+      outcome: ev.outcome, before: ev.tokensBefore, after: ev.tokensAfter, error: ev.error,
+    } });
     this.compactionNotice = null;
     this.set({ phase: this.runActive ? "working" : "idle" });
     this.refreshStats();
@@ -1108,7 +1122,10 @@ export class Chat {
     const shown = p?.item ? this.timeline.get(p.item) : undefined;
     const { text, skills } = this.withSkills(ev.text, ev.skills);
     if (shown?.kind === "user") this.timeline.confirmUser(shown, text, ev.imageBlocks ?? [], ev.ts, skills);
-    else this.timeline.addUser(text, ev.images, p ? p.source : "extension", p?.from, ev.ts ?? Date.now(), ev.imageBlocks ?? [], skills);
+    else {
+      const user = this.timeline.addUser(text, ev.images, p ? p.source : "extension", p?.from, ev.ts ?? Date.now(), ev.imageBlocks ?? [], skills);
+      if (p?.steer) user.steer = true;
+    }
     if (p?.from) this.setCause(`Started by a message from ${p.from}.`);
     else if (!p && this.adapter.unsentMessageCause) this.setCause(this.adapter.unsentMessageCause);
     this.schedule();
@@ -1258,11 +1275,8 @@ export class Chat {
       .then((u) => {
         this.set({
           usage: {
-            contextTokens: u.contextTokens,
-            ...(u.compactAt ? { compactAt: u.compactAt } : {}),
+            ...u,
             contextWindow: u.contextWindow ?? this.state.model?.contextWindow ?? null,
-            percent: u.percent,
-            cost: u.cost,
           },
         });
       })
@@ -1366,7 +1380,7 @@ export class Chat {
     const source: UserSource = working ? "queued" : args.source ?? "composer";
     // The message is on the timeline at once (the agent may echo it seconds later, when its turn starts); the echo confirms it.
     const id = randomUUID();
-    const sent: Sent = { source, text, images: imagePaths, ...(args.from ? { from: args.from } : {}) };
+    const sent: Sent = { steer: working && mode !== "followUp" && !args.from, source, text, images: imagePaths, ...(args.from ? { from: args.from } : {}) };
     // One split: the pills shown and the skills the agent gets.
     const lead = this.skillLead(message);
     if (!working) {
@@ -1517,6 +1531,10 @@ export class Chat {
     if (op === "begin") {
       if (this.held.some(h => h.editing)) throw new Error("Finish editing the queued message first");
       row.editing = true;
+    } else if (op === "stash") {
+      if (!row.editing) throw new Error("That edit is no longer active");
+      // Cancelling first could dispatch the original before the removal request arrives.
+      this.held.splice(i, 1);
     } else if (op === "cancel" || op === "save") {
       if (!row.editing) throw new Error("That edit is no longer active");
       if (op === "save") {

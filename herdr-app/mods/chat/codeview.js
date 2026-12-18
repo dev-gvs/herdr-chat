@@ -14,7 +14,8 @@ import { View, div } from "gpui-kit";
 import { v_flex, Scrollbar } from "gpui-base";
 import { theme } from "herdr";
 import { alpha, codeLine, monoFont, uiScale } from "./util.js";
-import { LINE_H, codeCard, markdown } from "./rich.js";
+import { codeHeight } from "./appearance.js";
+import { codeCard, markdown } from "./rich.js";
 import { sliceSpans, wrapRows } from "./codeactions.js";
 
 export const owners = new Map(); // owner id → the chat view (main.js)
@@ -73,6 +74,7 @@ export class CodeView extends View {
   }
 
   body(spans, texts, wrapped, t) {
+    const LINE_H = codeHeight(this.p.appearance);
     const id = `code-${this.p.owner}-${this.p.key}`;
     // In layout px, like PAD_X and LINE_H: the measured widths and the pointer
     // come in window pt and are converted where they're read (util.js uiScale).
@@ -165,7 +167,7 @@ export class CodeView extends View {
     if (p.markdown != null) {
       const chat = () => owners.get(p.owner);
       return markdown(p.id, p.markdown, p.item ? (view, s) => chat()?.selection.changed(p.item, view, s) : undefined, {
-        owner: p.owner, t: theme(), tasks: chat()?.tasks, chunk: p.key, favicons: p.favicons,
+        owner: p.owner, appearance: p.appearance, t: theme(), tasks: chat()?.tasks, chunk: p.key, favicons: p.favicons,
         onLink: (url, cx) => chat()?.openLink(url, cx),
         onLinkMenu: (url, pos, cx) => chat()?.openLinkMenu(url, pos, cx),
       });
@@ -174,7 +176,7 @@ export class CodeView extends View {
     const key = p.key;
     const owner = () => owners.get(p.owner);
     const c = {
-      t, mono: monoFont(), line: alpha(t.border, 0.7), codeBg: t.background, owner: p.owner,
+      t, appearance: p.appearance, mono: p.appearance?.code?.family ?? monoFont(), line: alpha(t.border, 0.7), codeBg: t.background, owner: p.owner,
       cwd: owner()?.cwd ?? owner()?.store?.state?.cwd ?? null,
       expanded: new Set(p.full ? [`code:${key}`] : []),
       copied: () => Boolean(p.copied),

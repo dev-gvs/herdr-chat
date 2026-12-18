@@ -90,6 +90,7 @@ export type BackgroundTask = {
   description?: string;
   command?: string;
   awaited?: boolean;
+  needsUserAction?: boolean;
   startedAt?: number;
   callId?: string;
   /** `taskOutput` can read its output. */
@@ -231,6 +232,7 @@ export type NormalizedEvent = Common &
      */
     | { type: "mcp_sign_in"; server: string; state: "needed" | "done" | "failed"; error?: string }
 
+    | { type: "task_finished"; callId?: string; task: string; label: string; status: "Finished" | "Failed" | "Stopped"; exitCode?: number }
     /** Every task the agent has running in the background now; it replaces the last list. */
     | { type: "background"; tasks: BackgroundTask[] }
 
@@ -311,7 +313,7 @@ export type SessionScope = "cwd" | "all";
 export type SessionSource =
   | { kind: "files"; files(current: string | null, scope: SessionScope): string[]; describe(path: string): SessionInfo | null }
   | { kind: "agent"; list(scope: SessionScope): Promise<SessionInfo[]> };
-export type UsageInfo = { contextTokens: number | null; compactAt?: number; contextWindow: number | null; percent: number | null; cost: number | null };
+export type UsageInfo = { contextTokens: number | null; compactAt?: number; autoCompactThreshold?: number; inputTokens?: number; cachedInputTokens?: number; outputTokens?: number; contextWindow: number | null; percent: number | null; cost: number | null };
 
 /** Errors from commands. `agentExited`: the agent went away before answering (the exit is reported separately). */
 export class AgentError extends Error {

@@ -110,6 +110,7 @@ export class Marker {
       const range = passageRange(text, this.tint.text);
       if (range) {
         el.highlight_range(range.start, range.end, this.tint.color);
+        if (this.revealPassage && typeof el.reveal_range === "function") el.reveal_range(range.start, range.end, this.revealPassage);
         this.tint = null;
       }
     }
@@ -498,6 +499,13 @@ export class FindBar {
     const colors = MARKS[settings()?.dark === false ? "light" : "dark"];
     const m = new Marker(found ? this.searched : "", cur?.id === id ? cur.occurrence : -1, colors);
     m.tint = tint;
+    const pulse = this.pulse;
+    if (pulse?.id === id && !pulse.revealed && tint?.text === pulse.text) m.revealPassage = (bounds, cx) => {
+      if (pulse !== this.pulse || pulse.revealed) return;
+      pulse.revealed = true;
+      const t = this.view.timeline;
+      t.animateTo(t.top + (bounds.y - (this.view.selection.root?.y ?? 0)) / t.scale() - 48, cx);
+    };
     if (this.pendingReveal === id) m.reveal = (bounds, cx) => {
       if (this.pendingReveal !== id || this.current()?.occurrence !== m.active) return;
       const timeline = this.view.timeline;

@@ -70,6 +70,9 @@ export class ClaudeAdapter implements ProviderAdapter {
   private documents = new DocumentBudget();
   private shellRuns = new ClaudeShell();
   private bg = new ClaudeBackground();
+  private launches = new Map<string, string>();
+  private resumedCalls = new Map<string, string>();
+  private backgroundTasks = new Map<string, { callId?: string; label: string }>();
   /** Background work the last process died with, told to the agent with the next prompt. */
   private lostWork: string[] = [];
   readonly mcpSignIn = new ClaudeMcp({
@@ -149,6 +152,9 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.configuredModel = readUserSettings().model ?? null;
     this.mapper = new ClaudeMapper();
     this.shellRuns.reset();
+    this.launches.clear();
+    this.resumedCalls.clear();
+    this.backgroundTasks.clear();
     this.emit(this.bg.reset());
     this.mapper.permissionMode = this.permissionMode;
     let id: string;
@@ -386,7 +392,8 @@ export class ClaudeAdapter implements ProviderAdapter {
       }
     }
     const before = this.mapper.running;
-    for (const ev of this.mapper.map(rec)) this.forward(ev);
+    const launch = this.resumedCalls.get(rec.parent_tool_use_id);
+    for (const ev of this.mapper.map(launch ? { ...rec, parent_tool_use_id: launch } : rec)) this.forward(ev);
     if (before && !this.mapper.running && this.interruptTimer) {
       clearTimeout(this.interruptTimer);
       this.interruptTimer = null;
@@ -429,8 +436,32 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   private onSystem(rec: Rec): void {
-    const bg = this.bg.onSystem(rec, (id) => this.mapper.toolNames.get(id));
-    if (bg) this.emit(bg);
+    const id = rec.task_id;
+    if (rec.subtype === "task_started" && typeof id === "string" && typeof rec.tool_use_id === "string") {
+      const call = rec.tool_use_id;
+      const tool = this.mapper.toolNames.get(call);
+      if (tool === "Agent" || tool === "Task") this.launches.set(id, call);
+      if (tool === "SendMessage" && this.launches.has(id)) {
+        const launch = this.launches.get(id)!;
+        this.resumedCalls.set(call, launch);
+        rec = { ...rec, tool_use_id: launch };
+      }
+    }
+    const bg = this.bg.onSystem(rec, (key) => this.mapper.toolNames.get(key));
+    if (bg?.type === "background") {
+      for (const task of bg.tasks) this.backgroundTasks.set(task.id, { callId: task.callId, label: task.description || task.kind });
+      this.emit(bg);
+    }
+    if (typeof id === "string" && this.backgroundTasks.has(id) && (rec.subtype === "task_notification" ||
+        (rec.subtype === "task_updated" && ["completed", "failed", "stopped", "killed"].includes(rec.patch?.status)))) {
+      const task = this.backgroundTasks.get(id)!;
+      this.backgroundTasks.delete(id);
+      const status = rec.status ?? rec.patch?.status;
+      const exit = rec.exit_code ?? rec.patch?.exit_code;
+      this.emit({ type: "task_finished", task: id, ...task, status: status === "failed" ? "Failed" :
+        status === "stopped" || status === "killed" ? "Stopped" : "Finished",
+        ...(typeof exit === "number" ? { exitCode: exit } : {}) });
+    }
     switch (rec.subtype) {
       case "init": {
         if (typeof rec.model === "string" && rec.model !== this.mapper.initModel) {
@@ -675,8 +706,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   async history(): Promise<NormalizedEvent[]> {
-    if (this.file && existsSync(this.file)) return this.mapper.resume(historyEvents(this.file));
-    if (this.forked && this.forked.file === this.file) return this.mapper.resume(historyEvents(this.forked.fromFile, this.forked.at));
+    if (this.file && existsSync(this.file)) return this.mapper.resume(historyEvents(this.file, undefined, this.launches));
+    if (this.forked && this.forked.file === this.file) return this.mapper.resume(historyEvents(this.forked.fromFile, this.forked.at, this.launches));
     return [];
   }
 
@@ -722,7 +753,8 @@ export class ClaudeAdapter implements ProviderAdapter {
     const tokens = n(r.totalTokens);
     const updated = tokens && tokens >= 200_000 && this.file ? statSync(this.file, { throwIfNoEntry: false })?.mtimeMs : null;
     const compactAt = updated ? updated + 70 * 60_000 : null;
-    return { contextTokens: tokens, ...(compactAt ? { compactAt } : {}), contextWindow: n(r.maxTokens), percent: n(r.percentage), cost: cost > 0 ? cost : null };
+    const threshold = n(r.autoCompactThreshold);
+    return { contextTokens: tokens, ...(threshold && r.isAutoCompactEnabled !== false ? { autoCompactThreshold: threshold } : {}), ...(compactAt ? { compactAt } : {}), contextWindow: n(r.maxTokens), percent: n(r.percentage), cost: cost > 0 ? cost : null };
   }
 
   /** `get_usage`: the plan's windows, as T3 Code reads them. An API-key account has none. */

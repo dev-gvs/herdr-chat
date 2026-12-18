@@ -66,6 +66,7 @@ export class Timeline {
   }
 
   scrub(y, height, cx) {
+    this.motion = null;
     const max = Math.max(0, this.contentTotal - this.viewH);
     this.turnAnchor = this.want = null;
     this.top = max * Math.max(0, Math.min(1, y / Math.max(1, this.viewH - height)));
@@ -74,6 +75,7 @@ export class Timeline {
   }
 
   scrollBy(dy) {
+    this.motion = null;
     this.want = null;
     if (this.turnAnchor) {
       this.turnAnchor = null;
@@ -105,7 +107,35 @@ export class Timeline {
     this.heightsSeen = debug.trace();
   }
 
+  rowOffset(id) {
+    return this.laid?.offs[this.laid.items.findIndex(item => item.id === id)];
+  }
+
+  animateTo(target, cx, follow = false) {
+    const from = this.top;
+    const to = Math.max(0, Math.min(target, this.contentTotal - this.viewH));
+    const motion = this.motion = {};
+    this.want = this.turnAnchor = this.anchor = null;
+    this.extraPad = 0;
+    this.sticky = false;
+    cx.spawn(async ctx => {
+      const start = Date.now();
+      while (this.motion === motion) {
+        const f = Math.min(1, (Date.now() - start) / 200);
+        this.top = from + (to - from) * (1 - (1 - f) ** 3);
+        if (f === 1) {
+          this.motion = null;
+          if (follow) this.toBottom();
+        }
+        ctx.notify();
+        if (f === 1) break;
+        await ctx.sleep(16);
+      }
+    });
+  }
+
   toBottom() {
+    this.motion = null;
     this.sticky = true;
     this.want = null;
     this.turnAnchor = null;
@@ -114,6 +144,7 @@ export class Timeline {
 
   // Pin a newly sent user row near the top (24px) so reading space opens below as the answer streams.
   anchorTurn(id) {
+    this.motion = null;
     if (!id) return;
     this.turnAnchor = { id };
     this.sticky = false;
@@ -134,6 +165,7 @@ export class Timeline {
 
   // Restore a previously remembered reading position.
   restorePosition(pos) {
+    this.motion = null;
     if (!pos || pos.atEnd) return this.toBottom();
     this.sticky = false;
     this.turnAnchor = null;
@@ -149,6 +181,7 @@ export class Timeline {
   // down (find: about where the match is in a long message). Held a few frames, as the rows above it
   // are measured.
   reveal(id, frac = 0, at = null) {
+    this.motion = null;
     this.want = { id, frac, at, frames: 0 };
   }
 

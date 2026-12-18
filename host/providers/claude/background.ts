@@ -64,6 +64,9 @@ export class ClaudeBackground {
         id: t.task_id, kind,
         ...(description ? { description } : {}),
         ...(t.awaited === true ? { awaited: true } : {}),
+        ...(t.needsUserAction === true || t.needs_user_action === true || t.requires_user_action === true ||
+          (kind === "command" || kind === "monitor") && /^(?:waiting for (?:you to |user (?:action|input|authentication))|please (?:sign in|log in|authenticate)\b)/i.test(s?.progress ?? description)
+          ? { needsUserAction: true } : {}),
         ...(s?.progress ? { progress: s.progress, updatedAt: s.updatedAt } : {}),
         ...(s ? { startedAt: s.at } : {}),
         ...(s?.callId ? { callId: s.callId } : {}),

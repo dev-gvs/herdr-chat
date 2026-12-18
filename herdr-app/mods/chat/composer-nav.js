@@ -65,6 +65,11 @@ export function navigate(chat, key, cx) {
   if (blocked(chat) || !edges(chat.composer.ta).includes(key)) return;
   const t = chat.timeline;
   if (key === "undo" || key === "redo") chat.composer.ta[key]();
+  else if (t.animateTo) {
+    const page = t.viewH * 0.85;
+    const y = key === "home" ? 0 : key === "end" ? Infinity : t.top + (key === "pageup" ? -page : page);
+    t.animateTo(y, cx, key === "end");
+  }
   else if (key === "end") t.toBottom();
   else if (key === "home") t.scrollBy(t.total);
   else t.scrollBy((key === "pageup" ? 1 : -1) * t.viewH * 0.85);

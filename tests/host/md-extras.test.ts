@@ -55,7 +55,7 @@ test("footnotes preserve references and group continuation lines", () => {
   const b: any = splitBlocks(text, false)[1];
   assert.equal(b.kind, "footnotes");
   assert.deepEqual(b.items, [{ id: "x", label: "x", body: "first\ncontinuation" }, { id: "2", label: "2", body: "second" }]);
-  assert.ok(render(text).some(n => n._md === "Read[^x]"));
+  assert.ok(render(text).some(n => n._md === "Read[x](herdr-note://x)"));
 });
 
 test("fade runs on new streaming prose only", async () => {

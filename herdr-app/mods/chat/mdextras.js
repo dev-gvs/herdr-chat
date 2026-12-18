@@ -62,9 +62,33 @@ export function readExtra(lines, start) {
   return { end, block: { kind: "footnotes", items } };
 }
 
-export function extraSegments(b) {
-  if (b.kind === "details") return [b.summary, b.body];
-  if (b.kind === "alert") return [b.body];
+export function nestedBlocks(text) {
+  const lines = text.split("\n"), parts = [];
+  let start = 0, fence = null;
+  for (let i = 0; i < lines.length;) {
+    const run = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(lines[i]);
+    if (run) {
+      if (!fence) fence = run[1];
+      else if (run[1].startsWith(fence) && !run[2].trim()) fence = null;
+    }
+    const extra = !fence && readExtra(lines, i);
+    if (!extra) { i++; continue; }
+    const before = lines.slice(start, i).join("\n").trimEnd();
+    if (before) parts.push({ text: before });
+    parts.push(extra.block);
+    i = start = extra.end;
+  }
+  if (!parts.length) return [{ text }];
+  const tail = lines.slice(start).join("\n").trimEnd();
+  if (tail) parts.push({ text: tail });
+  return parts;
+}
+
+export function extraSegments(b, depth = 0) {
+  if (b.kind === "details" || b.kind === "alert") {
+    const body = depth >= 16 ? [b.body] : nestedBlocks(b.body).flatMap(child => extraSegments(child, depth + 1));
+    return b.kind === "details" ? [b.summary, ...body] : body;
+  }
   if (b.kind === "footnotes") return b.items.flatMap(item => [item.label, item.body]);
   return [b.text];
 }
@@ -100,20 +124,23 @@ export function extraView(key, b, c, marks, render, { div, h_flex, v_flex, alpha
       .children(b.items.map(({ label, body }, i) => h_flex().items_start().gap(6)
         .child(render("label-" + i, label))
         .child(div().min_w(0).flex_1().child(render("note-" + i, body)))
-        .child(div().text_size(11).child("↩"))));
+        .child(div().id(key + "-back-" + i).min_w(16).text_size(11).font_semibold().text_color(t.accent)
+          .when(c.noteRefs?.has(b.items[i].id), e => e.cursor_pointer().tooltip("Back to reference")
+            .on_click((_, cx) => c.jumpNote(c.noteRefs.get(b.items[i].id), cx))).child("↩"))));
   }
   const id = c.owner + "|" + key;
   let open = disclosures.get(id) ?? b.open;
   const summary = render("summary", b.summary);
   if (!open && marks) {
     const start = marks.n;
-    marks.skip(b.body);
+    for (const segment of extraSegments(b, c.depth ?? 0).slice(1)) marks.skip(segment);
     if (marks.active >= start && marks.active < marks.n) {
       marks.n = start;
       open = true;
       disclosures.set(id, true);
     }
   }
+  if (c.noteTarget && b.body.includes("[^" + c.noteTarget + "]")) open = true;
   return v_flex().min_w(0).my(8).border_t_1().border_b_1().border_color(line)
     .child(h_flex().id("details-" + key).w_full().py(8).gap(8).items_center().cursor_pointer()
       .text_size(14).font_medium().text_color(t.foreground)

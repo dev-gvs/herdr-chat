@@ -1,6 +1,6 @@
 import { alpha } from "./util.js";
 
-export function proseStyle(t, { surface = "assistant" } = {}) {
+export function proseStyle(t, { surface = "assistant", appearance } = {}) {
   return {
     headings: {
       1: { size: 20, weight: 600 },
@@ -11,7 +11,7 @@ export function proseStyle(t, { surface = "assistant" } = {}) {
       6: { size: 14, weight: 500, color: t.muted },
     },
     inline_code: {
-      font_size: 12, radius: 4, px: 4, py: 1,
+      font_size: Math.round((appearance?.prose?.size ?? 14) * 0.85), radius: 4, px: 4, py: 1,
       bg: alpha(t.foreground, 0.10), color: t.foreground,
     },
     blockquote: { border_width: 2, border_color: alpha(t.foreground, 0.35), pl: 13, color: "inherit" },

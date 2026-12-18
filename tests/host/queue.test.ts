@@ -287,3 +287,22 @@ test("reconnect (pi): a client that connects mid-run sees the held follow-ups in
     await h.stop();
   }
 });
+
+test("stashing an edited head resumes the next follow-up without dispatching the original", async () => {
+  const h = await pi("queue-stash");
+  try {
+    const c = h.client;
+    await c.req("send", { text: "work first" });
+    await c.waitFor(running, 5000, "tool running");
+    for (const text of ["stash me", "next"]) await c.req("send", { text, mode: "followUp" });
+    await c.waitFor(x => x.state.queue.followUp.length === 2, 2000, "queued");
+    const [message] = c.state.queue.heldIds;
+    await assert.rejects(c.req("queue_revise", { message, action: "stash" }), /no longer active/);
+    await c.req("queue_revise", { message, action: "begin" });
+    await c.waitFor(x => idle(x) && x.state.queue.editing === message, 8000, "waiting for edit");
+    await c.req("queue_revise", { message, action: "stash" });
+    await c.waitFor(answered(/^ok: next/), 15000, "remaining prompt");
+    assert.ok(!users(c).includes("queued:stash me"));
+    assert.equal(c.state.queue.editing, undefined);
+  } finally { await h.stop(); }
+});

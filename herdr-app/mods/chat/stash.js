@@ -54,6 +54,7 @@ export class Stash {
   // Ctrl+S.
   key(cx) {
     const v = this.v;
+    if (v.editingQueued?.saving || v.heldSend) return v.flash("Finish the pending send or edit first", cx);
     const c = v.composer;
     const text = c.value.replace(/\s+$/, "");
     const images = c.chips.filter((x) => !x.pending).map((x) => ({ path: x.path, size: x.size ?? null }));
@@ -67,10 +68,21 @@ export class Stash {
     const list = this.entries();
     if (list.length >= STASH_MAX) return v.flash(`The stash holds ${STASH_MAX} prompts. Put one back or delete one to make room`, cx);
     const wire = v.quotes.wrap(text, c);
-    save([{ id: `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, text: wire, images, at: Date.now() }, ...list]);
+    const entry = { id: `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, text: wire, images, at: Date.now() };
+    try {
+      save([entry, ...list]);
+    } catch {
+      return v.flash("Could not save to the stash", cx);
+    }
+    if (v.editingQueued?.id) return v.finishRevision(cx, "stash", undefined, undefined, entry.id);
+    v.editingQueued = null;
     c.clear();
     v.quotes.clear();
     v.flash(`Stashed · ${list.length + 1} in the stash`, cx);
+  }
+
+  rollback(id) {
+    save(this.entries().filter(entry => entry.id !== id));
   }
 
   restore(id, cx) {

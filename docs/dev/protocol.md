@@ -149,7 +149,7 @@ type ChatState = {
   thinking: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | null;
   plan: { explanation?: string;  // the agent's current plan, shown above the composer (v3.6); null: none
           steps: { text: string; status: "pending" | "in_progress" | "completed" }[] } | null;
-  usage: { contextTokens: number | null; compactAt?: number; contextWindow: number | null; percent: number | null;
+  usage: { contextTokens: number | null; compactAt?: number; autoCompactThreshold?: number; inputTokens?: number; cachedInputTokens?: number; outputTokens?: number; contextWindow: number | null; percent: number | null;
            cost: number | null } | null;
   queue: { steering: string[]; followUp: string[] };
   dialog: Dialog | null;         // the oldest open extension dialog; answer it to see the next
@@ -193,7 +193,7 @@ Each item has `id` (stable for its lifetime), `kind` and `ts` (epoch ms).
 type Item =
   | { id; kind: "user"; ts; text: string; images: number; imagePaths?: string[];
       imageSizes?: ({ w: number; h: number } | null)[];   // v3.7: pixel size of each of imagePaths
-      source: "composer" | "external" | "queued" | "extension"; from?: string;
+      source: "composer" | "external" | "queued" | "extension"; steer?: true; from?: string;
       skills?: { name: string; command: string; path?: string; body?: string }[];   // v3.8
       skill?: { name: string; command: string; path?: string; body?: string };      // the first of skills, for mods before v3.8
       files?: { path: string; name: string; bytes: number | null }[];   // v3.8 (fork): attached PDFs (bytes null: the file is gone)
@@ -219,6 +219,8 @@ type Item =
                                   //     by the file's extension (same bounds as `output`)
       detail: ToolDetail }
   | { id; kind: "notice"; ts; level: "info" | "warning" | "error";
+      taskResult?: { item?: string; status: string; exitCode?: number };
+      compaction?: { outcome: string; before?: number; after?: number; error?: string };
       source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan" | "session";
       text: string; spans?: Span[] }
   | { id; kind: "custom"; ts; customType: string; text: string };   // display:true custom messages
@@ -765,6 +767,7 @@ background: {                    // what the agent has running in the background
   kind: "subagent" | "command" | "monitor" | "background_task";
   description?: string;          // what the agent called it
   command?: string;              // a shell's command line (the agent's, else its Bash card's)
+  needsUserAction?: boolean;    // waiting for input or approval
   awaited?: boolean;             // the agent waits on it before it finishes
   startedAt?: number;            // epoch ms, when the host first saw it
   item?: string;                 // the tool card that started it
@@ -1163,7 +1166,7 @@ historyPending: boolean;   // the agent is starting on a session whose history i
 
 - A draft for a new session waits behind any running turn. Its id is in `state.queue.freshIds` and it cannot steer.
 - For queued messages with attachments, `state.queue.attachments` maps message ids to arrays of local image or PDF paths, in prompt order.
-- When the host has follow-ups, `state.queue.heldIds` lists their ids in order. An active edit has `state.queue.editing` equal to its id. For `queue_revise`, pass `message` and `action` (`begin`, `save`, `cancel`, `up` or `down`). The result is `{text, images}`. The host pauses at an edited row until save or cancel. Save takes `text` and `images` and preserves the id, position and sender. A client can cancel a pending edit after reconnecting. Provider queues still use `queue_edit` when the provider allows withdrawal.
+- When the host has follow-ups, `state.queue.heldIds` lists their ids in order. An active edit has `state.queue.editing` equal to its id. For `queue_revise`, pass `message` and `action` (`begin`, `save`, `cancel`, `stash`, `up` or `down`). The result is `{text, images}`. The host pauses at an edited row until save, cancel or stash. After writing the stash locally, the client requests `stash` to remove the edited row and resume dispatch in one operation. On rejection the client removes the new stash entry and keeps the draft. Save takes `text` and `images` and preserves the id, position and sender. A client can cancel a pending edit after reconnecting. Provider queues still use `queue_edit` when the provider allows withdrawal.
 - `side_chat` accepts an optional `after`, the item id of the last assistant response of a turn. The provider forks through that turn. A missing or ambiguous boundary is an error. The result also has `base`, the inherited user turn count. In the new session, `branch_context` takes `{base, session}` and returns `{messages: [{role, text}]}` for subsequent top-level prompts and replies. The parent composer receives the selection as a removable attachment. The user sends it.
 - `prompt_link` takes `{item}` or `{key}` and returns `{item, key}`. The key is the zero-based prompt ordinal and a digest of the session path and prompt. Paste `herdr-chat://<chat>/prompt/<key>` into a chat and press Enter to navigate to the prompt in an open chat in the same window.
 

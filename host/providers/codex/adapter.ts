@@ -1381,7 +1381,8 @@ export class CodexAdapter implements ProviderAdapter {
     if (!u) return { contextTokens: null, contextWindow: null, percent: null, cost: null };
     const tokens = num(u.last?.totalTokens) ?? null;
     const window = num(u.modelContextWindow) ?? null;
-    return { contextTokens: tokens, contextWindow: window, percent: tokens !== null && window ? Math.round((tokens / window) * 1000) / 10 : null, cost: null };
+    return { contextTokens: tokens, inputTokens: num(u.last?.inputTokens), cachedInputTokens: num(u.last?.cachedInputTokens),
+      outputTokens: num(u.last?.outputTokens), contextWindow: window, percent: tokens !== null && window ? Math.round((tokens / window) * 1000) / 10 : null, cost: null };
   }
 
   /**

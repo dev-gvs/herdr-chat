@@ -1,3 +1,5 @@
+import { font } from "./appearance.js";
+import { settings } from "herdr";
 import { pasteLinks } from "./pastelinks.js";
 // The composer: a growing Textarea, its key bindings, the slash and @file
 // menus, image chips and prompt history. The view owns what Enter, Esc and
@@ -564,14 +566,14 @@ export class Composer {
       if (e.key === this.held?.digit) this.held = null;
       if (CARET_KEYS.has(e.key)) cx.notify();
     }).on_mouse_up("left", (_e, cx) => cx.notify());
-    wrap = wrap.child(Textarea.new(this.ta).w_full().px(16).pt(14).pb(4).text_size(14).text_color(t.foreground).bg(alpha(t.background, 0))
+    wrap = wrap.child(font(Textarea.new(this.ta).w_full().px(16).pt(14).pb(4), c.appearance?.composer, 14).text_color(t.foreground).bg(alpha(t.background, 0))
       .token((tok, _cx) => mdTokenEl(tok, t, c.mono) ?? skillPillEl(tok, t) ?? modelPillEl(tok, t) ?? quoteChip(tok, t))
       .on_token_click((e, cx) => { if (this.tokenClick(e)) cx.notify(); else c.tokenClick?.(e, cx); }));
     const working = c.working;
     const typed = Boolean(this.value.trim() || this.chips.length);
     const shell = Boolean(c.shell);
     const tokens = c.compactTokens && (c.compactTokens >= 1e6 ? (c.compactTokens / 1e6).toFixed(1) + "M" : Math.round(c.compactTokens / 1000) + "k");
-    const busy = c.busy || c.held || this.chips.some(ch => ch.pending);
+    const busy = c.busy || c.held;
     const enabled = typed && !busy && !c.promptLengthError;
     const size = c.width < 640 ? 36 : 32;
     const name = sendIcon({ ...c, busy });
@@ -589,7 +591,9 @@ export class Composer {
       .child(busy && typeof glyph.spin === "function" ? glyph.spin(900) : glyph);
     const showSend = typed || busy || !working || c.editing || c.question;
     const showStop = working && !c.question && (!showSend || c.stopPhase || c.editing);
-    return v_flex().id("composer-card").w_full().rounded(16).border_1().border_color(shell ? alpha(t.ansi2, 0.5) : alpha(t.foreground, this.focused ? 0.14 : 0.07)).bg(t.surface)
+    const dark = settings()?.dark !== false;
+    const outline = (dark ? 0.05 : 0.08) + (this.focused ? 0.07 : 0) + (c.appearance?.contrast ? 0.12 : 0);
+    return v_flex().id("composer-card").w_full().rounded(16).border_1().border_color(shell ? alpha(t.ansi2, 0.5) : alpha(dark ? "#ffffff" : "#000000", outline)).bg(alpha((dark ? t.raised : t.surface) ?? t.surface, 0.97)).shadow_sm()
       // Any press on the card (its padding, the footer row) is a press on the field: only the text area itself took it.
       .on_mouse_down("left", (_e, cx) => { this.ta.focus(); cx.timer.after(0, () => this.ta.focus()); })
       .child(wrap)

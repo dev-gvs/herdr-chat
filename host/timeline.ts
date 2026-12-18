@@ -38,7 +38,7 @@ type Nested = { parent?: string };
 /** `skills`: the skills the message invokes, in order, drawn as pills; `text` is then what the person wrote after them. */
 export type UserItem = Nested & {
   id: string; kind: "user"; ts: number; text: string; images: number; imageFiles?: ImageFile[];
-  source: UserSource; from?: string; skills?: SkillRef[]; files?: AttachedFile[];
+  source: UserSource; steer?: true; from?: string; skills?: SkillRef[]; files?: AttachedFile[];
   /** The model or effort changed since the last run (modelswitch.ts): a divider above it. */
   modelSwitch?: ModelSwitch;
   /** The person stopped the run this message started (rows.js folds it as "You stopped after …"). */
@@ -79,7 +79,7 @@ export type ToolItem = Nested & {
   /** A `!command` the person ran (protocol v3.8). */
   shell?: true;
 };
-export type NoticeItem = Nested & { id: string; kind: "notice"; ts: number; level: "info" | "warning" | "error"; source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan" | "session"; text: string; spans?: Span[] };
+export type NoticeItem = Nested & { id: string; kind: "notice"; ts: number; taskResult?: { item?: string; status: string; exitCode?: number }; compaction?: { outcome: string; before?: number; after?: number; error?: string }; level: "info" | "warning" | "error"; source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan" | "session"; text: string; spans?: Span[] };
 export type CustomItem = Nested & { id: string; kind: "custom"; ts: number; customType: string; text: string };
 export type PlanStep = { text: string; status: "pending" | "in_progress" | "completed" };
 /** A list of steps: the agent's plan (chat state, shown above the composer), or a subagent's card. */
@@ -303,10 +303,11 @@ export class Timeline {
     }
   }
 
-  updateNotice(id: string, patch: Partial<Pick<NoticeItem, "level" | "text">>): void {
+  updateNotice(id: string, patch: Partial<Pick<NoticeItem, "level" | "text" | "compaction">>): void {
     const n = this.byId.get(id);
     if (!n || n.kind !== "notice") return;
     if (patch.level) n.level = patch.level;
+    if (patch.compaction) n.compaction = patch.compaction;
     if (patch.text !== undefined) {
       const spans = toSpans(patch.text);
       n.text = spans.map((s) => s.text).join("");

@@ -12,6 +12,16 @@ import { alpha, icon } from "./util.js";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 
+const MODE = "herdr-chat:usage-mode";
+export const usageMode = () => globalThis.localStorage?.getItem(MODE) === "used";
+export function usageToggle(t) {
+  const used = usageMode();
+  return div().id("usage-mode").px(6).py(3).rounded(5).text_size(11.5).text_color(t.muted).cursor_pointer()
+    .hover(s => s.bg(t.hover)).tooltip(used ? "Show remaining" : "Show used")
+    .on_click((_, cx) => { localStorage.setItem(MODE, used ? "remaining" : "used"); cx.notify(); })
+    .child(used ? "Used" : "Remaining");
+}
+
 export const remaining = (w) => Math.round(100 - Math.max(0, Math.min(100, w.usedPercent)));
 
 function elapsedShare(w, now) {
@@ -80,8 +90,9 @@ export function limitsChip(v, t, { tiny = false } = {}) {
   const tight = windows.length ? windows.reduce((a, b) => (remaining(b) < remaining(a) ? b : a)) : null;
   const left = tight ? remaining(tight) : null;
   const color = left !== null ? tone(left, t) : t.muted;
+  const percent = usageMode() ? 100 - left : left;
   const tip = tight ? `Usage limits · ${tight.label}: ${left}% left` : "Usage limits · click to check";
-  const label = left !== null ? `${left}%` : v.limitsLoading ? "…" : "Limits";
+  const label = left !== null ? percent + "%" + (usageMode() ? " used" : "") : v.limitsLoading ? "…" : "Limits";
   const chip = h_flex().id("chip-limits").h(28).px(tiny ? 6 : 8).gap(5).items_center().rounded(8).flex_none().cursor_pointer()
     .text_size(11.5).text_color(color).hover((st) => st.bg(t.hover))
     .when(Boolean(v.limitsOpen), (e) => e.bg(t.hover))
@@ -101,9 +112,12 @@ function limitsPanel(v, t) {
   const loading = Boolean(v.limitsLoading);
   const error = v.limitsError ?? null;
   const accent = t.accent;
+  const used = usageMode();
   const rows = windows.map((w) => {
     const left = remaining(w);
     const timeLeft = paceLeft(w, now);
+    const value = used ? 100 - left : left;
+    const mark = used && timeLeft != null ? 100 - timeLeft : timeLeft;
     const pace = paceOf(w, now);
     const reset = resetsIn(w, now);
     const tip = [timeLeft !== null ? `${left}% left · ${timeLeft}% of the window left` : `${left}% left`,
@@ -111,13 +125,13 @@ function limitsPanel(v, t) {
       w.resetsAt != null ? (reset ? `Resets ${upcoming(w.resetsAt, now)} · ${reset}` : `Resets ${upcoming(w.resetsAt, now)}`) : null].filter(Boolean).join("\n");
     const bar = div().id(`limit-bar-${w.id}`).relative().h(24).w(110).flex_none().tooltip(tip)
       .child(div().absolute().left(0).right(0).top(9).h(6).rounded(3).bg(t.raised))
-      .when(left > 0, (e) => e.child(div().absolute().left(0).top(9).h(6).rounded(3).bg(left <= 20 ? tone(left, t) : accent).w(Math.max(3, (110 * left) / 100))))
+      .when(value > 0, (e) => e.child(div().absolute().left(0).top(9).h(6).rounded(3).bg(left <= 20 ? tone(left, t) : accent).w(Math.max(3, (110 * value) / 100))))
       .when(timeLeft !== null, (e) => e.child(div().absolute().top(5).h(14).w(2).rounded(1).bg(t.foreground)
-        .left(Math.max(2, Math.min(106, (110 * timeLeft) / 100) - 1))));
+        .left(Math.max(2, Math.min(106, (110 * mark) / 100) - 1))));
     return h_flex().id(`limit-${w.id}`).h(26).gap(12).items_center()
       .child(h_flex().w(200).flex_none().gap(8).items_center().text_size(12)
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(w.label))
-        .child(div().flex_none().font_medium().text_color(t.foreground).child(`${left}% left`)))
+        .child(div().flex_none().font_medium().text_color(t.foreground).child(used ? `${value}% used` : `${left}% left`)))
       .child(bar)
       .child(h_flex().w(118).flex_none().gap(6).items_center().text_size(12).text_color(t.muted)
         .when(Boolean(pace), (e) => e.child(div().id(`limit-pace-${w.id}`).tooltip(PACE[pace].label).child(icon(PACE[pace].icon, 13))))
@@ -129,7 +143,7 @@ function limitsPanel(v, t) {
     .child(h_flex().gap(8).items_center().pb(2)
       .child(icon("gauge", 13).text_color(t.muted))
       .child(div().flex_1().text_size(12.5).font_medium().text_color(t.foreground).child("Usage limits"))
-      .child(div().text_size(11.5).text_color(t.dim).child(meta)))
+      .child(usageToggle(t)).child(div().text_size(11.5).text_color(t.dim).child(meta)))
     .when(rows.length > 0, (e) => e.children(rows))
     .when(!rows.length, (e) => e.child(div().id("limits-empty").py(4).text_size(12).text_color(error ? t.blocked : t.muted).child(emptyText)))
     .when(Boolean(rows.length && error), (e) => e.child(div().id("limits-error").pt(2).text_size(11.5).text_color(t.blocked).child(error)));

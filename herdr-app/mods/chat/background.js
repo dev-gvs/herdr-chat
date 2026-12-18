@@ -164,7 +164,9 @@ export class BackgroundWork {
 
   view(t, c) {
     const tasks = this.tasks();
-    const p = presentBackground(tasks);
+    const needs = tasks.filter(x => x.needsUserAction);
+    const rest = tasks.filter(x => !x.needsUserAction);
+    const p = presentBackground(rest.length ? rest : tasks);
     if (!p) return null;
     const only = p.items.length === 1 ? p.items[0] : null;
     const allCommands = p.items.every((x) => x.task.kind !== "subagent");
@@ -175,7 +177,7 @@ export class BackgroundWork {
     const description = only ? progress : progress ? `${newest.label}: ${progress}` : p.items.map(x => x.label).join(", ");
     const onlyDesc = only?.task.description?.trim();
     const onlyCmd = only?.task.command?.trim();
-    const showDetails = !only || (only.task.kind === "subagent" && Boolean(only.task.item)) ||
+    const showDetails = needs.length > 0 || !only || (only.task.kind === "subagent" && Boolean(only.task.item)) ||
       (Boolean(onlyDesc) && onlyDesc !== onlyCmd && onlyDesc !== only.label) ||
       (Boolean(onlyCmd) && onlyCmd !== only.label) ||
       Boolean(this.outputs.get(only.task.id)?.text) ||
@@ -184,13 +186,17 @@ export class BackgroundWork {
     const head = h_flex().id("bg-strip").min_h(24).px(4).gap(6).items_center().bg(t.background).text_size(12)
       .child(icon(allCommands ? "terminal" : "circle-dashed", 14).text_color(t.dim))
       .child(div().min_w(0).max_w(Math.max(70, c.colW - (showDetails ? 186 : 130))).truncate().text_color(t.muted)
-        .when(Boolean(only?.command), (e) => e.font_family(c.mono)).child(p.title))
+        .when(Boolean(only?.command), (e) => e.font_family(c.mono)).child(needs.length && !rest.length ? "Waiting on you · " + needs.map(x => x.description || x.kind).join(", ") : p.title))
       .child(div().flex_1().min_w(0).truncate().text_color(alpha(t.muted, 0.72)).child(description ?? ""))
       .child(h_flex().flex_none().ml(6).gap(10).items_center()
         .children(started ? [div().flex_none().text_color(t.dim).child(elapsed(c.now - started))] : [])
         .when(Boolean(showDetails), e => e.child(inlineButton("bg-details", "Details", t, (cx) => this.control("bg:details", cx))))
-        .child(inlineButton("bg-stop", stopAll ? "Stopping..." : "Stop", t, (cx) => this.control("bg:stop", cx), { disabled: stopAll })));
-    return head.w_full().transition("opacity", { duration: 150, easing: "ease-out" });
+        .child(inlineButton("bg-stop", stopAll ? "Stopping..." : needs.length && rest.length ? "Stop all" : "Stop", t, (cx) => this.control("bg:stop", cx), { disabled: stopAll })));
+    const strip = head.w_full().transition("opacity", { duration: 150, easing: "ease-out" });
+    return needs.length && rest.length ? v_flex().child(h_flex().id("bg-waiting").h(24).gap(6).items_center().text_size(12)
+      .cursor_pointer().on_click((_, cx) => this.control("bg:details", cx)).text_color(t.blocked)
+      .child(icon("alert", 14)).child(div().truncate().child("Waiting on you · " + needs.map(x => x.description || x.kind).join(", "))))
+      .child(strip) : strip;
   }
 
   details(t, c, height) {
@@ -205,7 +211,7 @@ export class BackgroundWork {
       return v_flex().id(`bg-task-${x.id}`).gap(6).text_size(12.5)
         .child(h_flex().gap(12).items_center()
           .child(div().flex_1().min_w(0).truncate().font_medium().text_color(t.foreground).child(title))
-          .child(div().flex_none().text_size(11.5).text_color(t.muted).child(holds([x]) ? "Waiting" : "Running")))
+          .child(div().flex_none().text_size(11.5).text_color(t.muted).child(x.needsUserAction ? "Waiting on you" : holds([x]) ? "Waiting" : "Running")))
         .when(Boolean(x.progress), e => e.child(div().text_color(t.muted).child(x.progress)))
         .children(x.command ? [commandLine(x.command, c)] : [])
         .children(lines ? [div().max_h(200).overflow_y_scroll().child(outputBox(`bg-${x.id}`, lines, c, { cap: OUTPUT_LINES }))] : [])

@@ -245,7 +245,7 @@ export function queueChips(v, s, t, c) {
       const env = unwrapHc(text);
       const who = from ?? env.from;
       const fresh = q.freshIds?.includes(id);
-      const label = fresh ? "New session" : who ? "Report from " + who : steer ? "Steer" : "Follow-up";
+      const label = fresh ? "New session" : who ? "Report from " + who : steer ? "Steer · waiting to be read" : "Follow-up";
       const sent = parseSent(env.from ? env.text : text);
       const body = sent.parts.map(partText).join("");
       const width = Math.max(80, v.colW() * 0.8);

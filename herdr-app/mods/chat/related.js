@@ -40,25 +40,38 @@ export function subagentPreview(it, children) {
 
 export function relatedModel(v) {
   const now = Date.now();
-  const agents = v.store.items
-    .filter((it) => it.detail?.type === "agent" && !it.parent)
-    .map((it) => {
-      const d = it.detail;
-      const kids = (v.children?.get(it.id) ?? []).filter((k) => k.kind !== "assistant" || k.text?.trim());
-      const running = it.status === "running" || it.status === "pending";
-      const elapsedMs = running && it.ts ? Math.max(0, now - it.ts) : it.durationMs ?? null;
-      return {
-        id: it.id,
-        title: plainLine(d?.description) || it.title || it.name || "Subagent",
-        agentType: d?.agentType ?? null,
-        model: d?.model ?? null,
-        reasoningEffort: d?.reasoningEffort ?? null,
-        status: it.status ?? "done",
-        steps: kids.length,
-        elapsedMs,
-        preview: subagentPreview(it, v.children),
-      };
+  const nodes = v.store.items.filter(it => it.detail?.type === "agent");
+  const ids = new Set(nodes.map(it => it.id));
+  const children = new Map();
+  for (const it of nodes) {
+    const parent = ids.has(it.parent) ? it.parent : null;
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(it);
+  }
+  const agents = [];
+  const seen = new Set();
+  function visit(it, ancestors) {
+    if (seen.has(it.id)) return;
+    seen.add(it.id);
+    const d = it.detail;
+    const kids = (v.children?.get(it.id) ?? []).filter((k) => k.kind !== "assistant" || k.text?.trim());
+    const status = v.store.state?.background?.some(task => task.item === it.id) ? "running" : it.status ?? "done";
+    const running = status === "running" || status === "pending";
+    const elapsedMs = running && it.ts ? Math.max(0, now - it.ts) : it.durationMs ?? null;
+    agents.push({
+      ancestors, id: it.id,
+      title: plainLine(d?.description) || it.title || it.name || "Subagent",
+      agentType: d?.agentType ?? null,
+      model: d?.model ?? null,
+      reasoningEffort: d?.reasoningEffort ?? null,
+      status,
+      steps: kids.length,
+      elapsedMs,
+      preview: subagentPreview(it, v.children),
     });
+    for (const child of children.get(it.id) ?? []) visit(child, [...ancestors, it.id]);
+  }
+  for (const it of children.get(null) ?? []) visit(it, []);
   const sideChats = v.sub ? [] : sideChatsOf(v.chat);
   const parent = v.sub ? { kind: "subagent", chat: v.chat } : v.sideOf ? { kind: v.isFork ? "fork" : "side", chat: v.sideOf } : null;
   const activeCount = agents.filter((a) => a.status === "running" || a.status === "pending").length;
@@ -107,10 +120,10 @@ function relatedPanel(v, m, t) {
         const sc = statusColor(a.status, t);
         const provider = v.store.state.provider ?? v.provider ?? null;
         const modelDisplay = [a.model ? v.modelName(a.model) : null, a.reasoningEffort ? levelLabel(a.reasoningEffort) : null].filter(Boolean).join(" · ");
-        return v_flex().id(`related-agent-${a.id}`).px(8).py(5).gap(2).rounded(6).cursor_pointer()
+        return v_flex().id(`related-agent-${a.id}`).ml(Math.min(5, a.ancestors.length) * 14).px(8).py(5).gap(2).rounded(6).cursor_pointer()
           .hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
-            v.expanded.add(`kids:${a.id}`);
-            go(`details:agent:${a.id}`)(cx);
+            for (const id of [...a.ancestors, a.id]) v.expanded.add(`kids:${id}`);
+            go(`details:agent:${a.ancestors[0] ?? a.id}`)(cx);
           })
           .child(h_flex().gap(6).items_center().text_size(12)
             .child(provider ? providerIcon(provider, 13) : icon("bot", 12).text_color(t.dim))

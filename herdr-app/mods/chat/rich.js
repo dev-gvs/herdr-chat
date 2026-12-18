@@ -4,6 +4,7 @@
 // The host splits and highlights (protocol.md v2 `Block`, `syn:` spans);
 // without blocks a message is one markdown block, as in v1.
 
+import { codeHeight } from "./appearance.js";
 import { div, image } from "gpui-kit";
 import { appHome } from "herdr";
 import { v_flex, h_flex, TextView } from "gpui-base";
@@ -12,7 +13,7 @@ import { proseStyle, taskSource, taskToggle } from "./textstyle.js";
 import { SPACE } from "./space.js";
 import { imagesRow } from "./mdimages.js";
 import { applyLinkChips } from "./linkchips.js";
-import { readExtra, extraView } from "./mdextras.js";
+import { readExtra, extraView, nestedBlocks } from "./mdextras.js";
 import { treeView } from "./mdtree.js";
 import { splitTables } from "./mdtable.js";
 import { tableWithMenu } from "./tablemenu.js";
@@ -30,13 +31,35 @@ export const LINE_H = 19;
 export const prose = (id, text, onSelect, onLink = null, onLinkMenu = null, marks = null, opts = null, index = 0) => {
   const key = JSON.stringify([opts?.chunk, index]);
   text = taskSource(text, opts?.tasks?.get(key));
+  const references = new Map();
+  let anchor = opts?.noteAnchor;
+  if (opts?.notes?.size && text.includes("[^")) {
+    text = text.replace(/`+[^\n`]*`+|\\\[|\[\^([^\]\s]+)\](?!:)/g, (raw, name) => {
+      if (!name || !opts.notes.has(name)) return raw;
+      const url = "herdr-note://" + encodeURIComponent(name);
+      references.set(url, name);
+      opts.noteRefs.set(name, { id, name });
+      return "[" + name.replace(/[\\[\]]/g, "\\$&") + "](" + url + ")";
+    });
+    if (opts.noteJump?.id === id) {
+      const name = opts.noteJump.name;
+      const index = text.indexOf("](herdr-note://" + encodeURIComponent(name) + ")");
+      if (index >= 0) anchor = Math.max(0, index - name.length);
+    }
+  }
   let el = TextView.markdown(id, text).selectable(true);
+  if (anchor != null && typeof el.reveal_range === "function") el = el.reveal_range(anchor, anchor + 1, opts.revealNote);
   if (marks) el = marks.apply(el, text, md => TextView.markdown(id, md).selectable(true));
   if (opts?.t && typeof el.text_style === "function") el = el.text_style(proseStyle(opts.t, opts));
   el = taskToggle(el, text, opts?.tasks, key);
   if (onSelect && typeof el.on_selection_change === "function") el = el.on_selection_change((s, cx) => onSelect(id, s, cx));
-  if (onLink && typeof el.on_link_click === "function") el = el.on_link_click((url, cx) => onLink(url, cx));
-  if (onLinkMenu && typeof el.on_link_context_menu === "function") el = el.on_link_context_menu((url, pos, cx) => onLinkMenu(url, pos, cx));
+  if ((onLink || references.size) && typeof el.on_link_click === "function") el = el.on_link_click((url, cx) => {
+    if (!references.has(url)) return onLink?.(url, cx);
+    const name = references.get(url);
+    opts.noteRefs.set(name, { id, name });
+    opts.jumpNote?.({ name }, cx);
+  });
+  if (onLinkMenu && typeof el.on_link_context_menu === "function") el = el.on_link_context_menu((url, pos, cx) => { if (!references.has(url)) onLinkMenu(url, pos, cx); });
   if (opts?.streaming === true && typeof el.stream_fade === "function") {
     const identity = JSON.stringify([opts.owner, opts.chunk, id, index]);
     if (streamLengths.get(identity) !== text.length) {
@@ -116,6 +139,13 @@ function edges(b) {
 export function blocks(it, c) {
   c = { ...c, streaming: it.streaming === true };
   const list = it.blocks?.length ? it.blocks : [{ type: "markdown", text: it.text ?? "" }];
+  const notes = new Set();
+  for (const b of list) if (b.type === "markdown" && b.text?.includes("[^")) {
+    for (const item of (b.kind === "footnotes" ? b : readExtra(b.text.split("\n"), 0)?.block)?.items ?? []) notes.add(item.id);
+  }
+  const noteJump = c.noteJump?.item === it.id ? c.noteJump : null;
+  c = { ...c, notes, noteRefs: new Map(), noteJump, noteTarget: noteJump?.name,
+    jumpNote: (dest, cx) => c.navigateNote?.(it.id, dest, cx) };
   const marks = c.find?.(it.id); // find in chat (findbar.js): the matches in prose marked, those in code counted
   let prev = null;
   return v_flex().min_w(0).children(list.map((b, i) => {
@@ -134,12 +164,21 @@ export function blocks(it, c) {
       if (parsed?.end === lines.length) extra = parsed.block;
     }
     if (extra) {
-      const render = (part, text) => {
-        const chunk = key + "-" + part;
-        return markdown(c.selId?.(it.id, chunk) ?? chunk, text, c.selected?.(it),
-          { ...c, marks, chunk, favicons: b.favicons, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
+      const draw = (block, path, depth) => {
+        const render = (part, text) => {
+          const chunk = path + "-" + part;
+          if (part === "body" && depth < 16) {
+            const pieces = nestedBlocks(text);
+            if (pieces.some(p => p.kind)) return v_flex().min_w(0).gap(6).children(pieces.map((p, j) =>
+              p.kind ? draw(p, chunk + j, depth + 1) : render("part-" + j, p.text)));
+          }
+          const target = part.startsWith("label-") && noteJump && !noteJump.id && text === noteJump.name;
+          return markdown(c.selId?.(it.id, chunk) ?? chunk, text, c.selected?.(it),
+            { ...c, marks, chunk, noteAnchor: target ? 0 : null, favicons: b.favicons, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
+        };
+        return extraView(path, block, { ...c, depth }, marks, render, { div, h_flex, v_flex, alpha, icon });
       };
-      el = extraView(key, extra, c, marks, render, { div, h_flex, v_flex, alpha, icon });
+      el = draw(extra, key, 0);
     } else if (b.type === "code") {
       const preview = !b.open && !b.unclosed && !it.streaming && /^(markdown|md)$/i.test(b.lang) && c.expanded.has(`preview:${key}`);
       const find = preview ? null : marks?.codeHighlights(b.code ?? "") ?? null;
@@ -155,7 +194,7 @@ export function blocks(it, c) {
     else {
       const md = b.text;
       // The retained view draws the block's own text, so a block with marks is drawn here instead.
-      el = (!marks && !c.streaming && c.codeView?.(key)) || markdown(c.selId ? c.selId(it.id, `md-${it.id}-${i}`) : `md-${it.id}-${i}`, md + (defs ? `\n\n${defs}` : ""), c.selected?.(it), { streaming: c.streaming, marks, tasks: c.tasks, chunk: key, favicons: b.favicons, owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
+      el = (!marks && !c.streaming && !notes.size && c.codeView?.(key)) || markdown(c.selId ? c.selId(it.id, `md-${it.id}-${i}`) : `md-${it.id}-${i}`, md + (defs ? `\n\n${defs}` : ""), c.selected?.(it), { ...c, streaming: c.streaming, marks, tasks: c.tasks, chunk: key, favicons: b.favicons, owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
     }
     return div().pt(extra?.kind === "footnotes" ? 0 : gap).child(el);
   }));
@@ -247,12 +286,12 @@ export function codeCard(key, lang, code, lines, open, c, find = null, title = n
       .when(Boolean(command), (e) => e.child(runButton(key, lang, command, c)))
       .when(!open && HTML.test(lang ?? "") && Boolean(c.previewHtml), (e) => e.child(previewButton(key, code, c)))
       .child(copyButton(`code:${key}`, code, c)));
-  const cols = wrapped && c.colW ? Math.max(10, Math.floor((c.colW - 26) / 7.5)) : Infinity;
+  const cols = wrapped && c.colW ? Math.max(10, Math.floor((c.colW - 26) / (0.6 * (c.appearance?.code?.size ?? 12.5)))) : Infinity;
   const body = rendered ? div().px(12).py(8).child(rendered) : (c.codeBody ? c.codeBody(highlighted, texts, wrapped, start)
     : wrapped ? v_flex().px(12).py(8).overflow_hidden().children(wrapRows(texts, cols).map((row) =>
         codeLine(row.c0 === 0 && row.last ? highlighted[row.r] : sliceSpans(highlighted[row.r], row.c0, row.c0 + row.len), t, t.foreground)))
       : v_flex().px(12).py(8).overflow_hidden().children(highlighted.map((l) => codeLine(l, t, t.foreground))))
-    .font_family(c.mono).text_size(12.5).line_height(`${LINE_H}px`).text_color(t.foreground);
+    .font_family(c.mono).text_size(c.appearance?.code?.size ?? 12.5).line_height(`${codeHeight(c.appearance)}px`).text_color(t.foreground);
   const pageButton = (delta, label) => h_flex().id(`page-${key}-${delta}`).cursor_pointer().px(6)
     .hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { move(delta); cx.notify(); }).child(label);
   const foot = !rendered && n > CODE_CAP
@@ -299,7 +338,7 @@ function mermaid(key, b, c, marks) {
       .when(c.svgHover === key, (e) => e.child(div().absolute().top(8).right(8).w(26).h(26).flex().items_center().justify_center()
         .rounded(6).bg(alpha(t.popover, 0.92)).border_1().border_color(t.input).text_size(14).text_color(t.foreground).child("⤢")));
   } else {
-    body = v_flex().id(`ascii-${key}`).px(12).py(8).overflow_hidden().font_family(c.mono).text_size(12.5).line_height(`${LINE_H}px`)
+    body = v_flex().id(`ascii-${key}`).px(12).py(8).overflow_hidden().font_family(c.mono).text_size(c.appearance?.code?.size ?? 12.5).line_height(`${codeHeight(c.appearance)}px`)
       .children(b.ascii.map((l) => codeLine(l, t, t.foreground)));
   }
   return v_flex().w_full().rounded(10).overflow_hidden().border_1().border_color(t.border).bg(c.codeBg)

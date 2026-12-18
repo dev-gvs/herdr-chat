@@ -129,7 +129,10 @@ export class Minimap {
   go(i, cx) {
     const turn = this.list[i];
     if (!turn) return;
-    this.v.timeline.reveal(turn.id, 0, TARGET);
+    const t = this.v.timeline;
+    const offset = t.rowOffset?.(turn.id);
+    if (offset != null && cx) t.animateTo(offset - TARGET, cx);
+    else t.reveal(turn.id, 0, TARGET);
     this.v.debug?.mark();
     cx?.notify();
   }
@@ -170,6 +173,7 @@ export class Minimap {
 
   // gutter: the space left of the answers (layout px); viewH: the timeline's height.
   view(t, { gutter, viewH }) {
+    if (this.passThrough) return null;
     const shown = this.measure();
     if (!shown) { this.geo = null; return null; }
     const n = this.list.length;
@@ -197,15 +201,16 @@ export class Minimap {
       const d = activeMark == null ? null : Math.abs(m - activeMark);
       const scale = d == null ? FISHEYE[3] : FISHEYE[Math.min(d, 3)];
       const color = lit ? alpha(t.foreground, 0.55) : alpha(t.muted, d === 0 ? 0.6 : 0.25);
-      return div().absolute().left(0).top(4 + topPct(m, marks) * height - 1).h(2).w(STRIP_W * scale).rounded(1).bg(color);
+      return div().id("mark-" + m).transition("width", { duration: 150, easing: "ease-out" }).absolute().left(0).top(4 + topPct(m, marks) * height - 1).h(2).w(STRIP_W * scale).rounded(1).bg(color);
     }) : [];
 
     let rail = div().id("minimap-rail").absolute().left(0).top(NAV + 6 - 4).w(hit.width).h(height + 8).cursor_pointer()
       .key_context(KEYS)
+      .on_scroll_wheel((e, cx) => { cx.stop_propagation(); this.v.wheelTimeline(e, cx); })
       .on_mouse_down("left", () => { this.pressed = true; })
       .on_mouse_up("left", () => { this.pressed = false; })
       .on_mouse_move((e, cx) => {
-        if (e.pressed_button && !this.pressed) return;
+        if (e.pressed_button && !this.pressed) { this.passThrough = true; cx.notify(); return; }
         const i = this.pointerAt(e);
         if (i != null && i !== this.active) { this.active = i; cx.notify(); }
       })

@@ -147,7 +147,7 @@ function keptReplies(rows, from) {
 // reply stays on screen beside the fold, out of its group (t3code). A run the
 // person stopped stays unfolded while it's the latest, then folds as "You
 // stopped after …" (t3code), whatever its stop left failed.
-function foldRun(rows, from, ms, isOpen, stopped, latest) {
+function foldRun(rows, from, ms, isOpen, stopped, latest, run) {
   if (stopped && latest) return;
   const standalone = stopped ? new Set() : splitTrailingUnsettled(rows, from);
   const work = [];
@@ -159,6 +159,8 @@ function foldRun(rows, from, ms, isOpen, stopped, latest) {
   const open = isOpen(id);
   const first = rows[hidden[0]];
   const foldRow = { id, kind: "fold", ms, open, first: first.kind === "group" ? first.items[0].id : first.id, ...(stopped ? { stopped: true } : {}) };
+  if (run.continued) foldRow.continued = true;
+  if (run.cut) foldRow.cut = true;
   if (open) { rows.splice(hidden[0], 0, foldRow); return; }
   for (let k = hidden.length - 1; k >= 0; k--) rows.splice(hidden[k], 1);
   rows.splice(hidden[0], 0, foldRow);
@@ -206,14 +208,14 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
     if (!run) return;
     const r = run;
     run = null;
-    if (!done || (!r.assistants.length && !r.stopped)) return;
+    if (!done || (!r.assistants.length && !r.stopped && !r.cut && !r.continued)) return;
     const foot = footerOf(r.assistants);
     // A stopped run's replies don't cover the step it was stopped in: its time runs from the message to its last step's end.
-    const span = r.stopped && r.end > r.start ? r.end - r.start : null;
+    const span = (r.stopped || r.cut || r.continued) && r.end > r.start ? r.end - r.start : null;
     const ms = span != null ? Math.max(span, foot?.ms ?? 0) : foot?.ms ?? null;
     if (visibility === "zen") {
       for (const i of commentaryRows(rows, r.from)) rows.splice(i, 1);
-    } else if (visibility === "showAll") foldRun(rows, r.from, ms, isOpen, r.stopped === true, latest);
+    } else if (visibility === "showAll") foldRun(rows, r.from, ms, isOpen, r.stopped === true, latest, r);
     let tailIdx = rows.length;
     while (tailIdx > r.from && rows[tailIdx - 1]?.kind === "item" && rows[tailIdx - 1].item.shell) tailIdx--;
     const changed = changedFiles(r.tools ?? [], state.cwd);
@@ -243,8 +245,12 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
     }
     if (it.kind === "user") {
       flush();
+      if (it.steer && run) {
+        run.cut = true;
+        run.end = Math.max(run.end ?? 0, it.ts);
+      }
       endRun(true, false);
-      run = { assistants: [], from: rows.length, stopped: it.stopped, user: it.id, start: it.ts, end: it.ts + (it.durationMs ?? 0) };
+      run = { continued: it.steer, assistants: [], from: rows.length, stopped: it.stopped, user: it.id, start: it.ts, end: it.ts + (it.durationMs ?? 0) };
     }
     if (run && it.kind === "tool" && !it.shell) (run.tools ??= []).push(it);
     if (run && !it.shell && typeof it.ts === "number") run.end = Math.max(run.end ?? it.ts, it.ts + (it.kind === "tool" || it.kind === "thinking" ? it.durationMs ?? 0 : 0));
@@ -285,13 +291,17 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
   if (working) {
     let u = -1;
     for (let i = rows.length - 1; i >= 0; i--) if (rows[i].kind === "item" && rows[i].item.kind === "user") { u = i; break; }
-    rows.splice(u + 1, 0, { id: "working", kind: "working", since: u >= 0 ? rows[u].item.ts ?? null : null, compacting: state.phase === "compacting" });
+    const compacting = state.phase === "compacting";
+    const start = compacting ? items.findLast(it => it.source === "compaction" && !it.compaction)?.ts : rows[u]?.item.ts;
+    const active = new Set((state.background ?? []).map(task => task.item));
+    const agents = items.filter(it => it.detail?.type === "agent" && (active.has(it.id) || ["pending", "running"].includes(it.status)));
+    rows.splice(u + 1, 0, { id: "working", kind: "working", since: start ?? null, compacting, agents });
   }
   if (state.pendingHandoff && isAgentSwitch(state.pendingHandoff)) {
     rows.push({ id: "ms-pending", kind: "switch", sw: state.pendingHandoff });
   }
-  if (working || state.dialog) rows.push({ id: "activity", kind: "activity" });
-  const ordinary = rows.map(({ item }) => item?.kind === "user" && !item.from && !item.modelSwitch &&
+  if (working || state.dialog || state.phase === "starting") rows.push({ id: "activity", kind: "activity" });
+  const ordinary = rows.map(({ item }) => item?.kind === "user" && !item.steer && !item.from && !item.modelSwitch &&
     !/^\s*<hc from="[^"]+"[^>]*>[\s\S]*<\/hc>\s*$/.test(item.text));
   for (const [i, row] of rows.entries()) {
     if (row.item?.kind !== "user") continue;

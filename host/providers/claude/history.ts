@@ -46,7 +46,7 @@ function localStdout(text: string): string | null {
 }
 
 /** `shell`: the TUI's `!command` whose output row is the next record. */
-type Ctx = { names: Map<string, string>; out: NormalizedEvent[]; sessionDir: string; shell?: { id: string; command: string } };
+type Ctx = { launches?: Map<string, string>; visited: Set<string>; names: Map<string, string>; out: NormalizedEvent[]; sessionDir: string; shell?: { id: string; command: string } };
 
 function flushShell(ctx: Ctx): void {
   if (ctx.shell) ctx.out.push(...shellEvents(ctx.shell.id, { command: ctx.shell.command, stdout: "", stderr: "", code: null, notRun: "No result was recorded." }));
@@ -156,7 +156,10 @@ function emitRecords(records: Rec[], ctx: Ctx, parent?: string): void {
         ctx.out.push({ ...toolEnded(b, name, r.toolUseResult, declined, parent), ...t });
         // A subagent's own steps live in their own file, nested under its card.
         const agentId = r.toolUseResult?.agentId;
-        if ((name === "Agent" || name === "Task") && typeof agentId === "string") {
+        if ((name === "Agent" || name === "Task") && typeof agentId === "string" && /^[\w-]+$/.test(agentId)) {
+          if (ctx.visited.has(agentId)) continue;
+          ctx.visited.add(agentId);
+          ctx.launches?.set(agentId, String(b.tool_use_id));
           const file = join(ctx.sessionDir, "subagents", `agent-${agentId}.jsonl`);
           if (existsSync(file)) {
             const sub = readTranscript(file).filter((x) => x.type === "assistant" || (x.type === "user" && Array.isArray(x.message?.content) && x.message.content.some((b: Rec) => b?.type === "tool_result")));
@@ -193,10 +196,10 @@ function emitRecords(records: Rec[], ctx: Ctx, parent?: string): void {
 }
 
 /** `upTo`: the record the branch ends at (a fork's `--resume-session-at`), else the last one. */
-export function historyEvents(path: string, upTo?: string): NormalizedEvent[] {
+export function historyEvents(path: string, upTo?: string, launches?: Map<string, string>): NormalizedEvent[] {
   const records = readTranscript(path);
   if (!records.length) return [];
-  const ctx: Ctx = { names: new Map(), out: [], sessionDir: join(dirname(path), basename(path).replace(/\.jsonl$/, "")) };
+  const ctx: Ctx = { launches, visited: new Set(), names: new Map(), out: [], sessionDir: join(dirname(path), basename(path).replace(/\.jsonl$/, "")) };
   emitRecords(activeBranch(records, upTo), ctx);
   flushShell(ctx);
   return ctx.out;

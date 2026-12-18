@@ -1,0 +1,23 @@
+export const appearanceKey = chat => "herdr-chat:appearance:" + chat;
+
+export function loadAppearance(chat) {
+  try {
+    const value = JSON.parse(localStorage.getItem(appearanceKey(chat)));
+    return value && typeof value === "object" ? value : {};
+  } catch { return {}; }
+}
+
+export function changeAppearance(current, rest) {
+  if (rest === "reset") return {};
+  if (/^contrast (on|off)$/.test(rest)) return { ...current, contrast: rest.endsWith("on") };
+  const m = /^(ui|prose|composer|code) +(\d{1,2}(?:\.5)?)(?: +(.{1,80}))?$/.exec(rest);
+  if (!m || +m[2] < 10 || +m[2] > (m[1] === "ui" ? 16 : 22)) return null;
+  return { ...current, [m[1]]: { size: +m[2], family: m[3]?.trim() } };
+}
+
+export function font(el, style, fallback) {
+  el = el.text_size(style?.size ?? fallback);
+  return style?.family ? el.font_family(style.family) : el;
+}
+
+export const codeHeight = appearance => Math.round((appearance?.code?.size ?? 12.5) * 1.52);
