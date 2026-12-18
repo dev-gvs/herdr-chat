@@ -8,6 +8,8 @@ export function loadAppearance(chat) {
 }
 
 export function changeAppearance(current, rest) {
+  if (/^diff (default|blue-orange)$/.test(rest)) return { ...current, diff: rest.slice(5) };
+  if (/^motion (on|off)$/.test(rest)) return { ...current, motion: rest.endsWith("on") };
   if (rest === "reset") return {};
   if (/^contrast (on|off)$/.test(rest)) return { ...current, contrast: rest.endsWith("on") };
   const m = /^(ui|prose|composer|code) +(\d{1,2}(?:\.5)?)(?: +(.{1,80}))?$/.exec(rest);
@@ -21,3 +23,9 @@ export function font(el, style, fallback) {
 }
 
 export const codeHeight = appearance => Math.round((appearance?.code?.size ?? 12.5) * 1.52);
+
+export const uiSize = (c, base) => Math.round(base * (c.appearance?.ui?.size ?? 13) / 13 * 2) / 2;
+
+export function diffTheme(t, appearance, dark) {
+  return appearance?.diff === "blue-orange" ? { ...t, diffAdd: dark ? "#51a2ff" : "#155dfc", diffDelete: dark ? "#ff8904" : "#f54900" } : t;
+}

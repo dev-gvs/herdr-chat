@@ -204,7 +204,7 @@ export class ModelPicker {
       const words = q.split(/\s+/);
       const locked = this.src.locked();
       const scored = all.map((x) => {
-        const fields = [x.name, `${x.m.provider}/${x.m.id}`, x.agentName, x.sub ?? ""];
+        const fields = [x.name, `${x.m.provider}/${x.m.id}`, x.agentName, x.sub ?? "", x.m.description ?? ""];
         let score = 0;
         for (const w of words) {
           const best = Math.max(...fields.map((f, i) => rank(f, w) * (i < 2 ? 1 : 0.5)));
@@ -318,7 +318,7 @@ export class ModelPicker {
 
   pickEffort(i, cx) {
     const l = this.effortRows()[i];
-    if (l === undefined) return;
+    if (l === undefined || this.selectedModel()?.m.unavailableReason) return;
     this.effortSel = i;
     this.src.setEffort(l, cx, this.selectedModel());
     this.notify(cx);
@@ -389,7 +389,7 @@ export class ModelPicker {
   choose(i, cx) {
     const rows = this.rows();
     const r = rows[i ?? this.sel];
-    if (!r) return;
+    if (!r || r.m?.unavailableReason) return;
     this.touched = true;
     if (i != null) this.sel = i;
     if (r.type === "legacy") {
@@ -418,7 +418,7 @@ export class ModelPicker {
     const rows = this.rows();
     const key = this.jumpKeys(rows)[n - 1];
     const i = rows.findIndex((r) => r.key === key);
-    if (i >= 0) {
+    if (i >= 0 && !rows[i].m?.unavailableReason) {
       this.sel = i;
       this.src.pick(rows[i].agent, rows[i].m, cx);
       this.enterEffort();
@@ -495,6 +495,7 @@ export class ModelPicker {
   rightIntoEffort(cx) {
     const r = this.rows()[this.sel];
     const { agent, model } = this.src.active();
+    if (r?.m?.unavailableReason) return;
     if ((r?.type === "model" || r?.type === "default") && !(r.agent === agent && r.m && `${r.m.provider}/${r.m.id}` === model)) {
       this.src.pick(r.agent, r.m, cx);
     }
@@ -563,7 +564,9 @@ export class ModelPicker {
   view(t, actions, o = {}) {
     const stacked = (o.width ?? STACK_BELOW) < STACK_BELOW;
     const width = stacked ? Math.max(240, o.width ?? LIST_W) : LIST_W + EFFORT_W;
-    const listH = stacked ? 224 : HEIGHT; // max-sm:h-56
+    const room = Math.max(160, (o.height || 800) - 64);
+    const listH = stacked ? Math.min(224, Math.max(110, Math.floor(room * 0.52))) : Math.min(HEIGHT, room);
+    const effortH = stacked ? Math.min(256, room - listH) : listH;
     this.budget = this.listBudget(listH);
     const rule = alpha(t.border, 0.7);
     const muted40 = alpha(t.foreground, 0.012); // bg-muted/40: T3's muted is white at 3 % (dark)
@@ -608,8 +611,8 @@ export class ModelPicker {
     const picker = h_flex().w(stacked ? width : LIST_W).h(listH).flex_none().overflow_hidden()
       .when(!this.searching() && this.entries().length > 0, (e) => e.child(this.railView(t)))
       .child(content);
-    const effort = this.effortView(t, rule, muted40, stacked);
-    const body = stacked ? v_flex().w(width).child(picker).child(effort) : h_flex().h(HEIGHT).child(picker).child(effort);
+    const effort = this.effortView(t, rule, muted40, stacked, effortH);
+    const body = stacked ? v_flex().w(width).child(picker).child(effort) : h_flex().h(listH).child(picker).child(effort);
     const footer = this.footerView(t, rule, muted40);
     let card = v_flex().id("model-picker").relative().w(width).rounded(8).border_1().border_color(t.border).bg(t.popover).shadow_lg().overflow_hidden()
       .on_scroll_wheel((_e, cx) => cx.stop_propagation())
@@ -641,10 +644,15 @@ export class ModelPicker {
     const starOnHover = this.tab === "favorites" && !this.searching();
     const starShown = hi && r.type === "model" ? true : r.fav && !starOnHover;
     const jump = jumps.get(r.key);
+    if (r.m?.unavailableReason) row = row.tooltip(r.m.unavailableReason).opacity(0.64).cursor_default();
+    else if (r.m?.description) row = row.tooltip(r.m.description);
     return row.h(ROW_H)
       .child(r.m?.icon ? modelIcon(r.m.icon, r.agent, 16) : providerIcon(r.agent, 16))
       .child(h_flex().flex_1().min_w(0).gap(8).items_center()
         .child(div().min_w(0).truncate().text_size(14).line_height(1.375).text_color(t.foreground).child(r.name))
+        .when(Boolean(r.m?.isNew || r.m?.unavailableReason), e => e.child(div().flex_none().px(5).py(1).rounded(4).font_semibold().text_size(10)
+          .when(Boolean(r.m?.unavailableReason), b => b.border_1().border_color(t.border))
+          .text_color(r.m?.unavailableReason ? t.muted : t.accent).child(r.m?.unavailableReason ? "Unavailable" : "NEW")))
         .when(selected, (e) => e.child(icon("check", 14).text_color(t.foreground)))
         .when(Boolean(r.sub), (e) => e.child(div().min_w(0).truncate().text_size(12).text_color(alpha(t.muted, 0.7)).child(r.sub))))
       .child(h_flex().flex_none().gap(6).items_center()
@@ -673,13 +681,14 @@ export class ModelPicker {
       return b.child(it.id === "favorites" ? icon("star-filled", 20).text_color(t.foreground) : providerIcon(it.id, 20));
     });
     const col = v_flex().relative().w_full().p(4).gap(4).children([buttons[0], div().w_full().h(1).flex_none().bg(alpha(t.border, 0.7)), ...buttons.slice(1)]);
-    return div().id("model-picker-rail").w(RAIL_W).h_full().flex_none().overflow_hidden().bg(alpha(t.foreground, 0.009))
-      .child(col.when(idx >= 0, (e) => e.child(div().absolute().right(4).top(topOf(idx) + 8).h(20).w(3).rounded_full().bg(t.accent))));
+    return div().id("model-picker-rail").w(RAIL_W).h_full().flex_none().overflow_y_scroll().bg(alpha(t.foreground, 0.009))
+      .child(col.when(idx >= 0, (e) => e.child(div().id("active-provider").absolute().right(4).transition("top", { duration: 200, easing: "ease-out" }).top(topOf(idx) + 8).h(20).w(3).rounded_full().bg(t.accent))));
   }
 
-  effortView(t, rule, muted40, stacked) {
+  effortView(t, rule, muted40, stacked, effortH) {
     const sel = this.selectedModel();
     const e = this.src.effort(sel);
+    const context = sel?.m.contextWindow ?? this.src.contextWindow?.();
     const levels = e?.levels?.length ? e.levels : [];
     const header = div().flex_none().px(12).pt(10).child(
       h_flex().h(33).pb(6).gap(8).items_center().border_b_1().border_color(rule).text_size(14)
@@ -693,14 +702,18 @@ export class ModelPicker {
           .hover((s) => s.bg(alpha(t.foreground, 0.09))).on_click((_e, cx) => { cx.stop_propagation(); this.area = "effort"; this.pickEffort(i, cx); })
           .child(div().flex_1().min_w(0).truncate().child(levelLabel(l)))
           .when(selected, (x) => x.child(icon("check", 14).text_color(t.foreground)));
+        if (sel?.m.defaultEffort === l) row = row.child(div().text_size(11).text_color(t.muted).child("Default"));
+        if (sel?.m.effortDescriptions?.[l]) row = row.tooltip(sel.m.effortDescriptions[l]);
+        if (sel?.m.unavailableReason) row = row.opacity(0.64).cursor_default();
         if (focused) row = row.bg(alpha(t.foreground, 0.09));
         return row;
       })
       : [h_flex().h(32).px(8).items_center().text_size(14).text_color(t.muted).child("No effort levels")];
     let col = v_flex().id("model-picker-effort").flex_none().bg(muted40).border_color(rule)
       .child(header)
-      .child(v_flex().flex_1().min_h(0).px(8).pt(10).pb(6).gap(2).overflow_hidden().children(rows));
-    col = stacked ? col.w_full().h(256).border_t_1() : col.w(EFFORT_W).h(HEIGHT).border_l_1();
+      .child(v_flex().id("effort-options").flex_1().min_h(0).px(8).pt(10).pb(6).gap(2).overflow_y_scroll().children(rows)
+        .when(Boolean(context), el => el.child(div().px(8).py(4).text_size(12).text_color(t.muted).child("Context · " + context.toLocaleString() + " tokens"))));
+    col = stacked ? col.w_full().h(effortH).border_t_1() : col.w(EFFORT_W).h(effortH).border_l_1();
     return col;
   }
 

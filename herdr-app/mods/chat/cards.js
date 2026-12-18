@@ -9,7 +9,7 @@
 // hover, setHover, svgHover, setSvgHover, groupOpen, modelName, now), and
 // traceThumb, debug only: the box each thumbnail is drawn at (the dump's thumbsSeen).
 
-import { font } from "./appearance.js";
+import { font, uiSize } from "./appearance.js";
 import { clampLines, userWhitespace } from "./textstyle.js";
 import { div, image } from "gpui-kit";
 import { appHome } from "herdr";
@@ -50,14 +50,14 @@ export function row(r, c) {
 
 function rowBody(r, c) {
   if (r.kind === "group") return group(r, c);
-  if (r.kind === "created") return h_flex().items_center().gap(8).py(6).text_size(12).text_color(c.t.muted)
+  if (r.kind === "created") return h_flex().items_center().gap(8).py(6).text_size(uiSize(c, 12)).text_color(c.t.muted)
     .child(icon("messages-square", 14)).child(div().min_w(0).truncate().child("Created thread · " + r.title))
     .child(div().id(r.id).flex_none().cursor_pointer().text_color(c.t.accent)
       .on_click((_e, cx) => c.openSource(r.target, cx)).child("Open chat"));
   if (r.kind === "interrupt" || r.kind === "session" || r.kind === "fork") {
     const [glyph, label] = r.kind === "interrupt" ? ["circle-stop", "Run interrupted"]
       : r.kind === "session" ? ["eraser", "New session"] : ["git-fork", r.source ? "Forked from conversation" : "Conversation fork"];
-    return h_flex().id(r.id).items_center().gap(8).py(6).text_size(12).text_color(c.t.muted)
+    return h_flex().id(r.id).items_center().gap(8).py(6).text_size(uiSize(c, 12)).text_color(c.t.muted)
       .when(Boolean(r.source || r.target), e => e.tooltip(r.source ? "Open source conversation" : "Open fork").cursor_pointer().hover(s => s.text_color(c.t.foreground))
         .on_click((_e, cx) => c.openSource(r.source ?? r.target, cx)))
       .child(icon(glyph, 14)).child(label);
@@ -137,7 +137,7 @@ function messageCopy(it, c, text, link = false) {
     .when(!done, e => e.cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(click))
     .child(icon(done ? "check" : link ? "corner-up-right" : "copy", 12))
     .when(copyErrors.get(it)?.id === id, e => e.child(div().absolute().bottom(26).w(110).rounded(6).px(6).py(4)
-      .bg(t.surface).text_color(t.ansi1).text_size(12).child("Failed to copy")));
+      .bg(t.surface).text_color(t.ansi1).text_size(uiSize(c, 12)).child("Failed to copy")));
 }
 
 function actions(it, footer, c, { align = "start", text, float = false } = {}) {
@@ -145,7 +145,7 @@ function actions(it, footer, c, { align = "start", text, float = false } = {}) {
   const on = it && c.hover === it.id;
   const btn = (id, ic, tip, fn) => h_flex().id(id).h(22).w(24).items_center().justify_center().rounded(6).cursor_pointer()
     .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(fn).child(icon(ic, 12.5));
-  const timestamp = it && tabular(div()).id(`ts-${it.id}`).px(4).text_size(12).text_color(t.dim)
+  const timestamp = it && tabular(div()).id(`ts-${it.id}`).px(4).text_size(uiSize(c, 12)).text_color(t.dim)
     .tooltip(formatChatTimestampTooltip(it.ts)).child(formatDayAwareTimestamp(it.ts, c.now));
   const acts = it ? h_flex().gap(it.kind === "assistant" ? 8 : 2).items_center()
     .when(float, e => e.max_w(c.colW * 0.2 - 8).flex_wrap().justify_end())
@@ -167,7 +167,7 @@ function actions(it, footer, c, { align = "start", text, float = false } = {}) {
     if (footer.cost != null && c.showCost !== false) parts.push(money(footer.cost));
     const tip = [`in ${count(footer.input)} · out ${count(footer.output)}`, footer.cache ? `cache ${count(footer.cache)}` : null]
       .filter(Boolean).join(" · ");
-    foot = tabular(div()).id(`foot-${it?.id ?? "run"}`).text_size(11).text_color(t.dim).tooltip(tip).child(parts.join(" · "));
+    foot = tabular(div()).id(`foot-${it?.id ?? "run"}`).text_size(uiSize(c, 11)).text_color(t.dim).tooltip(tip).child(parts.join(" · "));
   }
   return h_flex().when(!float, e => e.h(SPACE.slot)).gap(8).items_center().when(align === "end", (e) => e.justify_end())
     .children(foot ? [foot] : []).children(acts ? [acts] : []);
@@ -182,7 +182,7 @@ function answerActions(it, c, btn) {
   if (!cite) return out;
   const t = c.t;
   const long = cite.text.length > QUOTE_MAX;
-  out.push(h_flex().id(`quote-${it.id}`).h(22).px(6).gap(5).items_center().rounded(6).text_size(11.5).text_color(t.dim)
+  out.push(h_flex().id(`quote-${it.id}`).h(22).px(6).gap(5).items_center().rounded(6).text_size(uiSize(c, 11.5)).text_color(t.dim)
     .tooltip(long ? "Selection is too long to cite" : "Cite selection in composer")
     .when(!long, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => c.quote(it, cx)))
     .when(long, (e) => e.opacity(0.5))
@@ -241,7 +241,7 @@ function sentFiles(it, c, width) {
   return v_flex().items_end().gap(4).max_w(width)
     .child(userFileCards(visible, it.id, c.t, c.openAttachment).max_w(width).rounded(14).bg(c.t.raised))
     .when(Boolean(label), (e) => e.child(div().id(key).cursor_pointer().px(8).py(4).rounded(6)
-      .text_size(12).text_color(c.t.muted).hover((s) => s.bg(c.t.hover))
+      .text_size(uiSize(c, 12)).text_color(c.t.muted).hover((s) => s.bg(c.t.hover))
       .on_click((_e, cx) => { cx.stop_propagation(); c.toggle(key, cx); }).child(label)));
 }
 
@@ -266,7 +266,7 @@ function user(it, c, row = { groupedWithPrevious: false, groupedWithNext: false 
   const skills = skillsOf(it);
   // What the agent got for each skill opened, under the pills.
   const skillBody = skills.flatMap((s, i) => (s.body && c.expanded.has(skillKey(it, i))
-    ? [div().pl(12).border_l_1().border_color(t.border).text_size(12.5).line_height("19px").text_color(t.muted).child(prose(`skill-${it.id}-${i}`, s.body))]
+    ? [div().pl(12).border_l_1().border_color(t.border).text_size(uiSize(c, 12.5)).line_height("19px").text_color(t.muted).child(prose(`skill-${it.id}-${i}`, s.body))]
     : []));
   // Skills: their pills, then the message: beside them when that is one short line,
   // else under them (as the bubble's own rows: a nested column sizes the text too narrow).
@@ -299,13 +299,13 @@ function user(it, c, row = { groupedWithPrevious: false, groupedWithNext: false 
   const foldBtn = canFold
     ? h_flex().mt(2).justify_end()
       .child(h_flex().id(`user-fold-btn-${it.id}`).h(22).px(8).items_center().rounded(6).cursor_pointer()
-        .text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .text_size(uiSize(c, 12)).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => { cx.stop_propagation(); c.toggle(foldKey, cx); })
         .child(isExpanded ? "Show less" : "Show full message"))
     : null;
   const bubble = corners(v_flex(), b.r, groupedWithPrevious || hasImages || hasFiles, groupedWithNext)
     .max_w(maxBubbleW).when(canFold, (e) => e.w(maxBubbleW)).gap(6).px(b.x).py(b.y).bg(bg)
-    .when(tags.length > 0, (e) => e.child(h_flex().gap(8).text_size(11).text_color(t.dim).children(tags)))
+    .when(tags.length > 0, (e) => e.child(h_flex().gap(8).text_size(uiSize(c, 11)).text_color(t.dim).children(tags)))
     .children(bodyWrap ? [bodyWrap] : content)
     .children(foldBtn ? [foldBtn] : []);
   const stack = v_flex().items_end().gap(SPACE.grouped).max_w(maxBubbleW)
@@ -334,7 +334,7 @@ function skillPill(it, s, i, c) {
   const open = c.expanded.has(key);
   const tip = [s.path ? s.path.replace(/^(\/(?:Users|home)\/[^/]+|[A-Za-z]:[\\/]Users[\\/][^\\/]+)/, "~") : `/${s.command}`, s.body ? (open ? "click to hide it" : "click to read it") : null].filter(Boolean).join(" · ");
   return h_flex().id(`skill-pill-${it.id}-${i}`).flex_none().h(22).px(7).gap(5).items_center().rounded(6)
-    .bg(alpha(t.accent, 0.14)).text_color(t.accent).text_size(12).font_medium().tooltip(tip)
+    .bg(alpha(t.accent, 0.14)).text_color(t.accent).text_size(uiSize(c, 12)).font_medium().tooltip(tip)
     .when(Boolean(s.body), (e) => e.cursor_pointer().hover((x) => x.bg(alpha(t.accent, 0.22))).on_click((_e, cx) => c.toggle(key, cx)))
     .child(icon("book", 12)).child(s.name)
     .when(Boolean(s.body), (e) => e.child(icon(open ? "chevron-up" : "chevron-down", 10)));
@@ -370,17 +370,17 @@ function report(it, from, text, c) {
   const acts = h_flex().id(`report-acts-${it.id}`).flex_none().on_click((_e, cx) => cx.stop_propagation()).child(actions(it, null, c, { text }));
   return hoverable(v_flex(), it, c)
     .child(v_flex().id(`report-${it.id}`).w_full().rounded(10).border_1().border_color(t.border).bg(t.surface).overflow_hidden()
-      .child(h_flex().id(`report-head-${it.id}`).h(30).px(10).gap(7).items_center().text_size(12).text_color(t.muted)
+      .child(h_flex().id(`report-head-${it.id}`).h(30).px(10).gap(7).items_center().text_size(uiSize(c, 12)).text_color(t.muted)
         .when(long, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => c.toggle(`report:${it.id}`, cx)))
         .child(icon("corner-up-right", 12).text_color(t.dim))
         .child(div().flex_none().child("from"))
         .child(div().flex_1().min_w(0).truncate().font_medium().text_color(t.foreground).child(from))
         .child(acts)
-        .when(long, (e) => e.child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.dim)
+        .when(long, (e) => e.child(h_flex().flex_none().gap(4).items_center().text_size(uiSize(c, 11.5)).text_color(t.dim)
           .child(open ? "Fold" : plural(lines.length, "line")).child(icon(open ? "chevron-up" : "chevron-down", 11)))))
-      .child(div().border_t_1().border_color(c.line).px(12).py(8).text_size(13.5).line_height("20px")
+      .child(div().border_t_1().border_color(c.line).px(12).py(8).text_size(uiSize(c, 13.5)).line_height("20px")
         .child(prose(`rp-${it.id}-${open ? 1 : 0}`, body, null, c.openLink, c.openLinkMenu, marks, { ...c, t })))
-      .when(long && !open, (e) => e.child(div().id(`report-more-${it.id}`).px(12).pb(8).text_size(11.5).text_color(t.accent).cursor_pointer()
+      .when(long && !open, (e) => e.child(div().id(`report-more-${it.id}`).px(12).pb(8).text_size(uiSize(c, 11.5)).text_color(t.accent).cursor_pointer()
         .on_click((_e, cx) => c.toggle(`report:${it.id}`, cx)).child("Show all"))));
 }
 
@@ -396,13 +396,13 @@ function assistant(it, c, footer, slot, changed, suppressEmptyResponse) {
   const speakerHeading = withA11y(div().id(`spk-a-${it.id}`).w(0).h(0).overflow_hidden(), { role: "heading", level: 3, label: speaker });
   return withA11y(hoverable(v_flex().relative().gap(SPACE.slotGap), it, c), { role: "article", label: speaker })
     .child(speakerHeading)
-    .when(Boolean(it.autonomous), (e) => e.child(h_flex().gap(5).items_center().text_size(11).text_color(t.dim).child(icon("rotate", 11)).child("on its own")))
+    .when(Boolean(it.autonomous), (e) => e.child(h_flex().gap(5).items_center().text_size(uiSize(c, 11)).text_color(t.dim).child(icon("rotate", 11)).child("on its own")))
     .when(Boolean(it.text?.trim()), (e) => e.child(proseBox(c).text_color(c.appearance?.contrast ? t.foreground : alpha(t.foreground, 0.9)).child(blocks(it, c))))
-    .when(empty, e => e.child(div().text_size(14).italic().text_color(t.muted).child("(empty response)")))
+    .when(empty, e => e.child(div().text_size(uiSize(c, 14)).italic().text_color(t.muted).child("(empty response)")))
     .when(stopped, e => e.child(h_flex().child(div().rounded(99).border_1().border_color(alpha(t.border, 0.7))
-      .px(6).py(2).font_family(c.mono).text_size(10).text_color(t.muted).child(it.stopReason === "aborted" ? "Stopped" : "Interrupted"))))
-    .when(it.stopReason === "length", (e) => e.child(div().text_size(11.5).text_color(t.blocked).child("Stopped at the length limit")))
-    .when(it.stopReason !== "aborted" && (Boolean(it.error) || it.stopReason === "error"), (e) => e.child(h_flex().gap(6).items_center().text_size(12).text_color(t.ansi1)
+      .px(6).py(2).font_family(c.mono).text_size(uiSize(c, 10)).text_color(t.muted).child(it.stopReason === "aborted" ? "Stopped" : "Interrupted"))))
+    .when(it.stopReason === "length", (e) => e.child(div().text_size(uiSize(c, 11.5)).text_color(t.blocked).child("Stopped at the length limit")))
+    .when(it.stopReason !== "aborted" && (Boolean(it.error) || it.stopReason === "error"), (e) => e.child(h_flex().gap(6).items_center().text_size(uiSize(c, 12)).text_color(t.ansi1)
       .child(icon("alert", 12)).child(it.error ?? "The model returned an error")))
     .when(Boolean(changed), (e) => e.child(changedCard(changed, c)))
     .when(slot && !it.streaming, (e) => e.child(actions(it, footer, c)))
@@ -444,7 +444,7 @@ function workTail(id, ts, c, open) {
   if (active && ts) {
     const full = formatChatTimestampTooltip(ts);
     const short = formatDayAwareTimestamp(ts, c.now);
-    tail = tail.child(tabular(div()).id(`when-${id}`).flex_none().text_size(12).text_color(c.t.dim).tooltip(full).child(short));
+    tail = tail.child(tabular(div()).id(`when-${id}`).flex_none().text_size(uiSize(c, 12)).text_color(c.t.dim).tooltip(full).child(short));
   }
   if (open != null) tail = tail.child(icon(open ? "chevron-down" : "chevron-right", 12).text_color(c.t.dim).opacity(active || open ? 0.7 : 0));
   return tail;
@@ -476,7 +476,7 @@ function fold(r, c) {
   const label = r.cut ? "Cut off by a steer" : r.continued && !r.stopped ? time ? "Continued for " + time : "Continued" : r.stopped ? (time ? `You stopped after ${time}` : "You stopped this response") : time ? `Worked for ${time}` : "Worked";
   // t3code: the divider, then 6 px before what follows (MessagesTimeline.tsx pb-1.5).
   return div().pb(6).child(div().pt(4).pb(8).border_b_1().border_color(alpha(t.border, 0.6))
-    .child(workButton(h_flex().id(r.id).h(WORK_H).px(4).gap(4).items_center().cursor_pointer().text_size(14).text_color(t.muted)
+    .child(workButton(h_flex().id(r.id).h(WORK_H).px(4).gap(4).items_center().cursor_pointer().text_size(uiSize(c, 14)).text_color(t.muted)
       .hover((s) => s.text_color(t.foreground))
       .child(tabular(div()).flex_none().child(label))
       .child(icon(r.open ? "chevron-down" : "chevron-right", 14).flex_none()), r.id, c)));
@@ -488,7 +488,7 @@ function workingRow(r, c) {
   const text = r.since == null ? action + "…" : action + " for " + workTime(secsSince(r.since, c));
   const agents = r.agents ?? [];
   const open = c.expanded.has("active-agents");
-  const head = tabular(h_flex()).h(WORK_H).px(4).gap(6).items_center().text_size(14).text_color(t.muted)
+  const head = tabular(h_flex()).h(WORK_H).px(4).gap(6).items_center().text_size(uiSize(c, 14)).text_color(t.muted)
     .when(r.compacting, e => e.child(icon("minimize-2", 14)))
     .child(shine(div().child(text), r.compacting || !r.since, c, "timer", text))
     .when(agents.length > 0, e => workButton(e.id("active-agents").cursor_pointer()
@@ -496,7 +496,7 @@ function workingRow(r, c) {
   // t3code: the divider, then 6 px before what follows (MessagesTimeline.tsx pb-1.5).
   return div().pb(6).child(div().pt(4).pb(8).border_b_1().border_color(alpha(t.border, 0.6))
     .child(v_flex().child(head).children(open ? agents.map(a => div().id("live-" + a.id).pl(20).py(3).truncate()
-      .text_size(13).cursor_pointer().text_color(t.muted).hover(s => s.text_color(t.foreground))
+      .text_size(uiSize(c, 13)).cursor_pointer().text_color(t.muted).hover(s => s.text_color(t.foreground))
       .on_click((_, cx) => c.openAgent(a.id, cx)).child(a.detail.description || a.title || "Subagent")) : [])));
 }
 
@@ -513,19 +513,19 @@ export function thinking(it, c) {
   if (!open && it.streaming && text) {
     const latest = it.text.trim().split(/\n\s*\n/).at(-1);
     return workButton(v_flex().id(`think-${it.id}`).cursor_pointer()
-      .child(h_flex().items_start().gap(6).text_size(14).line_height("22.75px")
+      .child(h_flex().items_start().gap(6).text_size(uiSize(c, 14)).line_height("22.75px")
         .child(div().pt(0).child(workIcon("brain", c)))
         .child(div().flex_1().min_w(0).text_color(t.muted).child(clampLines(TextView.markdown(`th-live-${it.id}`, latest), 4, () => thoughtPreview(it.text, c)))))
-      .child(h_flex().h(WORK_H).pl(30).items_center().text_size(14)
+      .child(h_flex().h(WORK_H).pl(30).items_center().text_size(uiSize(c, 14))
         .child(shine(div().flex_none().text_color(t.muted).child("Thinking"), true, c, it.id, "Thinking"))), it.id, c);
   }
   return v_flex()
-    .child(workButton(h_flex().id(`think-${it.id}`).min_h(ROW_H).gap(6).items_center().cursor_pointer().text_size(14)
+    .child(workButton(h_flex().id(`think-${it.id}`).min_h(ROW_H).gap(6).items_center().cursor_pointer().text_size(uiSize(c, 14))
       .child(workIcon("brain", c))
       .child(shine(tabular(div()).min_w(0).truncate().text_color(t.muted).child(label), it.streaming, c, it.id, label))
-      .when(Boolean(it.interrupted && text), (e) => e.child(div().flex_none().text_size(11.5).text_color(t.dim).child("Stopped")))
+      .when(Boolean(it.interrupted && text), (e) => e.child(div().flex_none().text_size(uiSize(c, 11.5)).text_color(t.dim).child("Stopped")))
       .child(workTail(it.id, it.ts, c, text ? open : null)), it.id, c))
-    .when(open && Boolean(text), (e) => e.child(div().ml(30).mb(6).text_size(13).line_height("20px")
+    .when(open && Boolean(text), (e) => e.child(div().ml(30).mb(6).text_size(uiSize(c, 13)).line_height("20px")
       .id(`th-scroll-${it.id}`).max_h(384).overflow_y_scroll()
       .text_color(t.foreground).child(prose(`th-${it.id}`, it.text || " ", null, null, null, null, { t }))));
 }
@@ -569,17 +569,17 @@ export function toolTitle(it, d, c) {
     const rest = fileToolRest(it, d, c.cwd);
     const shown = shortPath(d.path, c.cwd);
     return h_flex().flex_1().min_w(0).gap(6).items_center()
-      .child(div().flex_none().text_size(12.5).text_color(t.muted).child(VERB[d.type]))
-      .child(div().id(`path-${it.id}`).min_w(0).truncate().font_family(c.mono).text_size(12.5).text_color(t.foreground).cursor_pointer()
+      .child(div().flex_none().text_size(uiSize(c, 12.5)).text_color(t.muted).child(VERB[d.type]))
+      .child(div().id(`path-${it.id}`).min_w(0).truncate().font_family(c.mono).text_size(uiSize(c, 12.5)).text_color(t.foreground).cursor_pointer()
         .hover((s) => s.text_color(t.accent).text_decoration_1()).tooltip(`Open ${shown}`)
         .on_click((_e, cx) => { cx.stop_propagation(); c.openFile(d.path, lineOf(d), cx); })
         .when(Boolean(c.openFileMenu), (e) => e.on_mouse_down("right", (ev, cx) => c.openFileMenu(`path-${it.id}`, ev, {
           path: d.path, line: lineOf(d),
         }, cx)))
         .child(shown))
-      .when(Boolean(rest), (e) => e.child(div().flex_none().font_family(c.mono).text_size(12).text_color(t.dim).child(rest)));
+      .when(Boolean(rest), (e) => e.child(div().flex_none().font_family(c.mono).text_size(uiSize(c, 12)).text_color(t.dim).child(rest)));
   } else {
-    return div().flex_1().min_w(0).truncate().font_family(c.mono).text_size(12.5).text_color(t.foreground).child(it.title || it.name);
+    return div().flex_1().min_w(0).truncate().font_family(c.mono).text_size(uiSize(c, 12.5)).text_color(t.foreground).child(it.title || it.name);
   }
 }
 
@@ -631,21 +631,21 @@ export function tool(it, c) {
           path: d.path, line: lineOf(d),
         }, cx)))
         .child(fileShown))
-      .when(Boolean(fileRest), (e) => e.child(div().flex_none().font_family(c.mono).text_size(12).text_color(t.dim).child(fileRest)))
+      .when(Boolean(fileRest), (e) => e.child(div().flex_none().font_family(c.mono).text_size(uiSize(c, 12)).text_color(t.dim).child(fileRest)))
     : div().min_w(0).truncate().text_color(t.muted).tooltip(label).child(label);
   const site = !failed && c.siteIcons?.size && /https?:\/\/([\w.-]+)/i.exec(d.url || label)?.[1];
   const favicon = site && homeRel(c.siteIcons.get(site.toLowerCase()), appHome());
-  const head = h_flex().id(`tool-${it.id}`).min_h(ROW_H).gap(6).items_center().text_size(14)
+  const head = h_flex().id(`tool-${it.id}`).min_h(ROW_H).gap(6).items_center().text_size(uiSize(c, 14))
     .when(expandable, e => workButton(e.cursor_pointer(), it.id, c))
     .when(!expandable, e => e.on_hover((h, cx) => c.setHover(`w:${it.id}`, h, cx)))
     .when(Boolean(d.path && c.openFileMenu), (e) => e.on_mouse_down("right", (ev, cx) => c.openFileMenu(`tool-${it.id}`, ev, { path: d.path, line: lineOf(d) }, cx)))
     .child(favicon ? h_flex().size(24).flex_none().items_center().justify_center().child(image(favicon).size(16).rounded(2)) : workIcon(toolIcon(d, it.name), c, failed ? alpha(t.ansi1, 0.4) : it.status === "declined" ? alpha(t.blocked, 0.7) : null))
     .child(shine(titleEl, running && !isFileTool, c, it.id, label))
-    .when(Boolean(qaPreview), (e) => e.child(div().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(`· ${qaPreview}`)))
-    .when(d.type === "edit" && (added != null || removed != null), (e) => e.child(h_flex().flex_none().gap(6).font_family(c.mono).text_size(12)
-      .child(tabular(div()).text_color(t.ansi2).child(`+${compactCount(added ?? 0)}`)).child(tabular(div()).text_color(t.ansi1).child(`-${compactCount(removed ?? 0)}`))))
-    .when(d.type === "bash" && d.exitCode != null && d.exitCode !== 0, (e) => e.child(div().flex_none().text_size(12).text_color(t.ansi1).child(`exit ${d.exitCode}`)))
-    .when(it.status === "declined", (e) => e.child(div().flex_none().text_size(12).text_color(t.blocked).child("Declined")))
+    .when(Boolean(qaPreview), (e) => e.child(div().min_w(0).truncate().text_size(uiSize(c, 12.5)).text_color(t.foreground).child(`· ${qaPreview}`)))
+    .when(d.type === "edit" && (added != null || removed != null), (e) => e.child(h_flex().flex_none().gap(6).font_family(c.mono).text_size(uiSize(c, 12))
+      .child(tabular(div()).text_color(t.diffAdd ?? t.ansi2).child(`+${compactCount(added ?? 0)}`)).child(tabular(div()).text_color(t.diffDelete ?? t.ansi1).child(`-${compactCount(removed ?? 0)}`))))
+    .when(d.type === "bash" && d.exitCode != null && d.exitCode !== 0, (e) => e.child(div().flex_none().text_size(uiSize(c, 12)).text_color(t.ansi1).child(`exit ${d.exitCode}`)))
+    .when(it.status === "declined", (e) => e.child(div().flex_none().text_size(uiSize(c, 12)).text_color(t.blocked).child("Declined")))
     .child(workTail(it.id, it.ts, c, expandable ? open : null));
   const body = open ? toolBodyView(it.result && !it.output ? { ...it, output: String(it.result) } : it, d, c, lineOf) : null;
   return v_flex()
@@ -670,7 +670,7 @@ function group(r, c) {
   const kinds = new Set(r.items.map(x => x.kind === "thinking" ? "brain" : toolIcon(x.detail, x.name)));
   const kindIcon = kinds.size === 1 ? [...kinds][0] : "wrench";
   const head = workButton(h_flex().id(`grp-${r.id}`).h(ROW_H).gap(6).items_center().cursor_pointer()
-    .text_size(14).text_color(t.muted).hover((x) => x.text_color(t.foreground)), r.id, c)
+    .text_size(uiSize(c, 14)).text_color(t.muted).hover((x) => x.text_color(t.foreground)), r.id, c)
     .child(workIcon(kindIcon, c, s.failed ? alpha(t.ansi1, 0.6) : null))
     .child(div().min_w(0).truncate().child(s.text))
     .child(workTail(r.id, r.items[0]?.ts, c));
@@ -691,7 +691,7 @@ function activity(c) {
   const t = c.t;
   const a = c.activity;
   if (!a) return div();
-  return h_flex().h(ROW_H).gap(6).items_center().text_size(14).text_color(t.muted)
+  return h_flex().h(ROW_H).gap(6).items_center().text_size(uiSize(c, 14)).text_color(t.muted)
     .child(a.waiting ? workIcon("alert", c, t.blocked) : workIcon(a.starting ? "loader-2" : "brain", c))
     .child(shine(div().flex_none().child(a.text), !a.waiting, c, "activity", a.text));
 }
@@ -700,11 +700,11 @@ function notice(it, c) {
   const t = c.t;
   if (it.taskResult) {
     const { item, status, exitCode } = it.taskResult;
-    return h_flex().id("result-" + it.id).gap(6).items_center().text_size(13).text_color(t.muted)
+    return h_flex().id("result-" + it.id).gap(6).items_center().text_size(uiSize(c, 13)).text_color(t.muted)
       .when(!!item, e => e.cursor_pointer().hover(s => s.text_color(t.foreground)).on_click((_, cx) => c.openAgent(item, cx)))
       .child(icon(status === "Failed" ? "alert" : status === "Stopped" ? "square" : "check", 14))
       .child(div().min_w(0).truncate().child(it.text)).child(div().flex_none().child(status + (exitCode != null ? " · exit " + exitCode : "")))
-      .child(tabular(div()).flex_none().text_size(11).child(formatDayAwareTimestamp(it.ts, c.now)));
+      .child(tabular(div()).flex_none().text_size(uiSize(c, 11)).child(formatDayAwareTimestamp(it.ts, c.now)));
   }
   if (it.source === "compaction") {
     const m = it.compaction;
@@ -712,12 +712,12 @@ function notice(it, c) {
     const label = m?.outcome === "done" && m.before != null
       ? "Context compacted · " + count(m.before) + (m.after == null ? " tokens before" : " → " + count(m.after) + " tokens") : it.text;
     const failed = it.level === "error";
-    return h_flex().items_center().gap(8).py(8).text_size(12).text_color(failed ? t.ansi1 : t.muted)
+    return h_flex().items_center().gap(8).py(8).text_size(uiSize(c, 12)).text_color(failed ? t.ansi1 : t.muted)
       .child(div().flex_1().h(1).bg(t.border)).child(icon(failed ? "alert" : "minimize-2", 14))
       .child(tabular(div()).min_w(0).child(label)).child(div().flex_1().h(1).bg(t.border));
   }
   const color = it.level === "error" ? t.ansi1 : it.level === "warning" ? t.blocked : t.dim;
-  return h_flex().gap(8).items_start().text_size(12)
+  return h_flex().gap(8).items_start().text_size(uiSize(c, 12))
     .child(div().pt(2).child(icon(it.source === "plan" ? "list-checks" : it.level === "info" ? "info" : "alert", 12).text_color(color)))
     .child(div().flex_1().min_w(0).text_color(t.muted).child(it.spans?.length ? spansOrText(it, c, t.muted) : it.text ?? ""));
 }
@@ -730,8 +730,8 @@ function custom(it, c) {
   const t = c.t;
   return v_flex()
     .child(v_flex().gap(4).px(12).py(8).rounded(10).border_1().border_color(t.border)
-      .child(div().text_size(11).text_color(t.dim).child(it.customType ?? "message"))
-      .child(div().text_size(13.5).child(TextView.markdown(`cu-${it.id}`, it.text || " ").selectable(true))));
+      .child(div().text_size(uiSize(c, 11)).text_color(t.dim).child(it.customType ?? "message"))
+      .child(div().text_size(uiSize(c, 13.5)).child(TextView.markdown(`cu-${it.id}`, it.text || " ").selectable(true))));
 }
 
 function agentCard(it, d, c) {
@@ -758,20 +758,20 @@ function agentCard(it, d, c) {
     : workIcon("bot", c);
   const expandable = kids.length > 0;
   const headBase = h_flex().id(`agent-${it.id}`).min_h(ROW_H).gap(6).items_center()
-    .text_size(14).text_color(t.muted).tooltip(tipParts.join("\n"));
+    .text_size(uiSize(c, 14)).text_color(t.muted).tooltip(tipParts.join("\n"));
   const head = (expandable
     ? workButton(headBase.cursor_pointer().hover((s) => s.text_color(t.foreground)), `kids:${it.id}`, c)
     : headBase.rounded(6).on_hover((h, cx) => c.setHover(`w:kids:${it.id}`, h, cx)))
     .child(avatar)
     .child(div().flex_none().max_w(260).truncate().font_medium().text_color(t.foreground).child(title))
-    .when(!running && !needsApproval, e => e.child(div().flex_none().text_size(12).text_color(it.status === "error" ? t.ansi1 : t.muted).child(statusWord)))
-    .when(needsApproval, (e) => e.child(div().flex_none().text_size(12).font_medium().text_color(t.blocked).child("Needs approval")))
-    .when(!needsApproval && Boolean(preview) && preview !== title, (e) => e.child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(preview)))
+    .when(!running && !needsApproval, e => e.child(div().flex_none().text_size(uiSize(c, 12)).text_color(it.status === "error" ? t.ansi1 : t.muted).child(statusWord)))
+    .when(needsApproval, (e) => e.child(div().flex_none().text_size(uiSize(c, 12)).font_medium().text_color(t.blocked).child("Needs approval")))
+    .when(!needsApproval && Boolean(preview) && preview !== title, (e) => e.child(div().flex_1().min_w(0).truncate().text_size(uiSize(c, 12.5)).text_color(t.muted).child(preview)))
     .when(Boolean(d.agentType), (e) => e.child(chip(d.agentType, t.muted, t)))
-    .when(Boolean(modelDisplay), (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(modelDisplay)))
-    .child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.dim).child(plural(kids.length, "step")))
-    .when(elapsedMs != null && elapsedMs >= 100, (e) => e.child(tabular(div()).flex_none().font_family(c.mono).text_size(11).text_color(t.dim).child(duration(elapsedMs))))
-    .when(!!task, e => e.child(div().id("stop-" + it.id).cursor_pointer().text_size(12).child("Stop")
+    .when(Boolean(modelDisplay), (e) => e.child(div().flex_none().text_size(uiSize(c, 11)).text_color(t.dim).child(modelDisplay)))
+    .child(h_flex().flex_none().gap(4).items_center().text_size(uiSize(c, 11.5)).text_color(t.dim).child(plural(kids.length, "step")))
+    .when(elapsedMs != null && elapsedMs >= 100, (e) => e.child(tabular(div()).flex_none().font_family(c.mono).text_size(uiSize(c, 11)).text_color(t.dim).child(duration(elapsedMs))))
+    .when(!!task, e => e.child(div().id("stop-" + it.id).cursor_pointer().text_size(uiSize(c, 12)).child("Stop")
       .on_click((event, cx) => { cx.stop_propagation(); c.stopAgent(task.id, cx); })))
     .child(statusIcon(needsApproval ? "declined" : running ? "running" : it.status, t))
     .child(workTail(`kids:${it.id}`, it.ts, c, expandable ? open : null));
@@ -779,7 +779,7 @@ function agentCard(it, d, c) {
   if (open && kids.length) {
     body = v_flex().ml(12).border_l_1().border_color(c.line).pl(12).py(4).gap(6)
       .children(kids.map((k) => (k.kind === "tool" ? tool(k, c) : k.kind === "thinking" ? thinking(k, c)
-        : k.kind === "assistant" ? div().px(2).text_size(13.5).line_height("20px").child(blocks(k, c)) : item(k, c))));
+        : k.kind === "assistant" ? div().px(2).text_size(uiSize(c, 13.5)).line_height("20px").child(blocks(k, c)) : item(k, c))));
   } else if (live.length) {
     body = v_flex().ml(12).border_l_1().border_color(c.line).pl(12).py(4).gap(4).children(live.map((k) => liveRow(k, c)));
   }
@@ -789,7 +789,7 @@ function agentCard(it, d, c) {
 
 function liveRow(k, c) {
   const t = c.t;
-  const row = h_flex().gap(8).items_center().text_size(12).text_color(t.dim).loop("opacity", { from: 0.45, to: 1, period: 1100 });
+  const row = h_flex().gap(8).items_center().text_size(uiSize(c, 12)).text_color(t.dim).loop("opacity", { from: 0.45, to: 1, period: 1100 });
   if (k.kind === "thinking") return row.child(div().flex_none().text_color(t.muted).child("Thinking…")).child(div().flex_none().child(`${secsSince(k.ts, c)}s`));
   return row.child(div().flex_1().min_w(0).truncate().font_family(c.mono).child(k.title || k.name));
 }
@@ -801,8 +801,8 @@ function plan(it, c) {
   return v_flex().rounded(10).border_1().border_color(t.border).bg(t.surface).px(12).py(10).gap(6)
     .child(h_flex().gap(8).items_center()
       .child(icon("list-checks", 13).text_color(t.dim))
-      .child(div().flex_1().text_size(12.5).font_medium().text_color(t.foreground).child("Plan"))
-      .child(div().text_size(11.5).text_color(t.dim).child(`${done} of ${total} done`)))
+      .child(div().flex_1().text_size(uiSize(c, 12.5)).font_medium().text_color(t.foreground).child("Plan"))
+      .child(div().text_size(uiSize(c, 11.5)).text_color(t.dim).child(`${done} of ${total} done`)))
     .child(planSteps(it, t));
 }
 

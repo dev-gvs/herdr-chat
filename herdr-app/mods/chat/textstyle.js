@@ -1,17 +1,19 @@
 import { alpha } from "./util.js";
 
 export function proseStyle(t, { surface = "assistant", appearance } = {}) {
+  const size = appearance?.prose?.size ?? 14;
+  const scale = n => Math.round(n * size / 14 * 2) / 2;
   return {
     headings: {
-      1: { size: 20, weight: 600 },
-      2: { size: 18, weight: 600 },
-      3: { size: 16, weight: 600 },
-      4: { size: 14, weight: 600 },
-      5: { size: 14, weight: 500 },
-      6: { size: 14, weight: 500, color: t.muted },
+      1: { size: scale(20), weight: 600 },
+      2: { size: scale(18), weight: 600 },
+      3: { size: scale(16), weight: 600 },
+      4: { size: scale(14), weight: 600 },
+      5: { size: scale(14), weight: 500 },
+      6: { size: scale(14), weight: 500, color: t.muted },
     },
     inline_code: {
-      font_size: Math.round((appearance?.prose?.size ?? 14) * 0.85), radius: 4, px: 4, py: 1,
+      font_size: Math.round(size * 0.85), radius: 4, px: scale(4), py: scale(1),
       bg: alpha(t.foreground, 0.10), color: t.foreground,
     },
     blockquote: { border_width: 2, border_color: alpha(t.foreground, 0.35), pl: 13, color: "inherit" },

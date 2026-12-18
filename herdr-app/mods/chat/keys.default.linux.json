@@ -1,4 +1,5 @@
 {
+  "steerQueued": "ctrl-shift-enter",
   "model": "ctrl-shift-m",
   "effort": "ctrl-shift-i",
   "mode": "ctrl-shift-a",

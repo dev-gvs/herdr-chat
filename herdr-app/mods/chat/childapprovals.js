@@ -147,7 +147,7 @@ export class ChildApprovals {
       const open = () => openOverlay({ mod: "chat", kind: "dialog", width: 0.8, height: 0.8, props: { chat: k.chat, peek: k.address } });
       const line = hideAttention ? null : h_flex().px(4).gap(6).items_center().text_size(12).min_h(24).bg(t.background).text_color(t.muted)
         .child(icon(question ? "message" : "shield", 14).text_color(t.accent))
-        .child(div().flex_none().child(question ? "Subagent needs input" : "Subagent needs approval"))
+        .child(div().flex_none().child(question ? "Subagent needs input" : "Approval needed from"))
         .child(div().flex_1().min_w(0).truncate().text_color(alpha(t.muted, 0.72)).cursor_pointer()
           .hover((s) => s.text_decoration_1()).on_click(open).child(k.title))
         .child(div().id("open-child-" + k.chat).flex_none().ml(6).cursor_pointer().text_color(t.accent)
@@ -199,6 +199,7 @@ export class ChildApprovals {
         .children(primary.map(button))
         .when(more.length > 0, (e) => e.child(Popup.new(id("more-popup"), trigger).anchor("bottom_right")
           .when(k.moreOpen && canRespond, (p) => p.content(div().pb(4).child(menu))))))
+      .when(k.conn.status !== "connected", e => e.child(div().text_color(t.blocked).child("Provider disconnected. Reconnect or restart the child chat to respond.")))
       .when(k.error != null, (e) => e.child(div().mt(8).text_color(t.ansi1).child(k.error)));
   }
 }

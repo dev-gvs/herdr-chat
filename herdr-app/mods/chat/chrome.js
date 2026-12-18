@@ -6,7 +6,7 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, Popup } from "gpui-base";
-import { MOD, alpha, icon, modelIcon, providerIcon, spans, spansText, unwrapHc, thumbnail, fileChip } from "./util.js";
+import { MOD, alpha, uiScale, icon, modelIcon, providerIcon, spans, spansText, unwrapHc, thumbnail, fileChip } from "./util.js";
 import { parseSent, partText } from "./quote.js";
 import { planProgress, planSteps, quotedBody } from "./cards.js";
 import { limitsChip } from "./limits.js";
@@ -74,18 +74,22 @@ export function footerControls(v, t, { width }) {
     .text_size(14).font_medium().text_color(open ? t.foreground : alpha(t.foreground, 0.8))
     .hover((x) => x.bg(t.hover).text_color(t.foreground))
     .on_click((_e, cx) => v.control("chip:model", cx))
-    .when(!undecided, (e) => e.child(model?.icon ? modelIcon(model.icon, provider, 16) : providerIcon(provider, 16)))
+    .when(!undecided, (e) => e.child(model?.icon ? modelIcon(model.icon, provider, small ? 18 : 16) : providerIcon(provider, small ? 18 : 16)))
     // The effort sits a word space after the name (T3's -ms-0.5 on the trigger's 6 px gap).
     .when(!tiny || undecided, (e) => e.child(h_flex().flex_none().gap(4).items_center()
       .child(div().flex_none().max_w(tier === "sm" ? 72 : tier === "md" ? 120 : 224).truncate().child(shownName))
       .when(showEffort, (x) => x.child(div().id("chip-thinking").flex_none().max_w(96).truncate().text_color(t.muted).child(effortLabel)))));
+  const catalog = v.liveModels?.agent === provider ? v.liveModels.list : v.catalogs?.get(provider)?.models;
+  const selected = model && catalog?.find(m => m.provider === model.provider && m.id === model.id);
+  const unavailable = selected?.unavailableReason || model?.unavailableReason || (!undecided && s.phase === "error" && !model ? "No provider available" : null);
+  if (unavailable) trigger = trigger.tooltip(unavailable).child(icon("alert", 14).text_color(t.blocked));
   if (open) trigger = trigger.bg(t.hover);
   drawn.push("model");
   if (showEffort) drawn.push("thinking");
   // The trigger sits right-aligned next to the send button, so pinning the popup's right edge keeps it
   // horizontally still as the trigger's label or effort chip changes width.
   left.push(open ? Popup.new("model-picker-anchor", trigger).flex_none().anchor("bottom_right")
-    .content(div().pb(4).child(v.picker.view(t, (a, cx) => v.action(a, cx), { width: v.colW(), onOutside: (cx) => v.outside(cx) }))) : trigger);
+    .content(div().pb(4).child(v.picker.view(t, (a, cx) => v.action(a, cx), { width: v.colW(), height: v.heightPt / uiScale(), onOutside: (cx) => v.outside(cx) }))) : trigger);
   const u = s.usage;
   const usage = [];
   const stash = v.stash?.badge(t, { tiny });
@@ -283,7 +287,7 @@ export function queueChips(v, s, t, c) {
         controls.child(div().px(4).text_color(t.foreground).child(v.editingQueued?.saving ? "Saving" : "Editing in the composer"))
           .child(action("cancel", "Cancel editing (Esc)", "x", "Cancel"));
       } else if (can) {
-        controls.child(h_flex().gap(2).items_center().opacity(v.queueHover === key ? 1 : 0)
+        controls.child(h_flex().gap(2).items_center().opacity(v.queueHover === key || v.colW() < 480 ? 1 : 0)
           .transition("opacity", { duration: 200, easing: "ease-out" })
           .when(pos > 0, e => e.child(action("up", "Move up", "chevron-up")))
           .when(pos >= 0 && pos + 1 < q.heldIds.length, e => e.child(action("down", "Move down", "chevron-down")))

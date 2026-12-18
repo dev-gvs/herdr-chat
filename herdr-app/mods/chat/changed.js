@@ -15,8 +15,8 @@ const ROW_H = 28;
 
 function stat(s, t, size, mono) {
   return h_flex().flex_none().gap(size === 10 ? 8 : 4).font_family(mono).text_size(size)
-    .child(tabular(div()).when(size === 10, e => e.w(30).text_right()).text_color(t.ansi2).child(`+${compactCount(s.additions)}`))
-    .child(tabular(div()).when(size === 10, e => e.w(30).text_right()).text_color(t.ansi1).child(`-${compactCount(s.deletions)}`));
+    .child(tabular(div()).when(size === 10, e => e.w(30).text_right()).text_color(t.diffAdd ?? t.ansi2).child(`+${compactCount(s.additions)}`))
+    .child(tabular(div()).when(size === 10, e => e.w(30).text_right()).text_color(t.diffDelete ?? t.ansi1).child(`-${compactCount(s.deletions)}`));
 }
 
 const nonZero = (s) => Boolean(s && (s.additions > 0 || s.deletions > 0));

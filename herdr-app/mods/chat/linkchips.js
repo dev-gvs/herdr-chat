@@ -29,12 +29,14 @@ export function applyLinkChips(el, src, opts) {
   const t = opts?.t;
   if (!t || typeof el.link_chip !== "function") return el;
   const dark = isDarkTheme(t);
+  const size = opts.appearance?.prose?.size ?? 14;
+  if (src.includes("herdr-note://")) el.link_chip({ prefix: "herdr-note://", color: t.accent, weight: 600, px: 3, radius: 4, gap: 0, underline_hover: false });
   const mentionInk = dark ? "#3db6cf" : "#007890";
   const pdfInk = dark ? "#f2716c" : "#b33738";
   const seen = new Set();
   if (src.includes(FILE_SCHEME)) {
-    const baseStyle = { color: mentionInk, icon_color: mentionInk, weight: 500, gap: 3, icon_size: 14, px: 0, radius: 0, underline_hover: true };
-    const pdfStyle = { color: t.foreground, icon_color: pdfInk, weight: 500, gap: 3, icon_size: 14, px: 0, radius: 0, underline_hover: true };
+    const baseStyle = { color: mentionInk, icon_color: mentionInk, weight: 500, gap: Math.round(size * 0.2), icon_size: size, px: 0, radius: 0, underline_hover: true };
+    const pdfStyle = { color: t.foreground, icon_color: pdfInk, weight: 500, gap: Math.round(size * 0.2), icon_size: size, px: 0, radius: 0, underline_hover: true };
     for (const [url] of src.matchAll(/herdr-file:\/\/(?:[^\s()<>]|\([^()]*\))+/g)) {
       if (seen.has(url)) continue;
       seen.add(url);
@@ -48,7 +50,7 @@ export function applyLinkChips(el, src, opts) {
     if (seen.has(base)) continue;
     seen.add(base);
     const path = homeRel(opts.favicons?.[host.toLowerCase()], appHome());
-    const style = { color: t.accent, gap: 3, icon_size: 14, px: 0, radius: 0, underline_hover: true, ...(path ? { icon: path } : { icon: icon("globe"), icon_color: t.accent }) };
+    const style = { color: t.accent, gap: Math.round(size * 0.2), icon_size: size, px: 0, radius: 0, underline_hover: true, ...(path ? { icon: path } : { icon: icon("globe"), icon_color: t.accent }) };
     el.link_chip({ prefix: base + "/", ...style });
     el.link_chip({ url: base, ...style });
   }

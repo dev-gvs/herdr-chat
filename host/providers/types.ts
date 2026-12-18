@@ -296,7 +296,21 @@ export type Prompt = { id: string; text: string; lead?: SkillLead; images: Image
 export type Disposition = "started" | "handled" | "queued" | (string & {});
 
 export type AgentCommand = { name: string; description: string; source: "extension" | "prompt" | "skill" };
-export type AgentModel = { provider: string; id: string; name: string; reasoning: boolean; enabled: boolean; icon?: string; efforts?: string[]; defaultEffort?: string };
+export type AgentModel = {
+  provider: string; id: string; name: string; reasoning: boolean; enabled: boolean;
+  description?: string; isNew?: boolean; unavailableReason?: string; contextWindow?: number;
+  icon?: string; efforts?: string[]; defaultEffort?: string; effortDescriptions?: Record<string, string>;
+};
+
+export function modelDetails(m: Record<string, unknown>): Partial<AgentModel> {
+  return {
+    ...(typeof m.description === "string" && m.description ? { description: m.description } : {}),
+    ...(typeof m.contextWindow === "number" && m.contextWindow > 0 ? { contextWindow: m.contextWindow } : {}),
+    ...(m.isNew === true ? { isNew: true } : {}),
+    ...(typeof m.unavailableReason === "string" && m.unavailableReason ? { unavailableReason: m.unavailableReason } : {}),
+  };
+}
+
 /**
  * A saved session. `cwd`: the folder it ran in (null when the agent doesn't say);
  * `messageCount`: null when the agent's list doesn't count them (Codex).

@@ -3,8 +3,9 @@
 import * as kit from "gpui-kit";
 import { div } from "gpui-kit";
 import { inlineMarkdown } from "./linkchips.js";
+import * as base from "gpui-base";
 import { v_flex, h_flex, TextView } from "gpui-base";
-import { alpha, icon, uiScale } from "./util.js";
+import { alpha, icon } from "./util.js";
 import { imageCell, imagesRow, gallery, mediaSource } from "./mdimages.js";
 import { linkifyMarkdownFiles } from "./mdlinks.js";
 import { markdown, prose } from "./rich.js";
@@ -135,40 +136,46 @@ function cellView(key, parts, it, c, defs, marks) {
   return inlineRun(key, parts, it, c, defs, null, marks);
 }
 
-const tableWidths = new Map();
+
 
 function table(key, n, it, c, defs, marks) {
   const t = c.t;
   const justify = (a, e) => (a === "center" ? e.justify_center() : a === "right" ? e.justify_end() : e);
   const row = (cells, r, head) => h_flex().w_full().items_stretch().when(r > 0, (e) => e.border_t_1().border_color(alpha(t.border, 0.6)))
-    .children(cells.map((parts, k) => justify(n.align[k], h_flex().flex_1().min_w(0).pl(k ? 10 : 0).pr(k + 1 < cells.length ? 10 : 0).py(7)
+    .children(cells.map((parts, k) => justify(n.align[k], h_flex().flex_1().min_w(0).max_w(384).items_start().pl(k ? 10 : 0).pr(k + 1 < cells.length ? 10 : 0).py(7)
       .when(head, (e) => e.font_semibold().text_color(t.foreground)))
       .child(cellView(`${key}-c${r}-${k}`, parts, it, c, defs, marks))));
   const id = "table-" + c.owner + "-" + key;
   const min = n.head.length * 96;
-  const wide = tableWidths.get(id) < min;
   const gradient = kit.Background?.linear_gradient ?? kit.linear_gradient;
   const content = v_flex().w_full().min_w(min)
     .children([row(n.head, 0, true), ...n.rows.map((cells, r) => row(cells, r + 1, false))]);
-  const scroll = div().id(id).w_full().overflow_x_scroll();
-  if (typeof gradient !== "function" || typeof scroll.on_size_change !== "function") return scroll.child(content);
-  scroll.on_size_change((size, cx) => {
-    const width = size.width / uiScale();
-    if (tableWidths.size >= 512) tableWidths.delete(tableWidths.keys().next().value);
-    tableWidths.set(id, width);
-    if (wide !== (width < min)) cx.notify();
-  });
-  scroll.child(wide ? div().min_w(min + 20).pr(20).child(content) : content);
+  const scroll = div().id(id).w_full();
+  if (typeof scroll.overflow_x_scrollbar === "function") scroll.overflow_x_scrollbar();
+  else scroll.overflow_x_scroll();
+  if (!c.tableScrolls || typeof gradient !== "function") return scroll.child(content);
+  const handle = c.tableScrolls.get(id);
+  if (!handle) return scroll.on_size_change((_size, cx) => {
+    if (c.tableScrolls.has(id)) return;
+    if (c.tableScrolls.size >= 256) c.tableScrolls.delete(c.tableScrolls.keys().next().value);
+    c.tableScrolls.set(id, base.ScrollHandle.new());
+    cx.notify();
+  }).child(content);
+  const x = handle.offset().x;
+  const remaining = handle.content_size().width - handle.viewport_size().width - x;
+  scroll.track_scroll(handle).child(content).on_scroll_wheel((_e, cx) => cx.timer.after(16, ctx => ctx.notify()))
+    .on_size_change((_s, cx) => cx.notify());
+  const edge = angle => div().absolute().top(0).bottom(6).w(20).bg(gradient(angle, alpha(t.background, 0), t.background));
   return div().relative().min_w(0).child(scroll)
-    .when(wide, el => el.child(div().absolute().top(0).right(0).bottom(0).w(20)
-      .bg(gradient(90, alpha(t.background, 0), t.background))));
+    .when(x > 1, el => el.child(edge(270).left(0)))
+    .when(remaining > 1, el => el.child(edge(90).right(0)));
 }
 
 function nodes(key, list, it, c, marks, defs) {
   const t = c.t;
   return v_flex().min_w(0).gap(8).children(list.map((n, i) => {
     const k = `${key}-${i}`;
-    if (n.t === "md") return markdown(`md-${k}`, n.text + defs, null, { streaming: c.streaming, marks, tasks: c.tasks, chunk: k, favicons: c.favicons, owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
+    if (n.t === "md") return markdown(`md-${k}`, n.text + defs, null, { appearance: c.appearance, streaming: c.streaming, marks, tasks: c.tasks, chunk: k, favicons: c.favicons, owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
     if (n.t === "images") return imagesRow(k, n, it, c);
     if (n.t === "inline") return inlineRun(k, n.parts, it, c, defs, null, marks);
     if (n.t === "quote") return h_flex().items_stretch().min_w(0)

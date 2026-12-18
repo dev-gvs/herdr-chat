@@ -1,7 +1,7 @@
 // A proposed plan (item kind "proposed_plan", protocol.md v3.8): T3 Code's
 // ProposedPlanCard. A "Plan" badge and the plan's title; a ⋯ menu with Copy to
 // clipboard, Download as markdown (~/Downloads) and Save to workspace (a path
-// in the chat's folder, asked for in a form inside the card); the markdown,
+// in the chat's folder); the markdown,
 // folded to its first 10 lines when long, with Expand plan / Collapse plan.
 
 import { fade } from "./overlay.js";
@@ -89,6 +89,7 @@ export class PlanCards {
   }
 
   cancelSave(cx) {
+    if (this.save?.saving) return;
     this.save?.field?.release?.();
     this.save = null;
     this.v.composer?.focus();
@@ -106,7 +107,8 @@ export class PlanCards {
       try {
         const d = await this.v.req("save_plan", { item: it.id, path }, cx);
         this.status.set(it.id, `saved ${d.path}`);
-        this.cancelSave(cx);
+        s.saving = false;
+        if (this.save === s) this.cancelSave(cx);
         this.v.flash(`Plan saved to workspace: ${path}`, cx);
       } catch (e) {
         s.saving = false;
@@ -138,7 +140,7 @@ export class PlanCards {
         .child(item(`plan-copy-${it.id}`, copied ? "Copied!" : "Copy to clipboard", (_e, cx) => this.pick("copy", it, cx)))
         .child(item(`plan-download-${it.id}`, "Download as markdown", (_e, cx) => this.pick("download", it, cx)))
         .child(item(`plan-save-${it.id}`, "Save to workspace", (_e, cx) => this.pick("save", it, cx), !c.cwd || Boolean(this.save?.saving))));
-    const head = h_flex().gap(12).items_center()
+    const head = h_flex().flex_wrap().gap(12).items_center()
       .child(h_flex().flex_1().min_w(0).gap(8).items_center()
         .child(div().flex_none().px(8).py(1).rounded(6).bg(t.raised).text_size(11.5).font_medium().text_color(t.foreground).child("Plan"))
         .child(div().flex_1().min_w(0).truncate().text_size(14).font_medium().text_color(t.foreground).child(title)))
@@ -151,7 +153,7 @@ export class PlanCards {
     const md = div().relative().mt(16).text_size(14).line_height("22px")
       .when(collapsed, (e) => e.max_h(416).overflow_hidden())
       .child(markdown(c.selId?.(it.id, id) ?? id, content || " ", c.selected?.(it), { marks,
-        tasks: c.tasks, chunk: `plan:${it.id}`, owner: c.owner, t, onLink: c.openLink, onLinkMenu: c.openLinkMenu, headingOffset: 3,
+        appearance: c.appearance, tasks: c.tasks, chunk: `plan:${it.id}`, owner: c.owner, t, onLink: c.openLink, onLinkMenu: c.openLinkMenu, headingOffset: 3,
       }))
       .when(collapsed, (e) => e.child(div().absolute().left(0).right(0).bottom(0).h(96).flex().flex_col()
         .child(fade(t.surface, 0, 0.8, 48))
@@ -160,12 +162,10 @@ export class PlanCards {
       .child(h_flex().id(`plan-toggle-${it.id}`).h(28).px(12).items_center().rounded(7).border_1().border_color(t.input).cursor_pointer()
         .text_size(12.5).text_color(t.foreground).hover((s) => s.bg(t.hover)).on_click((_e, cx) => c.toggle(`plan:${it.id}`, cx))
         .child(expanded ? "Collapse plan" : "Expand plan")) : null;
-    return v_flex().id(`plan-${it.id}`).rounded(16).border_1().border_color(alpha(t.border, 0.8)).bg(alpha(t.surface, 0.7)).py(c.width >= 640 ? 20 : 16).px(c.width >= 640 ? 20 : 16)
-      .child(head).child(md).children(toggle ? [toggle] : [])
-      .children(this.save?.id === it.id ? [this.saveForm(it, c)] : []);
+    return v_flex().id(`plan-${it.id}`).rounded(16).border_1().border_color(alpha(t.border, 0.8)).bg(alpha(t.surface, 0.7)).py(c.colW >= 640 ? 20 : 16).px(c.colW >= 640 ? 20 : 16)
+      .child(head).child(md).children(toggle ? [toggle] : []);
   }
 
-  // T3's "Save plan to workspace" dialog, in the card.
   saveForm(it, c) {
     const t = c.t;
     const s = this.save;
@@ -173,7 +173,7 @@ export class PlanCards {
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium()
       .hover((x) => x.opacity(0.88)).on_click(fn).child(label);
-    return v_flex().mt(16).p(12).gap(8).rounded(10).border_1().border_color(t.border).bg(t.popover)
+    return v_flex().id("plan-save-panel").w_full().max_w(576).max_h(Math.max(140, c.viewH - 32)).overflow_y_scroll().p(20).gap(12).rounded(10).border_1().border_color(t.border).bg(t.popover)
       .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Save plan to workspace"))
       .child(h_flex().gap(4).flex_wrap().text_size(12).text_color(t.muted).child("Enter a path relative to")
         .child(div().font_family(c.mono).text_color(t.foreground).child(c.cwd ?? "the workspace")).child("."))

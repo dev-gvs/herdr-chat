@@ -7,16 +7,17 @@
 // card always shows what it will send.
 
 import { div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
 import { alpha, icon } from "./util.js";
 import { SPACE } from "./space.js";
 
 export class QuestionsForm {
   constructor(questions, { onChange, focusComposer, scroll }) {
     this.questions = questions;
+    this.collapsed = false;
+    this.generation = 0;
     this.scroll = scroll;
     this.listH = 0; // the question list's height (window pt), for main.js dialogRoom
-    this.shownQ = -1;
     this.onChange = onChange;
     this.focusComposer = focusComposer;
     this.picked = new Map(); // question id → Set of option labels
@@ -25,7 +26,8 @@ export class QuestionsForm {
     questions.forEach((q, qi) => {
       this.picked.set(q.id, new Set());
       if (!q.allowOther) return;
-      const f = InputState.new({ placeholder: "Other…" });
+      const f = TextareaState.new({ placeholder: q.options?.length ? "Type a different answer…" : "Type your answer…" });
+      f.set_auto_grow(2, 6);
       f.on("change", (_e, cx) => this.otherChanged(q, cx));
       f.on("focus", (_e, cx) => {
         this.otherFocus = q.id;
@@ -41,7 +43,19 @@ export class QuestionsForm {
     this.cur = { q: 0, i: questions.length ? this.startRow(questions[0]) : 0 };
   }
 
+  show(qi) {
+    const q = this.questions[qi];
+    if (!q) return;
+    this.generation++;
+    if (this.otherFocus != null) this.toComposer();
+    this.cur = { q: qi, i: this.otherText(q) ? this.optionCount(q) : this.startRow(q) };
+    this.scroll?.scroll_to_item(0);
+    this.focusAnswer?.();
+    this.onChange?.();
+  }
+
   release() {
+    this.generation++;
     for (const f of this.others.values()) f.release();
   }
 
@@ -49,6 +63,8 @@ export class QuestionsForm {
   // composer or (`inOther`: its question's index) from an Other field.
   // Returns the answers when the card is done.
   key(action, { inOther = null } = {}) {
+    this.generation++;
+    if (this.collapsed || this.disabled) return null;
     if (inOther != null) this.cur = { q: inOther, i: this.optionCount(this.questions[inOther]) };
     if (action === "up" || action === "down") this.move(action === "up" ? -1 : 1);
     else if (action === "space") this.space();
@@ -57,8 +73,8 @@ export class QuestionsForm {
     return null;
   }
 
-  digit(n) {
-    this.pick(this.cur.q, n - 1);
+  digit(n, cx) {
+    this.pick(this.cur.q, n - 1, cx);
   }
 
   setOther(qi, text) {
@@ -69,6 +85,7 @@ export class QuestionsForm {
   }
 
   otherChanged(q, cx) {
+    this.generation++;
     if (!q.multiSelect && this.otherText(q)) this.picked.get(q.id).clear();
     this.onChange?.(cx);
   }
@@ -77,7 +94,7 @@ export class QuestionsForm {
     return {
       picked: Object.fromEntries([...this.picked].map(([k, v]) => [k, [...v]])),
       others: Object.fromEntries([...this.others].map(([k, f]) => [k, f.value()])),
-      cursor: this.cur,
+      cursor: this.cur, collapsed: this.collapsed,
       otherFocus: this.otherFocus,
       listH: this.listH,
     };
@@ -124,15 +141,26 @@ export class QuestionsForm {
 
   toComposer() {
     this.otherFocus = null;
-    this.focusComposer();
+    if (this.collapsed || !this.focus) this.focusComposer();
+    else this.focus.focus();
   }
 
-  pick(qi, n) {
+  pick(qi, n, cx) {
+    if (this.collapsed || this.disabled) return;
     const q = this.questions[qi];
     if (!q?.options?.[n]) return;
+    if (this.otherFocus != null) this.toComposer();
     this.setOrToggle(q, n);
     this.cur = { q: qi, i: n };
-    if (!q.multiSelect) this.advance();
+    const generation = ++this.generation;
+    if (!q.multiSelect && qi + 1 < this.questions.length) {
+      cx?.spawn(async ctx => {
+        await ctx.sleep(200);
+        if (generation !== this.generation || this.disabled || this.collapsed) return;
+        this.show(qi + 1);
+        ctx.notify();
+      });
+    }
     this.onChange?.();
   }
 
@@ -147,7 +175,7 @@ export class QuestionsForm {
   }
 
   move(step) {
-    const rows = this.questions.flatMap((q, qi) => Array.from({ length: this.rowCount(q) }, (_, i) => ({ q: qi, i })));
+    const rows = Array.from({ length: this.rowCount(this.questions[this.cur.q]) }, (_, i) => ({ q: this.cur.q, i }));
     if (!rows.length) return;
     const at = rows.findIndex((r) => r.q === this.cur.q && r.i === this.cur.i);
     this.cur = rows[(at + step + rows.length) % rows.length];
@@ -158,7 +186,7 @@ export class QuestionsForm {
     for (let k = 1; k < qs.length; k++) {
       const qi = (this.cur.q + k) % qs.length;
       if (!this.answered(qs[qi])) {
-        this.cur = { q: qi, i: this.startRow(qs[qi]) };
+        this.show(qi);
         return;
       }
     }
@@ -213,26 +241,39 @@ export class QuestionsForm {
     return ["↑↓ move", q.multiSelect && "Space ticks", enter, n > 1 ? `1–${n} choose` : n === 1 && "1 chooses", "Esc cancels"].filter(Boolean).join(" · ");
   }
 
-  // room: the most height the question list may take (layout px); past it the list scrolls and
-  // keeps the current question in view, so Submit stays on screen however many questions come.
-  view(t, answer, room, stop) {
+  view(t, answer, c, submitting) {
+    const { room, stop, questionFocus, focusAnswer } = c;
+    const disabled = submitting || c.offline;
+    const compact = c.colW < 520;
+    this.focus = questionFocus;
+    this.focusAnswer = focusAnswer;
+    this.disabled = disabled;
     const qs = this.questions;
-    if (this.cur.q !== this.shownQ) {
-      this.shownQ = this.cur.q;
-      this.scroll?.scroll_to_item(this.cur.q);
-    }
-    const ready = this.answers() != null;
-    const blocks = qs.map((q, qi) => {
+    const qi = this.cur.q;
+    const q = qs[qi];
+    if (!q) return [];
+    const last = qi === qs.length - 1;
+    const ready = !disabled && (last ? this.answers() != null : this.answered(q));
+    const block = () => {
       const set = this.picked.get(q.id);
-      const current = qi === this.cur.q && qs.length > 1;
-      const lit = (i) => qi === this.cur.q && i === this.cur.i;
+      const current = qs.length > 1;
+      const lit = i => i === this.cur.i;
       return v_flex().gap(6)
-        .child(h_flex().gap(8).items_center()
+        .child(h_flex().id("question-toggle").gap(8).items_center().cursor_pointer()
+          .on_click((_e, cx) => {
+            this.collapsed = !this.collapsed;
+            this.generation++;
+            if (this.collapsed) this.toComposer();
+            else focusAnswer();
+            cx.notify();
+          })
+          .child(icon(this.collapsed ? "chevron-right" : "chevron-down", 14))
+          .when(current, e => e.child(div().text_size(11).text_color(t.muted).child(`${qi + 1} / ${qs.length}`)))
           .when(Boolean(q.header), (e) => e.child(div().flex_none().h(18).px(6).rounded(6).flex().items_center().text_size(10.5)
             .text_color(current ? t.accent : t.dim).bg(alpha(current ? t.accent : t.muted, 0.14)).child(q.header)))
-          .child(div().flex_1().min_w(0).text_size(13).text_color(t.foreground).child(q.question))
+          .child(div().flex_1().min_w(0).text_size(13).text_color(t.foreground).when(this.collapsed, el => el.truncate()).child(q.question))
           .when(q.multiSelect, (e) => e.child(div().text_size(11).text_color(t.dim).child("choose any"))))
-        .child(v_flex().gap(4).children((q.options ?? []).map((o, i) => {
+        .when(!this.collapsed, row => row.child(v_flex().gap(4).children((q.options ?? []).map((o, i) => {
           const on = set.has(o.label);
           const mark = q.multiSelect
             ? div().flex_none().w(14).h(14).rounded(4).border_1().border_color(on ? t.accent : t.input).bg(on ? t.accent : alpha(t.background, 0))
@@ -240,37 +281,67 @@ export class QuestionsForm {
             : div().flex_none().w(14).h(14).rounded_full().border_1().border_color(on ? t.accent : t.input)
               .flex().items_center().justify_center().child(on ? div().w(6).h(6).rounded_full().bg(t.accent) : div());
           return h_flex().id(`dlg-q-${q.id}-${i}`).min_h(32).px(10).py(5).gap(10).items_center().rounded(10)
-            .border_1().border_color(lit(i) ? t.accent : on ? alpha(t.accent, 0.4) : t.border).bg(on ? alpha(t.accent, 0.08) : lit(i) ? t.hover : t.background).cursor_pointer()
-            .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.pick(qi, i); cx.notify(); })
+            .when(lit(i), e => e.bg(alpha(t.foreground, 0.05))).cursor_pointer()
+            .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.pick(qi, i, cx); cx.notify(); })
             .child(mark)
             .child(v_flex().flex_1().min_w(0)
-              .child(div().text_size(12.5).text_color(t.foreground).child(o.label))
+              .child(div().text_size(14).font_medium().text_color(t.foreground).child(o.label))
               .when(Boolean(o.description), (e) => e.child(div().text_size(11.5).text_color(t.dim).child(o.description))))
-            .when(qi === this.cur.q, (e) => e.child(div().flex_none().text_size(10.5).text_color(t.dim).child(i < 9 ? String(i + 1) : "")));
-        })))
+            .when(i < 9, (e) => e.child(div().flex_none().rounded(4).px(5).py(2).bg(alpha(t.foreground, 0.06)).text_size(11).text_color(t.dim).child((this.otherFocus ? "Alt+" : "") + (i + 1))));
+        }))));
+    };
+    const editor = v_flex().min_w(0)
+        .when(!this.others.has(q.id), e => e.child(div().px(12).py(8).text_color(t.muted).text_size(14).child("Choose an option above")))
         .when(this.others.has(q.id), (e) => e.child(div().id(`dlg-other-${q.id}`).key_context("HerdrChatDialog")
+          .on_key_down((ev, cx) => {
+            if (!ev.modifiers.alt || !/^[1-9]$/.test(ev.key)) return;
+            cx.stop_propagation();
+            if (!ev.is_held) { this.digit(Number(ev.key), cx); cx.notify(); }
+          })
           .on_action("herdrchat_dialog_enter", (_e, cx) => {
             const out = this.key("enter", { inOther: qi });
             if (out) answer("answers", out, cx);
             cx.notify();
           })
           .on_action("herdrchat_dialog_escape", (_e, cx) => { this.key("escape", { inOther: qi }); cx.notify(); })
-          .child(Input.new(this.others.get(q.id)).h(30).px(10).rounded(8).border_1().border_color(lit(this.optionCount(q)) ? t.accent : t.input)
-            .bg(t.background).text_size(12.5))));
-    });
-    return [
-      v_flex().id("dlg-questions").gap(SPACE.block).overflow_y_scroll()
-        .when(room != null, (e) => e.max_h(room))
-        .when(Boolean(this.scroll), (e) => e.track_scroll(this.scroll))
-        .on_size_change((sz, cx) => { if (Math.abs(sz.height - this.listH) > 0.5) { this.listH = sz.height; cx.notify(); } })
-        .children(blocks),
+          .child(Textarea.new(this.others.get(q.id)).w_full().px(16).py(10).rounded(12).border_1().border_color(this.otherFocus ? t.accent : t.input)
+            .bg(t.background).text_size(c.appearance?.composer?.size ?? 14))));
+    const panel = v_flex().id("dlg-questions").gap(SPACE.block).overflow_y_scroll()
+      .track_focus(questionFocus)
+      .on_key_down((ev, cx) => {
+        if (this.disabled || this.collapsed || this.otherFocus || ev.modifiers.control || ev.modifiers.platform || ev.modifiers.alt) return;
+        const action = ev.key === "return" ? "enter" : ev.key;
+        if (q.options?.length && /^[1-9]$/.test(action)) {
+          if (!ev.is_held) this.digit(Number(action), cx);
+        } else if (action === "escape") answer("cancel", null, cx);
+        else if (["up", "down", "space", "enter"].includes(action)) {
+          const out = this.key(action);
+          if (out) answer("answers", out, cx);
+        } else if (ev.key_char && this.others.has(q.id)) {
+          this.focusOther(q);
+          this.others.get(q.id).replace(ev.key_char);
+        } else return;
+        cx.stop_propagation();
+        cx.notify();
+      })
+      .when(room != null, (e) => e.max_h(room))
+      .when(Boolean(this.scroll), (e) => e.track_scroll(this.scroll))
+      .on_size_change((sz, cx) => { if (Math.abs(sz.height - this.listH) > 0.5) { this.listH = sz.height; cx.notify(); } })
+      .child(block());
+    if (this.collapsed) return [panel];
+    return [panel, editor,
       h_flex().gap(10).items_center()
+        .when(qi > 0, el => el.child(h_flex().id("dlg-prev").h(30).px(10).rounded(8).items_center().text_size(13).cursor_pointer()
+          .hover(s => s.bg(t.hover)).on_click((_e, cx) => { this.show(qi - 1); cx.notify(); }).child("Previous")))
         .child(h_flex().id("dlg-submit").h(30).px(14).items_center().rounded(10).cursor_pointer()
           .bg(ready ? t.solid : t.raised).text_color(ready ? t.solid_foreground : t.dim).text_size(12.5).font_medium()
-          .hover((s) => s.opacity(0.88)).on_click((_e, cx) => { const a = this.answers(); if (a) answer("answers", a, cx); })
-          .child("Submit"))
+          .when(ready, el => el.hover(s => s.opacity(0.88)).on_click((_e, cx) => {
+            if (last) answer("answers", this.answers(), cx);
+            else { this.show(qi + 1); cx.notify(); }
+          }))
+          .child(submitting ? "Submitting…" : !last ? compact ? "Next" : "Next question" : compact ? "Submit" : qs.length > 1 ? "Submit answers" : "Submit answer"))
         .children(stop ? [stop] : [])
-        .child(div().flex_1().min_w(0).text_size(11).text_color(t.dim).child(this.hint())),
+        .child(div().flex_1().min_w(0).text_size(11).text_color(t.dim).child(compact ? "" : this.hint())),
     ];
   }
 }

@@ -26,18 +26,20 @@ export class DialogCard {
   // Called with the current dialog whenever state changes (task/event context).
   sync(dialog) {
     if ((dialog?.id ?? null) === this.id) return false;
-    const hadKeyboard = this.textDialog || this.form?.otherFocus != null;
+    const hadKeyboard = this.textDialog || Boolean(this.form && !this.form.collapsed);
     this.field?.release?.();
     this.field = null;
     this.form?.release();
     this.form = null;
+    this.responding = false;
+    this.more = false;
     this.id = dialog?.id ?? null;
     this.sel = 0;
     this.commandShown = null;
     // A permission's reason goes with its first deny (Esc and Enter in the field
     // pick it): the field asks that choice's question and names it.
     const deny = dialog?.method === "permission" ? dialog.choices?.find((x) => x.kind === "deny") : null;
-    if (deny) this.field = InputState.new({ placeholder: `${deny.reasonPrompt || "Why not?"} (optional, sent with ${deny.label})` });
+    if (deny) this.field = InputState.new({ placeholder: deny.reasonPrompt || "Optional feedback if you decline…" });
     if (dialog?.method === "questions") {
       this.form = new QuestionsForm(dialog.questions ?? [], { onChange: this.onChange, focusComposer: this.focusComposer, scroll: this.scroll });
     }
@@ -81,8 +83,8 @@ export class DialogCard {
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium()
       .hover((s) => s.opacity(0.88)).on_click(fn).child(label);
     let body;
-    if (d.method === "permission") return this.permissionView(d, pending, t, answer, c, btn);
-    if (d.method === "questions") return this.frame(d, pending, t, answer, "help", "cancel").children(this.form.view(t, answer, c.room, c.stop));
+    if (d.method === "permission") return this.permissionView(d, pending, t, answer, c);
+    if (d.method === "questions") return this.frame(d, pending, t, answer, "help", "cancel").children(this.form.view(t, answer, c, this.responding));
     if (d.method === "select") {
       body = v_flex().gap(4).children((d.options ?? []).map((o, i) => h_flex().id(`dlg-opt-${i}`).min_h(30).px(10).py(5).gap(8).items_center()
         .rounded(7).border_1().border_color(i === this.sel ? t.accent : t.border).bg(t.background).cursor_pointer()
@@ -136,11 +138,11 @@ export class DialogCard {
         .when(left != null, (e) => e.child(div().text_size(11).text_color(t.dim).child(`answers itself in ${left}s`)))
         .child(div().id("dlg-cancel").cursor_pointer().text_size(11).text_color(t.dim).hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => (cancelLabel === "deny" ? answer("choice", this.choiceFor(d, "escape"), cx) : answer("cancel", null, cx)))
-          .child(cancelLabel === "deny" ? "Esc deny" : "Esc")));
+          .child(cancelLabel === "deny" ? "Esc decline" : "Dismiss")));
   }
 
   // The agent wants to run a tool: what (like a tool card's header), why, and
-  // the choices (allow = primary, deny = destructive), keys 1–n.
+  // Keep provider order for keyboard shortcuts even when a choice is under More.
   permissionView(d, pending, t, answer, c) {
     const tl = d.tool;
     const choices = d.choices ?? [];
@@ -162,15 +164,19 @@ export class DialogCard {
     this.commandShown = Boolean(cmd); // (the debug dump)
     const args = tl && !tl.detail && tl.args && tl.args !== "{}" ? div().px(10).py(6).rounded(8).bg(t.background).font_family(c.mono).text_size(11.5)
       .text_color(t.dim).max_h(120).overflow_hidden().child(tl.args) : null;
-    const button = (ch, i) => {
-      const allow = ch.kind === "allow", deny = ch.kind === "deny";
-      const bg = allow ? t.solid : deny ? alpha(t.ansi1, 0.14) : t.raised;
-      const fg = allow ? t.solid_foreground : deny ? t.ansi1 : t.foreground;
+    const label = ch => ch.label === "Deny" ? "Decline" : ["Allow", "Allow once"].includes(ch.label) ? "Approve" : ch.label;
+    const primary = [choices.find(ch => ch.kind === "deny"), choices.find(ch => ch.kind === "allow")].filter(Boolean);
+    const extras = choices.filter(ch => !primary.includes(ch));
+    const button = (ch) => {
+      const i = choices.indexOf(ch);
+      const allow = ch.kind === "allow" && primary.includes(ch);
+      const bg = allow ? t.solid : alpha(t.background, 0);
+      const fg = allow ? t.solid_foreground : t.foreground;
       return h_flex().id(`dlg-choice-${ch.id}`).h(30).px(12).gap(8).items_center().rounded(10).cursor_pointer()
-        .border_1().border_color(allow ? t.solid : deny ? alpha(t.ansi1, 0.45) : t.input).bg(bg).text_color(fg)
+        .border_1().border_color(allow ? t.solid : t.input).bg(bg).text_color(fg)
         .text_size(12.5).font_medium().hover((s) => s.opacity(0.88)).tooltip(ch.warning ?? ch.description ?? ch.label)
-        .on_click((_e, cx) => answer("choice", this.choiceAnswer(ch), cx))
-        .child(div().text_size(10.5).opacity(0.65).child(String(i + 1))).child(ch.label)
+        .when(this.responding || c.offline, e => e.opacity(0.64)).when(!this.responding && !c.offline, e => e.on_click((_e, cx) => answer("choice", this.choiceAnswer(ch), cx)))
+        .child(div().text_size(10.5).opacity(0.65).child(String(i + 1))).child(label(ch))
         .when(Boolean(ch.warning), e => e.child(icon("alert", 12).text_color(t.blocked)));
     };
     let wrap = null;
@@ -190,8 +196,11 @@ export class DialogCard {
         ? div().id("dlg-message").max_h(260).overflow_y_scroll().px(10).py(8).rounded(8).bg(t.background).text_size(13).child(TextView.markdown(`dlg-md-${d.id}`, d.message))
         : div().text_size(12.5).text_color(t.muted).child(d.message)))
       .children(args ? [args] : [])
-      .child(h_flex().gap(8).flex_wrap().children(choices.map(button)))
+      .child(h_flex().gap(8).flex_wrap().children(primary.map(button))
+        .when(extras.length > 0, el => el.child(h_flex().id("approval-more").h(30).px(10).items_center().rounded(8).cursor_pointer().hover(s => s.bg(t.hover))
+          .on_click((_e, cx) => { this.more = !this.more; cx.notify(); }).child(this.more ? "Less" : "More…"))))
+      .when(this.more, el => el.child(h_flex().gap(6).flex_wrap().children(extras.map(button))))
       .children(wrap ? [wrap] : [])
-      .child(div().text_size(11).text_color(t.dim).child(`1–${choices.length} choose · Enter ${choices.find((x) => x.kind === "allow")?.label ?? "the first"}${hasDeny ? " · Esc deny" : ""} (with the composer empty)`));
+      .child(div().text_size(11).text_color(t.dim).child(`1–${choices.length} choose · Enter ${label(choices.find((x) => x.kind === "allow") ?? { label: "the first" })}${hasDeny ? " · Esc decline" : ""} (with the composer empty)`));
   }
 }

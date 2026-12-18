@@ -98,7 +98,11 @@ export class Store {
     for (let i = this.items.length - 1; i >= 0; i--) {
       const it = this.items[i];
       const text = it.kind === "user" ? typedText(it) : "";
-      if (it.kind === "user" && (it.source === "composer" || it.source === "queued") && text && out[out.length - 1] !== text) out.push(text);
+      if (it.kind !== "user" || !["composer", "queued"].includes(it.source)) continue;
+      const attachments = (it.imagePaths ?? []).map((path, i) => ({ path, size: it.imageSizes?.[i] }));
+      for (const file of it.files ?? []) if (file.bytes != null) attachments.push({ path: file.path, bytes: file.bytes });
+      const last = out[out.length - 1];
+      if ((text || attachments.length) && (last?.text !== text || JSON.stringify(last.attachments) !== JSON.stringify(attachments))) out.push({ text, attachments });
     }
     return out;
   }

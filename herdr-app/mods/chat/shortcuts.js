@@ -15,6 +15,8 @@ import { keyLabel } from "./chord.js";
 
 // action → what it does (menus, tooltips, KEYS.md)
 export const SHORTCUTS = {
+  steerQueued: "Steer with the first queued follow-up",
+  editQueued: "Edit the last queued message",
   steer: "Send; while the agent works, steer it (next turn)",
   followUp: "Send; while the agent works, queue a follow-up (after this run)",
   model: "Choose the model",
@@ -45,7 +47,7 @@ const COMPOSER = ["HerdrChatEmpty > Input", "HerdrChatComposer > Input", "HerdrC
 // Sending is the composer's with text in it (or images): in a menu Enter picks,
 // on an empty composer with an approval card it answers (composer.js).
 const SENDING = ["HerdrChatEmpty > Input", "HerdrChatComposer > Input"];
-const ONLY = { cycleMode: COMPOSER, cycleEffort: COMPOSER, steer: SENDING, followUp: SENDING };
+const ONLY = { editQueued: SENDING, cycleMode: COMPOSER, cycleEffort: COMPOSER, steer: SENDING, followUp: SENDING };
 // The composer can't send without these: used when keys.default.json can't be read.
 const FALLBACK = { steer: "enter", followUp: "alt-enter" };
 

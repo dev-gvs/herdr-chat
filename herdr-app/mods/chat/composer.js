@@ -147,8 +147,9 @@ export class Composer {
   // `skills()`: the chat's skill commands, [{command, name}] (main.js).
   // `onRemoveChip(chip)`: an image chip's ✕.
   constructor(cx, { onChange, onBlur, onPasteOther, onRemoveChip, placeholder, skills }) {
-    this.ta = TextareaState.new({ placeholder: placeholder ?? "Message…" });
-    this.ta.set_auto_grow(1, 10);
+    this.placeholder = placeholder ?? "Message…";
+    this.ta = TextareaState.new();
+    this.ta.set_auto_grow(2, 10);
     this.skills = skills ?? (() => []);
     this.onRemoveChip = onRemoveChip;
     this.value = "";
@@ -457,29 +458,24 @@ export class Composer {
   }
 
   // Up/Down through the prompts sent before (newest first).
-  recall(list, dir) {
-    if (!list.length) return false;
-    if (!this.history) {
-      if (dir > 0) return false;
-      this.history = { list, i: -1, draft: this.value };
-    }
-    const i = this.history.i - dir; // up = older = higher index
-    if (i < 0) {
-      const draft = this.history.draft ?? "";
-      this.history = null;
-      this.set(draft);
-      return true;
-    }
-    if (i >= this.history.list.length) return false;
-    this.history.i = i;
-    this.history.text = this.history.list[i];
-    this.set(this.history.text);
+  recall(list, dir, quotes) {
+    if (!this.history && (!list.length || dir > 0)) return false;
+    const history = this.history ?? { list, i: -1, draft: { text: quotes.wrap(this.value, this), attachments: this.chips } };
+    const i = history.i - dir;
+    if (i >= history.list.length) return false;
+    const entry = i < 0 ? history.draft : history.list[i];
+    quotes.clear();
+    if (/<(?:herdr_context|assistant_citations)\b/.test(entry.text)) quotes.restore(this, entry.text);
+    else this.set(entry.text);
+    this.chips = [];
+    if (i < 0) this.chips = history.draft.attachments;
+    else for (const file of entry.attachments) this.addChip(file.path, file);
+    history.i = i;
+    history.text = this.value;
+    this.history = i < 0 ? null : history;
     return true;
   }
 
-  // What the text asks for: "/cmd" alone (every command), "/name" being
-  // typed anywhere else (skills only: the rest need the whole message), or
-  // "@query" at the end.
   wanted() {
     const v = this.value;
     const inPill = (at) => this.tokens().some((t) => t.range.start <= at && t.range.end > at);
@@ -566,7 +562,9 @@ export class Composer {
       if (e.key === this.held?.digit) this.held = null;
       if (CARET_KEYS.has(e.key)) cx.notify();
     }).on_mouse_up("left", (_e, cx) => cx.notify());
-    wrap = wrap.child(font(Textarea.new(this.ta).w_full().px(16).pt(14).pb(4), c.appearance?.composer, 14).text_color(t.foreground).bg(alpha(t.background, 0))
+    if (!this.value) wrap = wrap.relative().child(font(div().absolute().left(16).right(16).top(14).truncate()
+      .text_color(t.dim).child(c.placeholder || this.placeholder), c.appearance?.composer, 14));
+    wrap = wrap.child(font(Textarea.new(this.ta).w_full().max_h(208).px(16).pt(14).pb(4), c.appearance?.composer, 14).text_color(t.foreground).bg(alpha(t.background, 0))
       .token((tok, _cx) => mdTokenEl(tok, t, c.mono) ?? skillPillEl(tok, t) ?? modelPillEl(tok, t) ?? quoteChip(tok, t))
       .on_token_click((e, cx) => { if (this.tokenClick(e)) cx.notify(); else c.tokenClick?.(e, cx); }));
     const working = c.working;
@@ -578,8 +576,9 @@ export class Composer {
     const size = c.width < 640 ? 36 : 32;
     const name = sendIcon({ ...c, busy });
     const glyph = icon(name, name === "arrow-up" ? 14 : 16);
+    const alternate = working && c.canSteer && !c.editing && !shell && !c.question;
     const label = busy ? "Please wait" : c.updating ? "Update queued message" : shell ? "Run (Enter)"
-      : c.followUp ? "Queue follow-up" : working ? "Steer (Enter)"
+      : c.followUp ? "Queue follow-up" : working ? "Steer (Enter)" + (alternate ? "\n" + (PLATFORM.mac ? "Cmd" : "Ctrl") + "-click to queue instead" : "")
       : tokens && !c.keepHistory ? `Compact and send\nSummarize ${tokens} tokens of history, then send` : "Send (Enter)";
     const send = h_flex().id("send").flex_none().size(size).rounded(size / 2).items_center().justify_center()
       .bg(enabled ? shell ? t.ansi2 : t.accent : alpha(t.foreground, 0.12))
@@ -587,7 +586,11 @@ export class Composer {
       .transition("opacity", { duration: 150, easing: "ease-out" })
       .when(!enabled, e => e.cursor_default())
       .when(enabled, e => e.cursor_pointer().hover(s => s.opacity(0.9)).active(s => s.opacity(0.75))
-        .on_click((_e, cx) => { if (!c.guardSend()) c.action("herdrchat_enter", cx); }))
+        .on_click((ev, cx) => {
+          if (c.guardSend()) return;
+          if (alternate && (PLATFORM.mac ? ev.modifiers?.platform : ev.modifiers?.control)) c.queue(cx);
+          else c.action("herdrchat_enter", cx);
+        }))
       .child(busy && typeof glyph.spin === "function" ? glyph.spin(900) : glyph);
     const showSend = typed || busy || !working || c.editing || c.question;
     const showStop = working && !c.question && (!showSend || c.stopPhase || c.editing);
@@ -600,8 +603,8 @@ export class Composer {
       .when(files.length > 0, (e) => e.child(composerFileRows(files, t, { retry: c.retryAttachment, open: (p, cx) => c.openAttachment?.(p, cx), remove: (i, cx) => { this.removeChip(i); cx.notify(); } })))
       .when(chips.length > 0, (e) => e.child(h_flex().px(12).mb(12).gap(8).flex_wrap().children(chips)))
       .when(Boolean(c.promptLengthError), (e) => e.child(div().id("prompt-length-warning").w_full().px(12).pb(8).text_size(12).text_color(t.blocked).child(c.promptLengthError)))
-      .child(h_flex().h(44).pl(8).pr(8).gap(4).items_center()
-        .children(c.attach ? [attachButton(t, c.attach, this)] : [])
+      .child(h_flex().pt(c.question ? 8 : 4).px(8).pb(8).gap(8).items_center()
+        .children(c.attach ? [attachButton(t, c.attach, this, c.width < 640)] : [])
         .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden().child(c.footer ?? div())) // clips, never under the button
         .when(Boolean(tokens), e => e.child(h_flex().id("compact-toggle").h(28).px(8).gap(6).rounded(7).items_center().flex_none()
           .cursor_pointer().text_size(12).text_color(t.muted).when(!c.keepHistory, b => b.bg(t.hover)).hover(s => s.bg(t.raised))

@@ -17,7 +17,7 @@ import { rolloutPlans } from "./rollout.ts";
 import type { RolloutPlan } from "./rollout.ts";
 import type { TokenUsage } from "./map.ts";
 import { stripAnsi } from "../../ansi.ts";
-import { AgentError } from "../types.ts";
+import { AgentError, modelDetails } from "../types.ts";
 import { CODEX_TOOLS } from "./tools.ts";
 import { snapshotWindows, isUsageLimit, resetAt } from "./limits.ts";
 import type { LimitWindow } from "../types.ts";
@@ -166,6 +166,16 @@ export function expandPrompt(body: string, rest: string): string {
   return body.replace(/\$ARGUMENTS/g, rest).replace(/\$([1-9])/g, (_, d) => args[Number(d) - 1] ?? "");
 }
 
+export function compactionConfig(version: string | null, config: Rec | undefined): Rec {
+  const configured = config?.features?.async_compaction;
+  if (!config || !version || !versionAtLeast(version, "0.162.0") || configured === false || typeof configured === "object") return {};
+  const late = versionAtLeast(version, "0.163.0") && !/^0\.163\.\d+-/.test(version) && config.model_auto_compact_token_limit == null;
+  return {
+    "features.async_compaction": late ? { enabled: true, model_async_compact_threshold_percent: 85 } : true,
+    suppress_unstable_features_warning: true,
+  };
+}
+
 export class CodexAdapter implements ProviderAdapter {
   readonly id = "codex";
   readonly name = "Codex";
@@ -186,6 +196,8 @@ export class CodexAdapter implements ProviderAdapter {
   private threadFile: string | null = null;
   /** The thread has no turn yet: no rollout on disk, nothing to resume or list. */
   private fresh = true;
+  private serverVersion: string | null = null;
+  private threadConfig: Rec = THREAD_CONFIG;
   private settings: Settings = { model: null, modelProvider: "openai", effort: null, summary: null, approvalPolicy: null, approvalsReviewer: "user", sandboxPolicy: null, collaborationMode: "default" };
   /** Last-seen sandbox policy objects by type, so switching presets keeps the user's roots and network setting. */
   private sandboxSeen = new Map<string, Rec>();
@@ -312,6 +324,7 @@ export class CodexAdapter implements ProviderAdapter {
 
     const init = await proc.request("initialize", { clientInfo: { name: CLIENT_NAME, title: "Herdr chat", version: CLIENT_VERSION }, capabilities: { experimentalApi: true } }, 30_000);
     const version = /^[^/\s]+\/(\d+\.\d+\.\d+[\w.-]*)/.exec(str(init?.userAgent) ?? "")?.[1] ?? null;
+    this.serverVersion = version;
     host.emit({ type: "version", version });
     if (version && !versionAtLeast(version, MIN_VERSION)) {
       host.emit({ type: "notice", level: "warning", source: "host", text: `Codex ${version} is older than ${MIN_VERSION}; the chat needs Codex ${MIN_VERSION} or newer.` });
@@ -337,7 +350,7 @@ export class CodexAdapter implements ProviderAdapter {
     const id = session ? threadIdOf(session) : null;
     if (session && !id) this.emit({ type: "notice", level: "warning", source: "host", text: `"${session}" is not a Codex session; starting a new one.` });
     if (id) {
-      const params: Rec = { threadId: id, excludeTurns: true, cwd: this.opts.cwd, config: THREAD_CONFIG, developerInstructions: await this.developerInstructions() };
+      const params: Rec = { threadId: id, excludeTurns: true, cwd: this.opts.cwd, ...await this.threadOptions() };
       if (session && session.endsWith(".jsonl") && existsSync(session)) params.path = session;
       try {
         const r = await this.resumeThread(params);
@@ -352,7 +365,7 @@ export class CodexAdapter implements ProviderAdapter {
         this.emit({ type: "notice", level: "warning", source: "host", text: `Could not resume the Codex session (${msg}); started a new one.` });
       }
     }
-    const r = await proc.request("thread/start", { cwd: this.opts.cwd, config: THREAD_CONFIG, developerInstructions: await this.developerInstructions() }, 60_000);
+    const r = await proc.request("thread/start", { cwd: this.opts.cwd, ...await this.threadOptions() }, 60_000);
     this.applyThread(r, false);
     return false;
   }
@@ -361,16 +374,18 @@ export class CodexAdapter implements ProviderAdapter {
    * The thread's developer instructions: the user's own (`developer_instructions` in their
    * config, which a thread's own would replace), then the chat's (as T3 Code tells Codex).
    */
-  private async developerInstructions(): Promise<string> {
+  private async threadOptions(): Promise<Rec> {
+    this.threadConfig = THREAD_CONFIG;
     let own = "";
     try {
       const r = (await this.require().request("config/read", { cwd: this.opts.cwd }, 10_000)) as Rec;
+      this.threadConfig = { ...THREAD_CONFIG, ...compactionConfig(this.serverVersion, r?.config) };
       const v = (r?.config as Rec | undefined)?.developer_instructions;
       if (typeof v === "string") own = v.trimEnd();
     } catch (e) {
       this.host?.log(`config/read failed: ${errText(e)}`);
     }
-    return [own, CHAT_INSTRUCTIONS].filter(Boolean).join("\n\n");
+    return { config: this.threadConfig, developerInstructions: [own, CHAT_INSTRUCTIONS].filter(Boolean).join("\n\n") };
   }
 
   private async resumeThread(params: Rec): Promise<Rec> {
@@ -1353,6 +1368,10 @@ export class CodexAdapter implements ProviderAdapter {
         const efforts = Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts.map((e: Rec) => String(e.reasoningEffort)) : [];
         const defaultEffort = str(m.defaultReasoningEffort);
         return {
+          ...modelDetails(m),
+          ...(efforts.length && m.supportedReasoningEfforts.some((e: Rec) => e.description) ? {
+            effortDescriptions: Object.fromEntries(m.supportedReasoningEfforts.filter((e: Rec) => typeof e.description === "string").map((e: Rec) => [e.reasoningEffort, e.description])),
+          } : {}),
           provider: this.settings.modelProvider || "openai", id: String(m.id), name: String(m.displayName ?? m.id), reasoning: true, enabled: true,
           ...(efforts.length ? { efforts } : {}),
           ...(defaultEffort ? { defaultEffort } : {}),
@@ -1490,7 +1509,7 @@ export class CodexAdapter implements ProviderAdapter {
   async newSession(): Promise<void> {
     const proc = this.require();
     this.resetRun();
-    const r = await proc.request("thread/start", { cwd: this.opts.cwd, config: THREAD_CONFIG, developerInstructions: await this.developerInstructions() }, 60_000);
+    const r = await proc.request("thread/start", { cwd: this.opts.cwd, ...await this.threadOptions() }, 60_000);
     this.applyThread(r, false);
   }
 
@@ -1498,7 +1517,7 @@ export class CodexAdapter implements ProviderAdapter {
     const id = threadIdOf(path);
     if (!id) throw new Error(`"${path}" is not a Codex session`);
     this.resetRun();
-    const params: Rec = { threadId: id, excludeTurns: true, cwd: this.opts.cwd, config: THREAD_CONFIG, developerInstructions: await this.developerInstructions() };
+    const params: Rec = { threadId: id, excludeTurns: true, cwd: this.opts.cwd, ...await this.threadOptions() };
     if (path.endsWith(".jsonl") && existsSync(path)) params.path = path;
     try {
       this.applyThread(await this.resumeThread(params), true);
@@ -1545,7 +1564,7 @@ export class CodexAdapter implements ProviderAdapter {
     if (i === 0) await this.newSession();
     else {
       const r = await this.require().request("thread/fork", {
-        threadId: this.requireThread(), lastTurnId: turns[i - 1]!.id, excludeTurns: true, cwd: this.opts.cwd, config: THREAD_CONFIG, ...(model ? { model } : {}),
+        threadId: this.requireThread(), lastTurnId: turns[i - 1]!.id, excludeTurns: true, cwd: this.opts.cwd, config: this.threadConfig, ...(model ? { model } : {}),
       }, 60_000);
       this.applyThread(r, true);
     }
@@ -1564,7 +1583,7 @@ export class CodexAdapter implements ProviderAdapter {
     if (before && !lastTurnId) throw new Error("Fork point no longer exists");
     const { model } = this.settings;
     const r = await this.require().request("thread/fork", {
-      threadId: this.thread, ...(lastTurnId ? { lastTurnId } : {}), cwd: this.opts.cwd, config: THREAD_CONFIG, ...(model ? { model } : {}),
+      threadId: this.thread, ...(lastTurnId ? { lastTurnId } : {}), cwd: this.opts.cwd, config: this.threadConfig, ...(model ? { model } : {}),
     }, 60_000);
     const id = str(r?.thread?.id);
     if (!id) throw new Error("Codex didn't fork the thread");

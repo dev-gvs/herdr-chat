@@ -5,7 +5,8 @@
 
 import { div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { closeOverlay, nextCommand, props, theme } from "herdr";
+import { diffTheme } from "./appearance.js";
+import { closeOverlay, nextCommand, props, theme, settings } from "herdr";
 import { Debug } from "./debug.js";
 import { diffView, textDiff } from "./rich.js";
 import { openFile } from "./files.js";
@@ -21,6 +22,7 @@ export class TurnDiff {
     this.p = p;
     this.files = p.files ?? [];
     this.focus = cx.focus_handle();
+    this.appearance = p.appearance;
     this.scroll = ScrollHandle.new();
     this.opened = null;
     this.mode = "unified"; // "unified" | "split"
@@ -132,12 +134,12 @@ export class TurnDiff {
   }
 
   render(cx) {
-    const t = theme();
-    const c = { t, mono: monoFont(), codeBg: t.background, line: alpha(t.border, 0.7) };
+    const t = diffTheme(theme(), this.appearance, settings()?.dark !== false);
+    const c = { t, appearance: this.appearance, mono: this.appearance?.code?.family ?? monoFont(), codeBg: t.background, line: alpha(t.border, 0.7) };
     const totals = this.files.reduce((a, f) => ({ additions: a.additions + (f.stat?.additions ?? 0), deletions: a.deletions + (f.stat?.deletions ?? 0) }), { additions: 0, deletions: 0 });
     const stat = (s, size) => h_flex().flex_none().gap(size === 10 ? 8 : 4).font_family(c.mono).text_size(size)
-      .child(tabular(div()).when(size === 10, e => e.w(30).text_right()).text_color(t.ansi2).child(`+${compactCount(s.additions)}`))
-      .child(tabular(div()).when(size === 10, e => e.w(30).text_right()).text_color(t.ansi1).child(`-${compactCount(s.deletions)}`));
+      .child(tabular(div()).when(size === 10, e => e.w(30).text_right()).text_color(t.diffAdd ?? t.ansi2).child(`+${compactCount(s.additions)}`))
+      .child(tabular(div()).when(size === 10, e => e.w(30).text_right()).text_color(t.diffDelete ?? t.ansi1).child(`-${compactCount(s.deletions)}`));
 
     const paneW = Math.max(480, (this.widthPt ? this.widthPt / uiScale() : 1000) - (this.sidebar ? SIDEBAR_W + 44 : 32));
     const cols = Math.max(40, Math.floor((paneW - 96) / 7.5));

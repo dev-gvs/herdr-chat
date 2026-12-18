@@ -61,11 +61,11 @@ export function userFileCards(files, owner, t, open) {
 }
 
 // The paperclip in the composer's footer.
-export function attachButton(t, onClick, state) {
+export function attachButton(t, onClick, state, compact = false) {
   const folder = typeof herdr.pickFolder === "function";
-  const trigger = h_flex().id("attach").flex_none().size(28).items_center().justify_center().rounded(8).cursor_pointer()
+  const trigger = h_flex().id("attach").flex_none().size(compact ? 32 : 28).items_center().justify_center().rounded(8).cursor_pointer()
     .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
-    .tooltip(folder ? "Attach files or a folder" : "Attach files").child(icon("paperclip", 15));
+    .tooltip(folder ? "Attach files or a folder" : "Attach files").child(icon("paperclip", compact ? 18 : 16));
   if (!folder) return trigger.on_click((_e, cx) => onClick(cx));
   const setOpen = (open, cx) => { state.attachOpen = open; cx.notify(); };
   const row = (name, label, picker) => h_flex().id("attach-" + name).h(28).px(8).gap(8).items_center()

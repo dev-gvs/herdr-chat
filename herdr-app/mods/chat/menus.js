@@ -43,7 +43,7 @@ export function wheel(m, dy, n, rows = ROWS) {
 
 export function slashItems(commands, query) {
   return (commands ?? [])
-    .map((c, i) => ({ c, r: rank(c.name, query), i }))
+    .map((c, i) => ({ c, r: rank(c.name, query) || rank(c.description ?? "", query) * 0.2, i }))
     .filter((x) => x.r > 0)
     .sort((a, b) => b.r - a.r || a.i - b.i)
     .map((x) => x.c);

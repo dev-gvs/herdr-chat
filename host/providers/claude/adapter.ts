@@ -1,10 +1,11 @@
 // Claude Code as a provider: `claude -p` in stream-json mode with the control
 // protocol (docs/dev/research/provider-claude.md §1, §7). The user's own CLI and
 // login; no API keys, no SDK runtime.
+import { modelDetails } from "../types.ts";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { ClaudeProcess } from "./process.ts";
+import { ControlTimeout, ClaudeProcess } from "./process.ts";
 import type { ClaudeRecord } from "./process.ts";
 import { ClaudeMapper } from "./mapper.ts";
 import { ClaudeMcp } from "./mcp.ts";
@@ -193,28 +194,46 @@ export class ClaudeAdapter implements ProviderAdapter {
     host.log(`spawn ${this.opts.command} ${args.join(" ")}`);
     const env = agentEnv({ CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" });
     delete env.NODE_OPTIONS; // the inspector or ESM loaders break the CLI (as the SDK does)
-    const p = new ClaudeProcess({ command: this.opts.command, args, cwd: this.opts.cwd, env });
-    this.proc = p;
-    p.onRecord = (r) => this.proc === p && this.onRecord(r);
-    p.onOversized = (o) => {
-      if (this.proc !== p) return;
-      this.lastRecordAt = Date.now();
-      host.log(`dropped an oversized Claude record (${o.size} bytes): ${o.head.slice(0, 120)}`);
-      this.emit({ type: "heartbeat" });
-      this.emit({ type: "notice", level: "warning", source: "host", text: `Claude Code sent an update too large to show (${(o.size / 1048576).toFixed(1)} MiB), so part of this turn is missing here.`, once: "run" });
-    };
-    p.onBadLine = (line) => host.log(`claude stdout (not JSON): ${line.slice(0, 200)}`);
-    p.onExit = (info) => {
-      if (this.proc !== p) return;
-      this.proc = null;
-      this.lostWork = this.bg.running();
-      this.stopTimers();
-      host.emit({ type: "exited", code: info.code, signal: info.signal, stderrTail: info.stderr, ...(info.spawnError ? { spawnError: info.spawnError } : {}), command: this.opts.command });
-    };
     this.emit({ type: "session", id, file: this.file, ...(resume || fork ? {} : { name: null }) });
-    this.startWatchdog();
-    // MCP servers can hold up initialize; 30 s as T3 does.
-    const init: Rec = await p.control({ subtype: "initialize" }, 30_000);
+    const spawn = (args: string[]) => {
+      const p = new ClaudeProcess({ command: this.opts.command, args, cwd: this.opts.cwd, env });
+      this.proc = p;
+      p.onRecord = (r) => this.proc === p && this.onRecord(r);
+      p.onOversized = (o) => {
+        if (this.proc !== p) return;
+        this.lastRecordAt = Date.now();
+        host.log(`dropped an oversized Claude record (${o.size} bytes): ${o.head.slice(0, 120)}`);
+        this.emit({ type: "heartbeat" });
+        this.emit({ type: "notice", level: "warning", source: "host", text: `Claude Code sent an update too large to show (${(o.size / 1048576).toFixed(1)} MiB), so part of this turn is missing here.`, once: "run" });
+      };
+      p.onBadLine = (line) => host.log(`claude stdout (not JSON): ${line.slice(0, 200)}`);
+      p.onExit = (info) => {
+        if (this.proc !== p) return;
+        this.proc = null;
+        this.lostWork = this.bg.running();
+        this.stopTimers();
+        host.emit({ type: "exited", code: info.code, signal: info.signal, stderrTail: info.stderr, ...(info.spawnError ? { spawnError: info.spawnError } : {}), command: this.opts.command });
+      };
+      return p;
+    };
+    let p = spawn(args);
+    let init: Rec;
+    for (let attempt = 0; ; attempt++) {
+      this.startWatchdog();
+      try {
+        init = await p.control({ subtype: "initialize" }, 30_000);
+        if (attempt === 2) this.emit({ type: "notice", level: "warning", source: "host", text: "Claude started without user MCP servers after two initialization timeouts. Their tools are unavailable until you retry with /reload." });
+        break;
+      } catch (error) {
+        if (!(error instanceof ControlTimeout) || attempt >= 2 || this.proc !== p || args.includes("--strict-mcp-config")) throw error;
+        this.stopTimers();
+        this.emit({ type: "notice", level: "warning", source: "host", text: attempt ? "Claude timed out again. Retrying without user MCP servers." : "Claude initialization timed out. Retrying once with the same settings." });
+        p.onExit = () => {};
+        await p.stop();
+        if (this.proc !== p) throw error;
+        p = spawn(attempt ? [...args, "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}'] : args);
+      }
+    }
     this.models = Array.isArray(init.models) ? init.models : [];
     this.commandList = Array.isArray(init.commands) ? init.commands : [];
     // A transcript names the full model id; the picker shows the entry it resolves from.
@@ -730,6 +749,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     return list.map((m) => {
       const efforts = Array.isArray(m.supportedEffortLevels) ? m.supportedEffortLevels.map(String) : m.supportsEffort === true ? EFFORT_LEVELS : [];
       return {
+        ...modelDetails(m),
         provider: "anthropic", id: String(m.value), name: displayName(m), reasoning: m.supportsEffort === true, enabled: m.overflow !== true,
         ...(efforts.length ? { efforts } : {}),
       };

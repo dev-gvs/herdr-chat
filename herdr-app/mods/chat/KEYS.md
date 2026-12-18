@@ -35,6 +35,8 @@ Konsole's Ctrl+Alt+T).
 
 | Action | Default | What it does |
 |---|---|---|
+| `steerQueued` | Cmd/Ctrl+Shift+Enter | Steer with the first queued follow-up. |
+| `editQueued` | Alt+Up | Edit the last available queued message. |
 | `steer` | ↩ (`enter`) | Sends the message. While the agent works, it **steers**: the message joins the Steer queue and reaches the agent at its next step. |
 | `followUp` | ⌥↩ (`alt-enter`) | Sends the message. While the agent works, it **queues a follow-up**: the message waits in the Follow-up queue and is sent when the run ends, one per run. |
 | `model` | ⇧⌘M (`cmd-shift-m`) | Opens the model picker. Press it again to close the picker. In the picker: ↑↓ move, Enter picks (the picker stays open on the model's effort levels), → at the end of the search goes to the effort levels and ← back, ← in an empty search or ⇧⇥ goes to the agents on the left, ⇧⌘↑ / ⇧⌘↓ switch agent, ⌘1–⌘9 pick one of the first nine models, Esc closes it. These are fixed. |
@@ -53,6 +55,8 @@ Konsole's Ctrl+Alt+T).
 | `find` | ⌘F (`cmd-f`) | Opens the find bar over the chat, or puts the keyboard back in it with its text selected. In the field, Enter goes to the next match, Shift+Enter to the previous one, Esc closes it. |
 | `stash` | ⌘S (`cmd-s`) | T3 Code's prompt stash: puts the composer's prompt aside (its quotes, reply and images with it) and empties the composer. On an empty composer it puts back the only stashed prompt, or opens the list (the bookmark chip in the footer). Use ↑ and ↓ to select, Enter to restore, Ctrl+Backspace to delete and Escape to close. A prompt put back goes after what the composer has. |
 | `citeSelection` | ⌥⌘C (`cmd-alt-c`) | Cites the active selection in an assistant response or proposed plan and opens the comment editor at the selection. When the selection toolbar is shown, press Tab to focus it, ← / → (or Tab / Shift+Tab) to move between actions, Enter or Space to run the focused action, and Esc to dismiss it. |
+
+While working, Ctrl-click Send (Cmd-click on macOS) to queue. Alt+Enter on an empty draft steers with the first follow-up.
 
 `steer` and `followUp` work in the composer only. In a menu Enter picks, and
 on an approval card with nothing typed it answers. Shift+Enter is always a new
@@ -80,17 +84,13 @@ With nothing typed in the composer, a card the agent waits on takes the keys:
 - The MCP sign-in card's address field: Enter finishes the sign-in, Esc cancels.
 - The rewind card ("Rewind to here" on a message): Esc cancels. Its buttons
   take no key: a rewind that reverts files is a click.
-- A question card: one option is highlighted, at first the one the agent
-  recommends (else the first). ↑↓ move the highlight through every question's
-  options and its Other field. Enter answers the question with the highlighted
-  option and moves on to the next unanswered question; when none is left, it
-  sends the answers. Space ticks options of a multi-select question (Enter
-  takes the highlighted one only when none is ticked); on a single-select
-  question it does nothing. 1–9 pick an option of the highlighted question.
-  On an Other field, Enter puts the keyboard in it. There, Enter answers with
-  what you typed, and Esc hands the keyboard back to the composer. On a
-  single-select question an option and Other text exclude each other: the
-  card shows what it sends. Esc in the composer cancels the card.
+- A question card shows one question at a time. ↑↓ highlight an option and
+  1–9 choose it. A single choice advances after 200 ms. Space toggles
+  multiple choices. Enter accepts the highlighted answer or submits when
+  all questions have answers. Previous lets you revise an answer.
+  In the answer editor, digits type normally and Alt+1–9 choose options.
+  Esc returns to the options. Click the header to collapse the card and
+  return to your unsent draft.
 
 A digit held down counts once (T3 Code): its repeats don't toggle an option
 back and forth or answer the next card, and once its card has closed they
@@ -187,3 +187,9 @@ until the app restarts.
 Tooltips (the model, effort and mode chips, the Stop button), picker titles and
 the `/` menu (`/model`, `/thinking`, `/resume`, `/tui`) show the key that is
 bound now.
+
+## Chat commands
+
+- `/side` or `/btw` followed by an optional question opens a side chat with the question ready to review.
+- `/font diff blue-orange` switches diff colors for this chat. Use `/font diff default` to restore them.
+- `/font motion off` disables message streaming fades. Use `/font motion on` to restore them.

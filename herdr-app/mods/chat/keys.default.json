@@ -1,4 +1,6 @@
 {
+  "steerQueued": "cmd-shift-enter",
+  "editQueued": "alt-up",
   "steer": "enter",
   "followUp": "alt-enter",
   "model": "cmd-shift-m",

@@ -60,7 +60,7 @@ export const prose = (id, text, onSelect, onLink = null, onLinkMenu = null, mark
     opts.jumpNote?.({ name }, cx);
   });
   if (onLinkMenu && typeof el.on_link_context_menu === "function") el = el.on_link_context_menu((url, pos, cx) => { if (!references.has(url)) onLinkMenu(url, pos, cx); });
-  if (opts?.streaming === true && typeof el.stream_fade === "function") {
+  if (opts?.streaming === true && opts?.appearance?.motion !== false && typeof el.stream_fade === "function") {
     const identity = JSON.stringify([opts.owner, opts.chunk, id, index]);
     if (streamLengths.get(identity) !== text.length) {
       if (streamLengths.size >= 2048) streamLengths.delete(streamLengths.keys().next().value);
@@ -196,6 +196,8 @@ export function blocks(it, c) {
       // The retained view draws the block's own text, so a block with marks is drawn here instead.
       el = (!marks && !c.streaming && !notes.size && c.codeView?.(key)) || markdown(c.selId ? c.selId(it.id, `md-${it.id}-${i}`) : `md-${it.id}-${i}`, md + (defs ? `\n\n${defs}` : ""), c.selected?.(it), { ...c, streaming: c.streaming, marks, tasks: c.tasks, chunk: key, favicons: b.favicons, owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
     }
+    if (c.blockFades?.has(key)) el = div().id("fade-" + key).opacity(c.blockFades.get(key) ? 1 : 0.1)
+      .transition("opacity", { duration: 600, easing: "ease-out" }).child(el);
     return div().pt(extra?.kind === "footnotes" ? 0 : gap).child(el);
   }));
 }
@@ -303,12 +305,11 @@ export function codeCard(key, lang, code, lines, open, c, find = null, title = n
         .on_click((_e, cx) => { reset(); c.toggle(`code:${key}`, cx); })
         .child(icon(full ? "chevron-up" : "chevron-down", 12)).child(full ? "Show less" : `Show all ${n} lines`))
     : null;
-  return v_flex().w_full().rounded(8).overflow_hidden().border_1().border_color(t.border).bg(c.codeBg)
-    .child(head).child(body).children(foot ? [foot] : []);
+  const card = v_flex().w_full().rounded(8).overflow_hidden().border_1().border_color(t.border).bg(c.codeBg);
+  return card
+    .when(!c.hideCodeHeader, e => e.child(head)).child(body).children(foot ? [foot] : []);
 }
 
-// A mermaid block: the host's SVG (click to enlarge, "Show source"), its
-// ASCII fallback, or the source while the fence streams.
 function mermaid(key, b, c, marks) {
   const t = c.t;
   const src = c.expanded.has(`src:${key}`);
@@ -317,17 +318,18 @@ function mermaid(key, b, c, marks) {
   if (fallback) return codeCard(key, "mermaid", b.source ?? "", null, b.open, c, find);
   const rel = b.svg ? homeRel(b.svg, appHome()) : null;
   const size = rel ? c.svgSize(b.svg) : null;
-  const head = h_flex().h(30).pl(12).pr(6).gap(4).items_center().border_b_1().border_color(c.line)
-    .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(b.error && !rel ? "mermaid · shown as text" : "mermaid"))
+  const head = h_flex().h(26).gap(4).items_center().justify_end()
+    .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(b.error && !rel ? "mermaid · shown as text" : ""))
     .child(h_flex().id(`src-${key}`).h(22).px(6).gap(5).items_center().rounded(6).cursor_pointer().text_size(11.5).text_color(t.dim)
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => c.toggle(`src:${key}`, cx))
-      .child(icon("code", 12)).child(src ? "Hide source" : "Show source"))
-    .when(Boolean(rel), (e) => e.child(h_flex().id(`zoom-${key}`).h(22).px(6).items_center().rounded(6).cursor_pointer().text_color(t.dim)
+      .child(icon(src ? "eye" : "code", 12)).child(src ? "Show diagram" : "Show code"))
+    .when(Boolean(rel) && !src, (e) => e.child(h_flex().id(`zoom-${key}`).h(22).px(6).items_center().rounded(6).cursor_pointer().text_color(t.dim)
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Enlarge").on_click((_e, cx) => c.enlarge(b.svg, size, cx))
       .child(icon("maximize", 12))))
     .child(copyButton(`code:${key}`, b.source ?? "", c));
   let body;
-  if (rel) {
+  if (src) body = codeCard(`${key}:src`, "mermaid", b.source ?? "", null, false, { ...c, hideCodeHeader: true }, find);
+  else if (rel) {
     // Fit the column: the SVG's own aspect ratio once known (else a guess).
     const w = Math.min(c.colW - 26, size?.w ?? 600);
     const h = size ? Math.round((w * size.h) / size.w) : 260;
@@ -341,9 +343,8 @@ function mermaid(key, b, c, marks) {
     body = v_flex().id(`ascii-${key}`).px(12).py(8).overflow_hidden().font_family(c.mono).text_size(c.appearance?.code?.size ?? 12.5).line_height(`${codeHeight(c.appearance)}px`)
       .children(b.ascii.map((l) => codeLine(l, t, t.foreground)));
   }
-  return v_flex().w_full().rounded(10).overflow_hidden().border_1().border_color(t.border).bg(c.codeBg)
-    .child(head).child(body)
-    .when(src, (e) => e.child(div().border_t_1().border_color(c.line).child(codeCard(`${key}:src`, "mermaid", b.source ?? "", null, false, c, find))));
+  return v_flex().w_full().min_w(0).gap(4).child(head).child(body);
+
 }
 
 // Styled lines (tool output, file excerpts) in a mono box, with an optional
@@ -374,7 +375,7 @@ export function diffView(key, lines, c, { cap = 600, mode = "unified", wrap = fa
   const t = c.t;
   let shown = lines.filter((l) => l.kind !== "meta").slice(0, cap);
   if (ignoreWs) shown = applyIgnoreWhitespace(shown, true);
-  if (intra) shown = applyIntraLine(shown, alpha(t.ansi1, 0.34), alpha(t.ansi2, 0.34));
+  if (intra) shown = applyIntraLine(shown, alpha((t.diffDelete ?? t.ansi1), 0.34), alpha((t.diffAdd ?? t.ansi2), 0.34));
   const maxN = Math.max(...shown.map((l) => Math.max(l.old ?? 0, l.new ?? 0)), 9);
   const nw = String(maxN).length * 7.4 + 8;
 
@@ -393,11 +394,11 @@ export function diffView(key, lines, c, { cap = 600, mode = "unified", wrap = fa
     const cell = (l, side) => {
       if (!l) return div().flex_1().min_w(0).bg(alpha(t.muted, 0.04));
       const add = l.kind === "add", del = l.kind === "del";
-      const tint = add ? alpha(t.ansi2, 0.13) : del ? alpha(t.ansi1, 0.13) : null;
+      const tint = add ? alpha((t.diffAdd ?? t.ansi2), 0.13) : del ? alpha((t.diffDelete ?? t.ansi1), 0.13) : null;
       const num = side === "left" ? l.old : l.new;
       return h_flex().flex_1().min_w(0).items_start().when(Boolean(tint), (e) => e.bg(tint))
         .child(div().flex_none().w(nw).pr(6).flex().justify_end().text_color(t.dim).opacity(0.75).child(num != null ? String(num) : ""))
-        .child(div().flex_none().w(14).text_color(add ? t.ansi2 : del ? t.ansi1 : t.dim).child(add ? "+" : del ? "−" : " "))
+        .child(div().flex_none().w(14).text_color(add ? (t.diffAdd ?? t.ansi2) : del ? (t.diffDelete ?? t.ansi1) : t.dim).child(add ? "+" : del ? "−" : " "))
         .child(div().flex_1().min_w(0).overflow_hidden().child(renderSpans(l.spans, halfCols)));
     };
     const rows = pairs.map((p) => {
@@ -422,11 +423,11 @@ export function diffView(key, lines, c, { cap = 600, mode = "unified", wrap = fa
         .child(codeLine(l.spans, t, t.dim));
     }
     const add = l.kind === "add", del = l.kind === "del";
-    const tint = add ? alpha(t.ansi2, 0.13) : del ? alpha(t.ansi1, 0.13) : null;
+    const tint = add ? alpha((t.diffAdd ?? t.ansi2), 0.13) : del ? alpha((t.diffDelete ?? t.ansi1), 0.13) : null;
     let row = h_flex().flex_none().min_w_full().items_start()
       .child(div().flex_none().w(nw).pr(6).flex().justify_end().text_color(t.dim).opacity(0.75).child(l.old != null && !add ? String(l.old) : ""))
       .child(div().flex_none().w(nw).pr(6).flex().justify_end().text_color(t.dim).opacity(0.75).child(l.new != null && !del ? String(l.new) : ""))
-      .child(div().flex_none().w(16).text_color(add ? t.ansi2 : del ? t.ansi1 : t.dim).child(add ? "+" : del ? "−" : " "))
+      .child(div().flex_none().w(16).text_color(add ? (t.diffAdd ?? t.ansi2) : del ? (t.diffDelete ?? t.ansi1) : t.dim).child(add ? "+" : del ? "−" : " "))
       .child(wrap ? div().flex_1().min_w(0).child(renderSpans(l.spans, cols)) : codeLine(l.spans, t, t.foreground));
     if (tint) row = row.bg(tint);
     return row;

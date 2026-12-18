@@ -14,6 +14,8 @@ export type ExitInfo = { code: number | null; signal: NodeJS.Signals | null; std
 
 type Pending = { resolve: (data: any) => void; reject: (e: Error) => void; timer?: NodeJS.Timeout; subtype: string };
 
+export class ControlTimeout extends AgentError {}
+
 export class ClaudeProcess {
   child: ChildProcess;
   pid: number | undefined;
@@ -125,7 +127,7 @@ export class ClaudeProcess {
       if (timeoutMs > 0) {
         p.timer = setTimeout(() => {
           this.pending.delete(id);
-          reject(new AgentError(`Claude Code did not answer ${request.subtype} within ${Math.round(timeoutMs / 1000)} s`));
+          reject(new ControlTimeout(`Claude Code did not answer ${request.subtype} within ${Math.round(timeoutMs / 1000)} s`));
         }, timeoutMs);
       }
       this.pending.set(id, p);

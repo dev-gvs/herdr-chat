@@ -122,9 +122,9 @@ export function extraView(key, b, c, marks, render, { div, h_flex, v_flex, alpha
   if (b.kind === "footnotes") {
     return v_flex().min_w(0).mt(20).pt(12).border_t_1().border_color(line).gap(6).text_size(12).text_color(t.muted)
       .children(b.items.map(({ label, body }, i) => h_flex().items_start().gap(6)
-        .child(render("label-" + i, label))
+        .child(div().min_w(16).text_center().text_size(11).font_semibold().child(render("label-" + i, label)))
         .child(div().min_w(0).flex_1().child(render("note-" + i, body)))
-        .child(div().id(key + "-back-" + i).min_w(16).text_size(11).font_semibold().text_color(t.accent)
+        .child(div().id(key + "-back-" + i).min_w(16).text_center().rounded(4).text_size(11).font_semibold().text_color(t.accent).hover(s => s.bg(t.hover))
           .when(c.noteRefs?.has(b.items[i].id), e => e.cursor_pointer().tooltip("Back to reference")
             .on_click((_, cx) => c.jumpNote(c.noteRefs.get(b.items[i].id), cx))).child("↩"))));
   }

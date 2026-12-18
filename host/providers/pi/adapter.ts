@@ -2,6 +2,7 @@
 // events and `get_messages` history into normalized events, and carries out
 // the core's commands. The settle fallback (a `get_state` probe after a quiet
 // spell) lives here because it is Pi's.
+import { modelDetails } from "../types.ts";
 import { basename, dirname, join } from "node:path";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -623,6 +624,7 @@ export class PiAdapter implements ProviderAdapter {
     const list = Array.isArray(d?.models) ? d.models : [];
     return list.map((m: Rec) => ({
       provider: String(m.provider), id: String(m.id), name: String(m.name ?? m.id), reasoning: m.reasoning === true,
+      ...modelDetails(m),
       enabled: modelEnabled(enabled, String(m.provider), String(m.id)),
       ...(m.reasoning === true ? { efforts: PI_THINKING_LEVELS } : {}),
     }));
