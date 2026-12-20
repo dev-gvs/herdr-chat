@@ -1,20 +1,9 @@
-// Thread details (T3 Code's ThreadDetailsPanel): one card with what there is to know about this chat, from the
-// Details chip beside the branch under the composer.
-//
-// - T3's sections where this chat has the data: Workspace (the folder, the agent, the session), Branch, Running
-//   (T3's Servers: what the agent runs in the background), Lineage and Side chats, Tasks (the plan), Usage limits
-//   and Context window. T3's environment, worktree, scripts, pull request, repositories and automations have
-//   nothing behind them here.
-// - "Choose what to show" as in T3, with T3's defaults (Tasks, Usage limits and Context window off), kept for
-//   every chat (localStorage).
-// - Side chats opened from this chat are remembered per chat (localStorage), since the host doesn't know of them.
-
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Popover } from "gpui-base";
-import { alpha, baseName, icon, plural } from "./util.js";
+import { alpha, glass, baseName, icon, plural } from "./util.js";
 import { planProgress } from "./cards.js";
 import { presentBackground } from "./background.js";
-import { remaining, usageMode, usageToggle } from "./limits.js";
+import { remaining, resetsIn, usageMode, usageToggle } from "./limits.js";
 
 export const SECTIONS = [
   { id: "workspace", label: "Workspace", on: true },
@@ -26,6 +15,23 @@ export const SECTIONS = [
   { id: "usage", label: "Usage limits", on: false },
   { id: "context", label: "Context window", on: false },
 ];
+
+const ORDER = "herdr-chat.details.order";
+
+export function orderedSections() {
+  const saved = readJson(ORDER, []);
+  const ids = new Set([...(Array.isArray(saved) ? saved : []), ...SECTIONS.map(x => x.id)]);
+  return [...ids].map(id => SECTIONS.find(s => s.id === id)).filter(Boolean);
+}
+
+export function moveSection(id, delta) {
+  const ids = orderedSections().map(s => s.id);
+  const i = ids.indexOf(id);
+  if (i < 0 || !ids[i + delta]) return;
+  ids.splice(i, 1);
+  ids.splice(i + delta, 0, id);
+  localStorage.setItem(ORDER, JSON.stringify(ids));
+}
 
 const SHOWN = "herdr-chat.details";
 const SIDES = (chat) => `herdr-chat.sides.${chat}`;
@@ -113,13 +119,14 @@ export function detailsChip(v, t) {
     .text_color(open ? t.muted : t.dim).cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.muted)).tooltip("Thread details")
     .when(open, (e) => e.bg(t.hover))
     .child(icon("info", 11)).child("Details");
+  if (v.dockDetails) return chip.on_click((_, cx) => v.setDetailsOpen(!open, cx));
   return Popover.new("details-card").anchor("bottom_right").open(open)
     .on_open_change((on, cx) => v.setDetailsOpen(on, cx))
     .trigger(chip)
     .content(detailsCard(v, t));
 }
 
-function detailsCard(v, t) {
+export function detailsCard(v, t) {
   const m = detailsModel(v);
   v.detailsShown = m;
   const shown = shownSections();
@@ -160,27 +167,50 @@ function detailsCard(v, t) {
   const tasks = m.plan ? [row("details-plan", "list-checks", "Plan", `${m.plan.done} of ${m.plan.total} done${m.plan.current ? ` · ${m.plan.current}` : ""}`,
     { onClick: go("plan") })] : [];
   const used = usageMode();
-  const usage = m.limits.length ? [usageToggle(t), ...m.limits.map((w, i) => row(`details-limit-${i}`, "gauge", w.label,
-    used ? `${100 - w.left}% used` : `${w.left}% left`))] : [];
+  const windows = v.store.state.limits?.windows ?? [];
+  const value = w => used ? (100 - remaining(w)) + "% used" : remaining(w) + "% left";
+  const usage = windows.length ? [usageToggle(t)] : [];
+  for (const w of windows) {
+    const members = w.members ?? [];
+    const key = "details-limit-" + w.id;
+    const expanded = v.expanded?.has(key);
+    const amount = members.length > 1 && w.kind === "weekly"
+      ? value({ usedPercent: members.reduce((sum, x) => sum + x.usedPercent, 0) / members.length }) + " avg" : value(w);
+    usage.push(row(key, members.length ? expanded ? "chevron-down" : "chevron-right" : "gauge", w.label, amount,
+      { tip: [v.providerName?.(), resetsIn(w, Date.now())].filter(Boolean).join(" · "),
+        onClick: cx => members.length ? v.toggle(key, cx) : v.setLimitsOpen(true, cx) }));
+    if (expanded) for (const [i, member] of members.entries()) usage.push(row(key + "-" + i, "gauge", member.label, value(member),
+      { tip: resetsIn(member, Date.now()) }));
+  }
   const context = m.context ? [row("details-context", "circle-half", "Context", `${kTokens(m.context.tokens)} of ${kTokens(m.context.window)}${m.context.percent != null ? ` · ${Math.round(m.context.percent)}%` : ""}${m.context.cost ? ` · $${m.context.cost.toFixed(2)}` : ""}`, { tip: m.context.tip }), contextBar(m.context, t)] : [];
 
-  const blocks = [
-    ...section("workspace", "Workspace", workspace),
-    ...section("branch", "Branch", branch),
-    ...section("servers", plural(m.running.length, "running task"), running),
-    ...section("lineage", "Lineage", lineage),
-    ...section("sideChats", "Side chats", sides),
-    ...section("tasks", "Agent tasks", tasks),
-    ...section("usage", "Usage limits", usage),
-    ...section("context", "Context window", context),
-  ];
+  const sections = {
+    workspace: section("workspace", "Workspace", workspace),
+    branch: section("branch", "Branch", branch),
+    servers: section("servers", plural(m.running.length, "running task"), running),
+    lineage: section("lineage", "Lineage", lineage),
+    sideChats: section("sideChats", "Side chats", sides),
+    tasks: section("tasks", "Agent tasks", tasks),
+    usage: section("usage", "Usage limits", usage),
+    context: section("context", "Context window", context),
+  };
+  const ordered = orderedSections();
+  const blocks = ordered.flatMap(x => sections[x.id]);
   const choosing = Boolean(v.detailsChoosing);
-  const choices = SECTIONS.map((x) => h_flex().id(`details-show-${x.id}`).h(24).px(8).gap(8).items_center().rounded(6).cursor_pointer()
+  const choices = ordered.map((x, index) => h_flex().id(`details-show-${x.id}`).h(24).px(8).gap(8).items_center().rounded(6).cursor_pointer()
     .text_size(12).text_color(t.foreground).hover((s) => s.bg(t.hover)).on_click((_e, cx) => v.control(`details:show:${x.id}`, cx))
     .child(div().w(12).child(shown[x.id] ? icon("check", 12).text_color(t.foreground) : ""))
-    .child(x.label));
-  return v_flex().id("details-panel").w(340).p(4).gap(0).rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_md()
-    .child(div().px(8).pt(4).pb(4).text_size(12.5).font_medium().text_color(t.foreground).child("Thread details"))
+    .child(div().flex_1().child(x.label))
+    .children([-1, 1].filter(d => ordered[index + d]).map(d => div().id("move-" + x.id + d).p(4)
+      .tooltip(d < 0 ? "Move up" : "Move down").hover(s => s.bg(t.hover))
+      .on_click((_, cx) => { cx.stop_propagation(); moveSection(x.id, d); cx.notify(); })
+      .child(icon(d < 0 ? "arrow-up" : "arrow-down", 12)))));
+  return v_flex().id("details-panel").w(Math.min(340, v.width || 340)).p(4)
+    .when(v.dockDetails, e => e.h_full().flex_none())
+    .when(!v.dockDetails, e => e.max_h(Math.max(160, (v.heightPt || 600) - 70))).overflow_y_scroll().gap(0).rounded(10).border_1().border_color(t.border).bg(glass(t, t.popover, true))
+    .child(div().px(8).pt(4).pb(4).text_size(12.5).font_medium().text_color(t.foreground).child("Thread details")
+      .when(v.dockDetails, e => e.flex().justify_between().child(div().id("details-close").cursor_pointer()
+        .tooltip("Close details").on_click((_, cx) => v.setDetailsOpen(false, cx)).child(icon("x", 14)))))
     .children(blocks)
     .child(v_flex().pt(4).border_t_1().border_color(alpha(t.border, 0.6))
       .child(h_flex().id("details-choose").h(26).px(8).gap(8).items_center().rounded(6).cursor_pointer().text_size(12).text_color(t.muted)

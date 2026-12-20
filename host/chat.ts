@@ -465,6 +465,10 @@ export class Chat {
         if (gen === chat.generation) chat.onEvent(ev);
       },
       log: (msg) => chat.opts.log(msg),
+      get canCompactCopy() {
+        return gen === chat.generation && chat.state.phase === "idle" && !chat.busy && !chat.expectRun && !chat.held.length &&
+          !chat.dialogs.length && !chat.state.background.length && !chat.state.queue.steering.length && !chat.state.queue.followUp.length;
+      },
       get running() {
         return chat.runActive;
       },
@@ -931,7 +935,7 @@ export class Chat {
           this.timeline.touch(target.id);
         }
         const n = this.timeline.addNotice(ev.status === "Failed" ? "error" : "info", "host", ev.label);
-        n.taskResult = { status: ev.status, item, exitCode: ev.exitCode };
+        n.taskResult = { ...(ev.members ? { members: ev.members } : {}), status: ev.status, item, exitCode: ev.exitCode };
         this.schedule();
         return;
       }

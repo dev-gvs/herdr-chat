@@ -681,8 +681,11 @@ export class ModelPicker {
       return b.child(it.id === "favorites" ? icon("star-filled", 20).text_color(t.foreground) : providerIcon(it.id, 20));
     });
     const col = v_flex().relative().w_full().p(4).gap(4).children([buttons[0], div().w_full().h(1).flex_none().bg(alpha(t.border, 0.7)), ...buttons.slice(1)]);
-    return div().id("model-picker-rail").w(RAIL_W).h_full().flex_none().overflow_y_scroll().bg(alpha(t.foreground, 0.009))
-      .child(col.when(idx >= 0, (e) => e.child(div().id("active-provider").absolute().right(4).transition("top", { duration: 200, easing: "ease-out" }).top(topOf(idx) + 8).h(20).w(3).rounded_full().bg(t.accent))));
+    return v_flex().w(RAIL_W).h_full().flex_none().child(div().id("model-picker-rail").flex_1().min_h(0).overflow_y_scroll().bg(alpha(t.foreground, 0.009))
+      .child(col.when(idx >= 0, (e) => e.child(div().id("active-provider").absolute().right(4).transition("top", { duration: 200, easing: "ease-out" }).top(topOf(idx) + 8).h(20).w(3).rounded_full().bg(t.accent)))))
+      .when(Boolean(this.src.manage), e => e.child(div().id("provider-settings").h(36).flex_none().flex().items_center().justify_center()
+        .tooltip("Provider settings").cursor_pointer().hover(s => s.bg(t.hover)).child(icon("wrench", 16))
+        .on_click((_, cx) => this.src.manage(cx))));
   }
 
   effortView(t, rule, muted40, stacked, effortH) {

@@ -75,6 +75,18 @@ export function glass(t, color = t.background, dropdown = false) {
     dropdown ? 1 : dark ? 1.08 : 1.14, 0) ?? color;
 }
 
+export function alertGlass(t, tint) {
+  const base = t.background;
+  if (![base, tint].every(c => /^#[0-9a-f]{6}$/i.test(c))) return glass(t);
+  // Combine the two translucent fills so WGPU samples the backdrop only once.
+  const color = "#" + [1, 3, 5].map(i => {
+    const channel = c => parseInt(c.slice(i, i + 2), 16);
+    return Math.round((.768 * channel(base) + .04 * channel(tint)) / .808).toString(16).padStart(2, "0");
+  }).join("");
+  const dark = settings()?.dark !== false;
+  return kit.Background?.glass?.(alpha(color, .808), dark ? 16 : 12, dark ? 1.08 : 1.14, 0) ?? color;
+}
+
 export function alpha(color, a) {
   if (typeof color !== "string" || !/^#[0-9a-fA-F]{6}/.test(color)) return color;
   const base = color.length >= 9 ? parseInt(color.slice(7, 9), 16) / 255 : 1;

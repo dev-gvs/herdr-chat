@@ -79,7 +79,7 @@ export type ToolItem = Nested & {
   /** A `!command` the person ran (protocol v3.8). */
   shell?: true;
 };
-export type NoticeItem = Nested & { id: string; kind: "notice"; ts: number; taskResult?: { item?: string; status: string; exitCode?: number }; compaction?: { outcome: string; before?: number; after?: number; error?: string }; level: "info" | "warning" | "error"; source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan" | "session"; text: string; spans?: Span[] };
+export type NoticeItem = Nested & { id: string; kind: "notice"; ts: number; taskResult?: { members?: import("./providers/types.ts").WorkflowMember[]; item?: string; status: string; exitCode?: number }; compaction?: { outcome: string; before?: number; after?: number; error?: string }; level: "info" | "warning" | "error"; source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan" | "session"; text: string; spans?: Span[] };
 export type CustomItem = Nested & { id: string; kind: "custom"; ts: number; customType: string; text: string };
 export type PlanStep = { text: string; status: "pending" | "in_progress" | "completed" };
 /** A list of steps: the agent's plan (chat state, shown above the composer), or a subagent's card. */
@@ -501,6 +501,11 @@ export class Timeline {
       case "notice":
         this.addNotice(ev.level, ev.source, ev.text, now);
         return true;
+      case "task_finished": {
+        const n = this.addNotice(ev.status === "Failed" ? "error" : "info", "host", ev.label, now);
+        n.taskResult = { members: ev.members, status: ev.status, item: ev.callId ? this.toolsByCall.get(ev.callId) : undefined, exitCode: ev.exitCode };
+        return true;
+      }
       case "run_stopped":
         this.markStopped(ev.ts);
         return true;

@@ -61,5 +61,5 @@ test("Find reveals the active occurrence above the composer", () => {
   find.pendingReveal = "a";
   const oversized = prose("y", "hit hit", null, null, null, find.marker("a"));
   oversized._reveal_range[0][2]({ y: 100, height: 900 }, { notify() {} });
-  assert.deepEqual(shifts, [-28, -32]);
+  assert.deepEqual(shifts, [-28, 16]);
 });

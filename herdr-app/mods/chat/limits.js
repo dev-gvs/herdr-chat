@@ -8,7 +8,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
-import { alpha, icon } from "./util.js";
+import { alpha, alertGlass, glass, icon } from "./util.js";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 
@@ -139,7 +139,7 @@ function limitsPanel(v, t) {
   });
   const emptyText = loading ? "Checking usage limits…" : error ? error : "No usage limits reported.";
   const meta = loading && windows.length ? "Refreshing…" : v.providerName();
-  return v_flex().w(480).p(12).gap(6).rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_md()
+  return v_flex().w(480).p(12).gap(6).rounded(10).border_1().border_color(t.border).bg(glass(t, t.popover, true)).shadow_md()
     .child(h_flex().gap(8).items_center().pb(2)
       .child(icon("gauge", 13).text_color(t.muted))
       .child(div().flex_1().text_size(12.5).font_medium().text_color(t.foreground).child("Usage limits"))
@@ -182,7 +182,7 @@ export function recoveryBanner(v, t) {
     .child(pending ? "Saving..." : label);
   const color = t.blocked;
   return h_flex().id("limit-banner").w_full().px(12).py(8).gap(10).items_center().rounded(10).border_1()
-    .border_color(alpha(color, 0.35)).bg(alpha(color, 0.08)).text_size(12.5)
+    .border_color(alpha(color, 0.35)).bg(alertGlass(t, color)).text_size(12.5)
     .child(icon("gauge", 14).text_color(color))
     .child(v_flex().flex_1().min_w(0)
       .child(div().font_medium().text_color(t.foreground).child("Usage limit reached"))

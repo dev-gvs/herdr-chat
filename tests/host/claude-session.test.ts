@@ -455,3 +455,24 @@ test("claude: a Code Mode session is listed by its messages, and switching to it
     await h.stop();
   }
 });
+
+test("claude: compact an idle copy and continue on it without changing the original", async () => {
+  const h = await startClaude({ name: "claude-background-compact", speed: 4,
+    env: { HERDR_CHAT_BACKGROUND_COMPACT: "1" },
+    scenario: { contextTokens: 20000, autoCompactThreshold: 23000, default: [{ text: "ok: {prompt}" }] } });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10000);
+    const original = c.state.sessionFile;
+    await c.req("send", { text: "first" });
+    await c.waitFor(x => idle(x) && x.state.sessionFile !== original && x.items.some(i => i.compaction?.outcome === "done"), 7000, "copy adopted");
+    const copy = c.state.sessionFile;
+    assert.match(readFileSync(copy, "utf8"), /isCompactSummary/);
+    await c.req("send", { text: "second" });
+    await c.waitFor(x => idle(x) && x.items.some(i => i.text === "ok: second"), 5000);
+    assert.doesNotMatch(readFileSync(original, "utf8"), /isCompactSummary|second/);
+    assert.match(readFileSync(copy, "utf8"), /second/);
+  } finally {
+    await h.stop();
+  }
+});

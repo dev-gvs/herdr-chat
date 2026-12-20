@@ -136,8 +136,9 @@ export const modelToken = (m) => ({
 // An image chip's thumbnail: a fixed box, so the composer keeps its height while the image loads.
 const THUMB = 64;
 
-export function sendIcon({ busy = false, updating = false, followUp = false, working = false }) {
+export function sendIcon({ busy = false, resume = false, updating = false, followUp = false, working = false }) {
   if (busy) return "loader-2";
+  if (resume) return "play";
   if (updating) return "check";
   if (followUp) return "list-plus";
   return working ? "corner-up-right" : "arrow-up";
@@ -172,6 +173,7 @@ export class Composer {
     this.ta.on("focus", (_e, cx) => { this.focused = true; cx.notify(); });
     this.ta.on("blur", (_e, cx) => { this.focused = false; onBlur?.(cx); cx.notify(); });
     this.onPasteOther = onPasteOther;
+    this.draftChanged = onChange;
     this.ta.on("paste_other", (_e, cx) => this.onPasteOther?.(cx));
   }
 
@@ -184,7 +186,7 @@ export class Composer {
   }
 
   focus() {
-    this.ta.focus();
+    (this.fenceEdit?.field ?? this.ta).focus();
   }
 
   // Whether a digit action is the key's auto-repeat (t3code: a held digit answers once). GPUI runs a
@@ -199,6 +201,10 @@ export class Composer {
 
   // The text, with its skill commands as pills.
   set(text) {
+    if (this.fenceEdit) {
+      this.fenceEdit.field.release();
+      this.fenceEdit = null;
+    }
     const skills = this.skillSpans(text);
     this.richShown = richText();
     const md = this.richShown ? markdownSpans(text, { tokens: skills.map((x) => x.range) })
@@ -383,7 +389,7 @@ export class Composer {
     const to = all || nl === -1 ? v.length : nl;
     const spans = markdownSpans(v, { from, to, tokens: this.tokenRanges() }).filter((sp) => {
       if (all) return true;
-      if (/^h\d$/.test(sp.kind)) {
+      if (/^h\d$/.test(sp.kind) || sp.kind === "quote" || sp.kind === "rule") {
         const end = v.indexOf("\n", sp.start);
         return end !== -1 && end < b;
       }
@@ -527,9 +533,40 @@ export class Composer {
     this.menu = null;
   }
 
-  // The composer card (visual-v2.md §1): the text, image chips, then the
-  // footer row `c.footer` (model, thinking, context; statuses, ⋯) and the
-  // send / stop button. `c` is the view's render context (cards.js).
+  editFence(block, cx) {
+    if (!block.closing || this.tokenRanges().some(r => r.start < block.closing.end && r.end > block.from)) return;
+    const field = TextareaState.new();
+    field.set_auto_grow(2, 10);
+    const body = this.value.slice(block.end + 1, block.caret);
+    field.set_value(body);
+    field.set_selected_range({ start: body.length, end: body.length });
+    const edit = this.fenceEdit = { block, field, source: this.value, language: block.info };
+    field.on("focus", (_, cx) => { this.focused = true; cx.notify(); });
+    field.on("blur", (_, cx) => { this.focused = false; cx.notify(); });
+    field.on("change", (_, cx) => this.updateFence(edit, cx));
+    cx.timer.after(0, () => { if (this.fenceEdit === edit) field.focus(); });
+    cx.notify();
+  }
+
+  updateFence(edit, cx) {
+    if (edit !== this.fenceEdit || edit.source !== this.value) return;
+    const { field, block, language } = edit;
+    const body = field.value();
+    let marker = block.fence;
+    for (const line of body.split("\n")) {
+      const run = line.trim();
+      if (run.length >= marker.length && run === marker[0].repeat(run.length)) marker = marker[0].repeat(run.length + 1);
+    }
+    const replacement = marker + language + "\n" + body + "\n" + marker;
+    const start = block.start - block.fence.length;
+    const caret = start + marker.length + language.length + 1 + body.length;
+    this.applyEdit({ start, end: block.closing.end, replacement, cursorAfter: caret });
+    edit.source = this.value;
+    edit.block = activeFence(this.value, caret, this.tokenRanges());
+    this.draftChanged?.(cx);
+    cx.notify();
+  }
+
   view(t, c) {
     const files = this.chips.map((chip, i) => ({ chip, i })).filter((x) => x.chip.file);
     const chips = this.chips.map((ch, i) => {
@@ -550,7 +587,13 @@ export class Composer {
       }
       return fileChip(`chip-${i}`, ch.label, t).pr(6).bg(t.raised).child(x);
     }).filter(Boolean);
-    const block = this.focused && this.value.includes("\n") ? activeFence(this.value, this.selection().start, this.tokenRanges()) : null;
+    if (this.fenceEdit && this.fenceEdit.source !== this.value) {
+      const stale = this.fenceEdit;
+      this.fenceEdit = null;
+      c.discardField?.(stale.field);
+    }
+    const edit = this.fenceEdit;
+    const block = edit?.block ?? (this.focused && this.value.includes("\n") ? activeFence(this.value, this.selection().start, this.tokenRanges()) : null);
     const nav = c.nav?.() ?? [];
     let wrap = div().id("composer-box").w_full().min_w(0).key_context([this.context(), ...this.mdContext(), ...nav.map(k => `HerdrChatNav${k}`)].join(" "));
     for (const key of nav) wrap = wrap.on_action(`herdrchat_nav_${key}`, (_e, cx) => c.navigate(key, cx));
@@ -566,28 +609,39 @@ export class Composer {
     }).on_mouse_up("left", (_e, cx) => cx.notify());
     if (!this.value) wrap = wrap.relative().child(font(div().absolute().left(16).right(16).top(14).truncate()
       .text_color(t.dim).child(c.placeholder || this.placeholder), c.appearance?.composer, 14));
-    wrap = wrap.child(font(Textarea.new(this.ta).w_full().max_h(208).px(16).pt(14).pb(4), c.appearance?.composer, 14).text_color(t.foreground).bg(alpha(t.background, 0))
-      .token((tok, _cx) => mdTokenEl(tok, t, c.mono) ?? skillPillEl(tok, t) ?? modelPillEl(tok, t) ?? quoteChip(tok, t))
+    const onlyCode = block && block.start <= 6 && !this.value.slice(block.caret).trim().replace(/^[~`]+$/, "");
+    if (onlyCode) wrap = wrap.mx(10).w_auto().border_b_1().border_color(t.border).rounded_b(8).bg(t.background);
+    const style = onlyCode ? { family: c.mono, size: c.appearance?.code?.size ?? 12.5 } : c.appearance?.composer;
+    wrap = wrap.child(font(Textarea.new(this.ta).w_full().max_h(208).px(onlyCode ? 8 : 16).pt(onlyCode ? 4 : 14).pb(4), style, 14).text_color(t.foreground).bg(alpha(t.background, 0))
+      .token((tok, _cx) => mdTokenEl(tok, t, c.mono, c.appearance) ?? skillPillEl(tok, t) ?? modelPillEl(tok, t) ?? quoteChip(tok, t))
       .on_token_click((e, cx) => { if (this.tokenClick(e)) cx.notify(); else c.tokenClick?.(e, cx); }));
+    if (edit) wrap = div().mx(10).mb(6).rounded_b(8).bg(t.background)
+      .child(Textarea.new(edit.field).w_full().px(10).py(8).max_h(208).font_family(c.mono)
+        .text_color(t.foreground).text_size(c.appearance?.code?.size ?? 12.5).bg(alpha(t.background, 0)));
     const working = c.working;
     const typed = Boolean(this.value.trim() || this.chips.length);
     const shell = Boolean(c.shell);
     const tokens = c.compactTokens && (c.compactTokens >= 1e6 ? (c.compactTokens / 1e6).toFixed(1) + "M" : Math.round(c.compactTokens / 1000) + "k");
     const busy = c.busy || c.held;
-    const enabled = typed && !busy && !c.promptLengthError;
-    const size = c.width < 640 ? 36 : 32;
-    const name = sendIcon({ ...c, busy });
-    const glyph = icon(name, name === "arrow-up" ? 14 : 16);
+    const resume = !typed && c.resumable && !working && !c.question && !c.editing;
+    const enabled = (typed || resume) && !busy && !c.promptLengthError;
+    const size = Math.round((c.width < 640 ? 36 : 32) * (c.appearance?.ui?.size ?? 13) / 13);
+    const name = sendIcon({ ...c, busy, resume });
+    const hover = enabled && this.sendHover && c.appearance?.motion !== false;
+    const extent = size * (hover ? 1.05 : 1);
+    const glyph = icon(name, Math.round((name === "arrow-up" ? 14 : 16) * (c.appearance?.ui?.size ?? 13) / 13));
     const alternate = working && c.canSteer && !c.editing && !shell && !c.question;
-    const label = busy ? "Please wait" : c.updating ? "Update queued message" : shell ? "Run (Enter)"
+    const label = busy ? "Please wait" : resume ? "Resume thread" : c.updating ? "Update queued message" : shell ? "Run (Enter)"
       : c.followUp ? "Queue follow-up" : working ? "Steer (Enter)" + (alternate ? "\n" + (PLATFORM.mac ? "Cmd" : "Ctrl") + "-click to queue instead" : "")
       : tokens && !c.keepHistory ? `Compact and send\nSummarize ${tokens} tokens of history, then send` : "Send (Enter)";
-    const send = h_flex().id("send").flex_none().size(size).rounded(size / 2).items_center().justify_center()
+    const send = h_flex().id("send").flex_none().size(extent).rounded_full()
+      .on_hover((over, cx) => { if (over !== this.sendHover) { this.sendHover = over; cx.notify(); } })
+      .transition("width", { duration: 150, easing: "ease-out" }).transition("height", { duration: 150, easing: "ease-out" }).items_center().justify_center()
       .bg(enabled ? shell ? t.ansi2 : t.accent : alpha(t.foreground, 0.12))
       .text_color(enabled ? t.background : t.muted).tooltip(label)
       .transition("opacity", { duration: 150, easing: "ease-out" })
       .when(!enabled, e => e.cursor_default())
-      .when(enabled, e => e.cursor_pointer().hover(s => s.opacity(0.9)).active(s => s.opacity(0.75))
+      .when(enabled, e => e.cursor_pointer().shadow_xs().hover(s => s.bg(alpha(shell ? t.ansi2 : t.accent, .9))).active(s => s.border_1().border_color(alpha("#000000", .24)))
         .on_click((ev, cx) => {
           if (c.guardSend()) return;
           if (alternate && (PLATFORM.mac ? ev.modifiers?.platform : ev.modifiers?.control)) c.queue(cx);
@@ -606,7 +660,9 @@ export class Composer {
       .when(!dark, e => e.shadow_xs())
       .when(dark, e => e.child(div().absolute().inset_0().rounded(15).border_t_1()
         .border_color(branded ? alpha("#432d48", 0.12) : alpha("#ffffff", 0.03))))
-      .on_mouse_down("left", (_e, cx) => { this.ta.focus(); cx.timer.after(0, () => this.ta.focus()); })
+      .on_mouse_down("left", (_e, cx) => { if (!edit) { this.ta.focus(); cx.timer.after(0, () => this.ta.focus()); } })
+      .when(Boolean(edit && this.value.slice(0, block.from).trim()), el => el.child(font(div().px(16).pt(10).truncate().text_color(t.muted)
+        .child(this.value.slice(0, block.from).trim()), c.appearance?.composer, 14)))
       .when(Boolean(block), el => el.child(h_flex().id("fence-language").mx(10).mt(8).px(8).py(4).gap(6).items_center().rounded(6)
         .bg(t.background).text_color(t.muted).text_size(12).cursor_pointer().tooltip("Change code language")
         .on_click((_, cx) => {
@@ -614,11 +670,30 @@ export class Composer {
           const source = this.value;
           c.chooseLanguage(filterCodeLanguages(""), block.info, (id) => {
             if (source !== this.value) return;
+            if (edit) {
+              edit.language = id;
+              this.updateFence(edit, cx);
+              const end = edit.field.value().length;
+              edit.field.set_selected_range({ start: end, end });
+              edit.field.focus();
+              return;
+            }
             this.applyEdit({ start: block.start, end: block.end, replacement: id, cursorAfter: block.caret + id.length - (block.end - block.start) });
             this.focus();
           }, cx);
-        }).child(icon("code", 14)).child(block?.info || "Plain text").child(icon("chevron-down", 12))))
+        }).child(icon("code", 14)).child(block?.info || "Plain text").child(icon("chevron-down", 12))
+        .when(Boolean(block?.closing), e => e.child(div().id("edit-fence").ml_auto().px(8).py(2).rounded(4)
+          .hover(s => s.bg(t.hover)).on_click((_, cx) => {
+            cx.stop_propagation();
+            if (!edit) return this.editFence(block, cx);
+            this.fenceEdit = null;
+            edit.field.release();
+            cx.timer.after(0, () => this.focus());
+            cx.notify();
+          }).child(edit ? "Done" : "Edit code")))))
       .child(wrap)
+      .when(Boolean(edit && this.value.slice(block.closing.end).trim()), el => el.child(font(div().px(16).pb(6).truncate().text_color(t.muted)
+        .child(this.value.slice(block.closing.end).trim()), c.appearance?.composer, 14)))
       .when(files.length > 0, (e) => e.child(composerFileRows(files, t, { retry: c.retryAttachment, open: (p, cx) => c.openAttachment?.(p, cx), remove: (i, cx) => { this.removeChip(i); cx.notify(); } })))
       .when(chips.length > 0, (e) => e.child(h_flex().px(12).mb(12).gap(8).flex_wrap().children(chips)))
       .when(Boolean(c.promptLengthError), (e) => e.child(div().id("prompt-length-warning").w_full().px(12).pb(8).text_size(12).text_color(t.blocked).child(c.promptLengthError)))
@@ -630,7 +705,7 @@ export class Composer {
           .tooltip(c.keepHistory ? `Next send keeps all ${tokens} tokens.\nClick to compact first` : `Next send compacts ${tokens} tokens first.\nClick to keep full history`)
           .on_click((_e, cx) => c.toggleCompact(cx)).child(icon("minimize-2", 16))
           .when(c.colW >= 480, b => b.child(c.keepHistory ? "Keep" : "Compact")).child(tokens)))
-        .when(showSend, e => e.child(send))
+        .when(showSend, e => e.child(h_flex().flex_none().size(size).items_center().justify_center().child(send)))
         .when(showStop, e => e.child(stopButton(t, c.abort, 32, c.stopPhase))));
   }
 }
@@ -667,7 +742,8 @@ function modelPillEl(tok, t) {
 
 const mdToken = (kind, text, label) => ({ id: `md:${kind}:${++mdSerial}`, text, label });
 
-function mdTokenEl(tok, t, mono) {
+function mdTokenEl(tok, t, mono, appearance) {
+  const size = appearance?.composer?.size ?? 14;
   const kind = MD_KIND.exec(tok.token.id)?.[1];
   if (!kind) return null;
   if (kind === "task" || kind === "done") {
@@ -677,13 +753,16 @@ function mdTokenEl(tok, t, mono) {
       .border_color(done ? t.accent : alpha(t.foreground, tok.selected ? 0.6 : 0.35)).bg(done ? t.accent : alpha(t.foreground, 0))
       .text_color(t.background).when(done, (e) => e.child(icon("check", s - 3)));
   }
-  let el = div().flex_none().max_w(Math.max(40, tok.available_width)).truncate().text_size(14).text_color(t.foreground)
+  let el = div().flex_none().max_w(Math.max(40, tok.available_width)).truncate().text_size(size).text_color(t.foreground)
     .child(tok.token.label || tok.token.text);
   if (kind === "bold") el = el.font_bold();
   else if (kind === "italic") el = el.italic();
   else if (kind === "strike") el = el.line_through().text_color(t.muted);
-  else if (kind === "code") el = el.font_family(mono).text_size(12.5).px(4).rounded(4).bg(alpha(t.foreground, 0.08));
-  else el = el.font_bold().text_size({ h1: 17, h2: 15.5 }[kind] ?? 14);
+  else if (kind === "code") el = el.font_family(mono).text_size(appearance?.code?.size ?? size * .89).px(4).rounded(4).bg(alpha(t.foreground, 0.08));
+  else if (kind === "quote") el = el.border_l_2().border_color(t.dim).pl(8).text_color(t.muted);
+  else if (kind === "rule") el = div().w(Math.max(20, tok.available_width - 8)).h(1).bg(t.border);
+  else if (kind === "link") el = el.text_color(t.accent).underline();
+  else el = el.font_bold().text_size(size * ({ h1: 1.22, h2: 1.11 }[kind] ?? 1));
   return tok.selected ? el.bg(alpha(t.accent, 0.25)) : el;
 }
 

@@ -4,9 +4,11 @@
 import { modelDetails } from "../types.ts";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, statSync, writeFileSync } from "node:fs";
 import { ControlTimeout, ClaudeProcess } from "./process.ts";
 import type { ClaudeRecord } from "./process.ts";
+import { compactCopy, copyTranscript } from "./compact-copy.ts";
+import { Workflows } from "./workflow.ts";
 import { ClaudeMapper } from "./mapper.ts";
 import { ClaudeMcp } from "./mcp.ts";
 import { agentEnv } from "../env.ts";
@@ -70,6 +72,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   private mapper = new ClaudeMapper();
   private documents = new DocumentBudget();
   private shellRuns = new ClaudeShell();
+  private workflows = new Workflows();
   private bg = new ClaudeBackground();
   private recipients = new Map<string, string>();
   private foreground = new Map<string, string>();
@@ -113,6 +116,9 @@ export class ClaudeAdapter implements ProviderAdapter {
   private watchdog: NodeJS.Timeout | null = null;
   private settleTimer: NodeJS.Timeout | null = null;
   private interruptTimer: NodeJS.Timeout | null = null;
+  private preparing: ClaudeProcess | null = null;
+  private preparedAt = "";
+  private canPrepare = false;
   private compactWaiter: { resolve: () => void; reject: (e: Error) => void } | null = null;
 
   constructor(opts: AdapterOptions) {
@@ -149,6 +155,7 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   async start(session: string | null, host: AdapterHost): Promise<StartInfo> {
     this.host = host;
+    this.canPrepare = false;
     if (session === null || session !== this.file) {
       this.documents.reset();
       this.lostWork = [];
@@ -156,6 +163,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.configuredModel = readUserSettings().model ?? null;
     this.mapper = new ClaudeMapper();
     this.shellRuns.reset();
+    this.workflows = new Workflows();
     this.launches.clear();
     this.recipients.clear();
     this.foreground.clear();
@@ -202,23 +210,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.emit({ type: "session", id, file: this.file, ...(resume || fork ? {} : { name: null }) });
     const spawn = (args: string[]) => {
       const p = new ClaudeProcess({ command: this.opts.command, args, cwd: this.opts.cwd, env });
-      this.proc = p;
-      p.onRecord = (r) => this.proc === p && this.onRecord(r);
-      p.onOversized = (o) => {
-        if (this.proc !== p) return;
-        this.lastRecordAt = Date.now();
-        host.log(`dropped an oversized Claude record (${o.size} bytes): ${o.head.slice(0, 120)}`);
-        this.emit({ type: "heartbeat" });
-        this.emit({ type: "notice", level: "warning", source: "host", text: `Claude Code sent an update too large to show (${(o.size / 1048576).toFixed(1)} MiB), so part of this turn is missing here.`, once: "run" });
-      };
-      p.onBadLine = (line) => host.log(`claude stdout (not JSON): ${line.slice(0, 200)}`);
-      p.onExit = (info) => {
-        if (this.proc !== p) return;
-        this.proc = null;
-        this.lostWork = this.bg.running();
-        this.stopTimers();
-        host.emit({ type: "exited", code: info.code, signal: info.signal, stderrTail: info.stderr, ...(info.spawnError ? { spawnError: info.spawnError } : {}), command: this.opts.command });
-      };
+      this.bindProcess(p, host);
       return p;
     };
     let p = spawn(args);
@@ -246,6 +238,10 @@ export class ClaudeAdapter implements ProviderAdapter {
       const base = withoutContext(this.modelValue);
       const alias = this.models.find((x) => x.value !== "default" && (x.resolvedModel === this.modelValue || x.resolvedModel === base));
       if (alias) this.modelValue = String(alias.value);
+    }
+    if (process.env.HERDR_CHAT_BACKGROUND_COMPACT === "1") {
+      this.canPrepare = await p.control({ subtype: "apply_flag_settings", settings: { precomputeCompactionEnabled: false } }, 10_000)
+        .then(() => true, () => false);
     }
     const version = typeof init.claude_code_version === "string" ? init.claude_code_version : null;
     this.emit({ type: "version", version });
@@ -348,6 +344,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   private stopTimers(): void {
+    this.preparing?.killNow();
     for (const timer of this.missingTasks.values()) clearTimeout(timer);
     this.missingTasks.clear();
     for (const t of this.tasks.values()) clearInterval(t.timer);
@@ -375,6 +372,26 @@ export class ClaudeAdapter implements ProviderAdapter {
       this.emit({ type: "notice", level: "warning", source: "host", text: `Claude Code hasn't sent anything for ${Math.round(quiet / 1000)} s. Press Esc to stop it, or /reload to restart it.`, once: "run" });
     }, Math.min(1000, STALL_MS()));
     this.watchdog.unref();
+  }
+
+  private bindProcess(p: ClaudeProcess, host: AdapterHost) {
+    this.proc = p;
+    p.onRecord = (r) => this.proc === p && this.onRecord(r);
+    p.onOversized = (o) => {
+      if (this.proc !== p) return;
+      this.lastRecordAt = Date.now();
+      host.log(`dropped an oversized Claude record (${o.size} bytes): ${o.head.slice(0, 120)}`);
+      this.emit({ type: "heartbeat" });
+      this.emit({ type: "notice", level: "warning", source: "host", text: `Claude Code sent an update too large to show (${(o.size / 1048576).toFixed(1)} MiB), so part of this turn is missing here.`, once: "run" });
+    };
+    p.onBadLine = (line) => host.log(`claude stdout (not JSON): ${line.slice(0, 200)}`);
+    p.onExit = (info) => {
+      if (this.proc !== p) return;
+      this.proc = null;
+      this.lostWork = this.bg.running();
+      this.stopTimers();
+      host.emit({ type: "exited", code: info.code, signal: info.signal, stderrTail: info.stderr, ...(info.spawnError ? { spawnError: info.spawnError } : {}), command: this.opts.command });
+    };
   }
 
   private async restart(session: string | null, waitExit = true): Promise<void> {
@@ -408,6 +425,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         this.onSystem(rec);
         break;
       case "user": {
+        this.workflows.launch(rec);
         const c = rec.message?.content;
         const shell = rec.isReplay && typeof c === "string" ? this.shellRuns.onReplay(c) : null;
         if (shell) {
@@ -504,11 +522,16 @@ export class ClaudeAdapter implements ProviderAdapter {
         rec = { ...rec, tool_use_id: launch };
       }
     }
+    const members = this.workflows.update(rec, rec.tool_use_id ?? this.backgroundTasks.get(id)?.callId);
+    if (members && !this.backgroundTasks.has(id)) {
+      this.backgroundTasks.set(id, { callId: rec.tool_use_id, label: rec.workflow_name || rec.description || "Workflow" });
+    }
     const bg = this.bg.onSystem(rec, (key) => this.mapper.toolNames.get(key));
     if (bg?.type === "background") {
       for (const task of bg.tasks) {
         clearTimeout(this.missingTasks.get(task.id));
         this.missingTasks.delete(task.id);
+        task.members = task.id === id ? members : this.workflows.update({ task_id: task.id });
         this.backgroundTasks.set(task.id, { callId: task.callId, label: task.description || task.kind });
       }
       if (rec.subtype === "background_tasks_changed") {
@@ -519,7 +542,8 @@ export class ClaudeAdapter implements ProviderAdapter {
           this.missingTasks.set(task, setTimeout(() => {
             this.missingTasks.delete(task);
             if (!this.backgroundTasks.delete(task)) return;
-            this.emit({ type: "task_finished", task, ...previous, status: "Ended" });
+            this.emit({ type: "task_finished", task, ...previous, members: this.workflows.update({ task_id: task, status: "completed" }), status: "Ended" });
+            this.workflows.finish(task, previous.callId);
           }, 2000).unref());
         }
       }
@@ -531,9 +555,11 @@ export class ClaudeAdapter implements ProviderAdapter {
       this.missingTasks.delete(id);
       const task = this.backgroundTasks.get(id)!;
       this.backgroundTasks.delete(id);
-      const status = rec.status ?? rec.patch?.status;
+      const reported = rec.status ?? rec.patch?.status;
+      const status = this.workflows.stopping.has(id) && reported !== "completed" ? "stopped" : reported;
       const exit = rec.exit_code ?? rec.patch?.exit_code;
-      this.emit({ type: "task_finished", task: id, ...task, status: status === "failed" ? "Failed" :
+      this.workflows.finish(id, task.callId);
+      this.emit({ type: "task_finished", task: id, ...task, members, status: status === "failed" ? "Failed" :
         status === "stopped" || status === "killed" ? "Stopped" : "Finished",
         ...(typeof exit === "number" ? { exitCode: exit } : {}) });
     }
@@ -700,6 +726,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   // ---------------------------------------------------------------- commands
 
   async prompt(p: Prompt): Promise<{ disposition: Disposition }> {
+    this.preparing?.killNow();
     const proc = this.require();
     const uuid = p.id; // the CLI replays it on the echo
     // The CLI's default priority sits behind a feature flag: always set it.
@@ -773,7 +800,9 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   async stopTask(id: string): Promise<void> {
-    await this.require().control({ subtype: "stop_task", task_id: id }, 10_000);
+    this.workflows.stopping.add(id);
+    try { await this.require().control({ subtype: "stop_task", task_id: id }, 10_000); }
+    catch (e) { this.workflows.stopping.delete(id); throw e; }
   }
 
   async taskOutput(id: string): Promise<{ text: string; truncated: boolean }> {
@@ -826,14 +855,83 @@ export class ClaudeAdapter implements ProviderAdapter {
       });
   }
 
+  private async prepareCopy(file: string, host: AdapterHost) {
+    const original = this.proc, from = this.sessionId;
+    const selection = () => JSON.stringify([this.modelValue, this.effort, this.permissionMode]);
+    const initial = selection();
+    const safe = () => host.canCompactCopy && this.proc === original && this.file === file && this.alive &&
+      !this.mapper.running && !this.compactWaiter && !this.asks.size && !this.foreground.size && !this.backgroundTasks.size &&
+      !this.bg.running().length && !this.tasks.size && !this.lostWork.length && initial === selection();
+    if (!original || !from || this.preparing || !safe()) return;
+    const stat = statSync(file);
+    const key = file + ":" + stat.mtimeMs + ":" + stat.size;
+    if (this.preparedAt === key || stat.size > 64 * 1024 * 1024) return;
+    this.preparedAt = key;
+    const source = readFileSync(file, "utf8");
+    if (!source.trim()) return;
+    const id = randomUUID(), path = sessionPath(this.opts.cwd, id);
+    const args = [
+      "-p", "--output-format", "stream-json", "--verbose", "--input-format", "stream-json",
+      "--include-partial-messages", "--replay-user-messages", "--permission-prompt-tool", "stdio",
+      "--permission-mode", this.permissionMode, "--thinking-display", "summarized",
+      ...(this.modelValue ? ["--model", this.modelValue] : []),
+      ...(this.effort ? ["--effort", this.effort] : []), "--resume", id,
+      ...withAppendedPrompt(this.opts.args, CHAT_INSTRUCTIONS, f => readFileSync(resolve(this.opts.cwd, f), "utf8")),
+    ];
+    const env = agentEnv({ CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" });
+    delete env.NODE_OPTIONS;
+    const seed = copyTranscript(source, from, id);
+    writeFileSync(path, seed, { flag: "wx", mode: 0o600 });
+    let adopted = false;
+    try {
+      const copy = this.preparing = new ClaudeProcess({ command: this.opts.command, args, cwd: this.opts.cwd, env });
+      const result = await compactCopy(copy);
+      if (copy.exited || !safe() || readFileSync(file, "utf8") !== source) return;
+      const transcript = readFileSync(path, "utf8");
+      if (!transcript.startsWith(seed)) return;
+      const records = transcript.slice(seed.length).split("\n").filter(Boolean).map(line => JSON.parse(line));
+      const boundary = records.findLastIndex(r => r.subtype === "compact_boundary");
+      if (records.some(r => r.type === "assistant" || (r.type === "user" && !r.isCompactSummary && !r.isMeta && !String(r.message?.content).includes("/compact")))) return;
+      if (boundary < 0 || !records.slice(boundary + 1).some(r => r.isCompactSummary === true && r.sessionId === id)) return;
+      // Commit the handoff synchronously so a new prompt cannot enter between validation and adoption.
+      adopted = true;
+      this.preparing = null;
+      this.bindProcess(copy, host);
+      this.forked = null;
+      this.mcpSignIn.stop();
+      this.mcpSignIn.started();
+      this.file = path;
+      this.sessionId = this.mapper.sessionId = this.ran = id;
+      this.costBase += Math.max(0, this.mapper.totalCost - result.cost);
+      this.mapper.totalCost = result.cost;
+      this.emit({ type: "compaction", phase: "start", reason: "auto" });
+      this.emit({ type: "session", id, file: path });
+      this.documents.compactionStarted();
+      this.documents.compactionEnded(true);
+      this.emit({ type: "compaction", phase: "end", outcome: "done", tokensBefore: result.before, tokensAfter: result.after });
+      await original.stop();
+    } finally {
+      if (!adopted) {
+        await this.preparing?.stop();
+        this.preparing = null;
+        try { unlinkSync(path); } catch { host.log("Could not remove unused compaction copy"); }
+      }
+    }
+  }
+
   async usage(): Promise<UsageInfo> {
-    const r: Rec = await this.require().control({ subtype: "get_context_usage", detail: "summary" }, 10_000);
+    const current = this.require();
+    const r: Rec = await current.control({ subtype: "get_context_usage", detail: "summary" }, 10_000);
     const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
     const cost = this.costBase + this.mapper.totalCost;
     const tokens = n(r.totalTokens);
     const updated = tokens && tokens >= 200_000 && this.file ? statSync(this.file, { throwIfNoEntry: false })?.mtimeMs : null;
     const compactAt = updated ? updated + 70 * 60_000 : null;
     const threshold = n(r.autoCompactThreshold);
+    if (current === this.proc && this.canPrepare && threshold && tokens && tokens >= .85 * threshold &&
+        r.isAutoCompactEnabled !== false && !r.isPrecomputing && !r.isCompacting && this.file && this.host?.canCompactCopy) {
+      void this.prepareCopy(this.file, this.host).catch(e => this.host?.log("Background compaction skipped: " + String(e)));
+    }
     return { contextTokens: tokens, ...(threshold && r.isAutoCompactEnabled !== false ? { autoCompactThreshold: threshold } : {}), ...(compactAt ? { compactAt } : {}), contextWindow: n(r.maxTokens), percent: n(r.percentage), cost: cost > 0 ? cost : null };
   }
 

@@ -70,8 +70,9 @@ export function footerControls(v, t, { width }) {
   const effortLabel = effort ? levelLabel(thinking ?? "default") : null;
   const showEffort = Boolean(effortLabel) && effortLabel.toLowerCase() !== String(shownName).toLowerCase();
   const open = v.picker?.kind === "model";
-  let trigger = h_flex().id("chip-model").h(28).px(tiny ? 6 : 8).gap(6).items_center().flex_none().rounded(8).cursor_pointer()
-    .text_size(14).font_medium().text_color(open ? t.foreground : alpha(t.foreground, 0.8))
+  const scale = (v.appearance?.ui?.size ?? 13) / 13;
+  let trigger = h_flex().id("chip-model").h(28 * scale).px(tiny ? 6 : 8).gap(6).items_center().flex_none().rounded(8).cursor_pointer()
+    .text_size(14 * scale).font_medium().text_color(open ? t.foreground : alpha(t.foreground, 0.8))
     .hover((x) => x.bg(t.hover).text_color(t.foreground))
     .on_click((_e, cx) => v.control("chip:model", cx))
     .when(!undecided, (e) => e.child(model?.icon ? modelIcon(model.icon, provider, small ? 18 : 16) : providerIcon(provider, small ? 18 : 16)))
@@ -82,6 +83,7 @@ export function footerControls(v, t, { width }) {
   const catalog = v.liveModels?.agent === provider ? v.liveModels.list : v.catalogs?.get(provider)?.models;
   const selected = model && catalog?.find(m => m.provider === model.provider && m.id === model.id);
   const unavailable = selected?.unavailableReason || model?.unavailableReason || (!undecided && s.phase === "error" && !model ? "No provider available" : null);
+  if (selected?.isNew && !tiny && !unavailable) trigger = trigger.child(div().font_semibold().text_color(t.accent).text_size(10 * scale).child("NEW"));
   if (unavailable) trigger = trigger.tooltip(unavailable).child(icon("alert", 14).text_color(t.blocked));
   if (open) trigger = trigger.bg(t.hover);
   drawn.push("model");

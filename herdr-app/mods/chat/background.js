@@ -6,9 +6,9 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { alpha, icon } from "./util.js";
+import { alpha, glass, icon } from "./util.js";
 import { buildRows } from "./rows.js";
-import { commandLine } from "./cards.js";
+import { commandLine, workflowRows } from "./cards.js";
 import { outputBox } from "./rich.js";
 
 const KINDS = {
@@ -177,7 +177,7 @@ export class BackgroundWork {
     const description = only ? progress : progress ? `${newest.label}: ${progress}` : p.items.map(x => x.label).join(", ");
     const onlyDesc = only?.task.description?.trim();
     const onlyCmd = only?.task.command?.trim();
-    const showDetails = needs.length > 0 || !only || (only.task.kind === "subagent" && Boolean(only.task.item)) ||
+    const showDetails = only?.task.members?.length || needs.length > 0 || !only || (only.task.kind === "subagent" && Boolean(only.task.item)) ||
       (Boolean(onlyDesc) && onlyDesc !== onlyCmd && onlyDesc !== only.label) ||
       (Boolean(onlyCmd) && onlyCmd !== only.label) ||
       Boolean(this.outputs.get(only.task.id)?.text) ||
@@ -213,6 +213,7 @@ export class BackgroundWork {
           .child(div().flex_1().min_w(0).truncate().font_medium().text_color(t.foreground).child(title))
           .child(div().flex_none().text_size(11.5).text_color(t.muted).child(x.needsUserAction ? "Waiting on you" : holds([x]) ? "Waiting" : "Running")))
         .when(Boolean(x.progress), e => e.child(div().text_color(t.muted).child(x.progress)))
+        .children(workflowRows(x.members, x.id, c))
         .children(x.command ? [commandLine(x.command, c)] : [])
         .children(lines ? [div().max_h(200).overflow_y_scroll().child(outputBox(`bg-${x.id}`, lines, c, { cap: OUTPUT_LINES }))] : [])
         .child(h_flex().gap(12).items_center()
@@ -225,7 +226,7 @@ export class BackgroundWork {
           .child(inlineButton(`bg-stop-${x.id}`, stopping ? "Stopping..." : "Stop", t, (cx) => this.control(`bg:stop:${x.id}`, cx), { muted: true, disabled: stopping })));
     });
     return v_flex().id("bg-dialog").w_full().max_w(610).max_h(Math.max(100, height - 32))
-      .rounded(14).border_1().border_color(t.border).bg(t.popover).shadow_md().p(18).gap(14)
+      .rounded(14).border_1().border_color(t.border).bg(glass(t)).shadow_md().p(18).gap(14)
       .child(h_flex().flex_none().items_center().justify_between()
         .child(div().text_size(16).font_semibold().text_color(t.foreground).child("Background work"))
         .child(inlineButton("bg-close", "Close", t, (cx) => this.close(cx))))

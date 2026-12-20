@@ -5,7 +5,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView, ScrollHandle } from "gpui-base";
-import { glass, alpha, icon } from "./util.js";
+import { glass, alertGlass, alpha, icon } from "./util.js";
 import { SPACE } from "./space.js";
 import { commandLine, toolIcon, toolTitle } from "./cards.js";
 import { diffView } from "./rich.js";
@@ -130,7 +130,7 @@ export class DialogCard {
 
   frame(d, pending, t, answer, iconName, cancelLabel) {
     const left = d.timeoutAt ? Math.max(0, Math.round((d.timeoutAt - Date.now()) / 1000)) : null;
-    return v_flex().gap(SPACE.block).p(12).rounded(14).border_1().border_color(alpha(t.blocked, 0.7)).bg(glass(t)).shadow_md()
+    return v_flex().gap(SPACE.block).p(12).rounded(14).border_1().border_color(alpha(t.blocked, 0.7)).bg(alertGlass(t, t.blocked)).shadow_md()
       .child(h_flex().gap(8).items_center()
         .child(icon(iconName, 14).text_color(t.blocked))
         .child(div().flex_1().min_w(0).text_size(13).font_semibold().text_color(t.foreground).child(d.title || "The agent asks"))
@@ -165,6 +165,7 @@ export class DialogCard {
     const args = tl && !tl.detail && tl.args && tl.args !== "{}" ? div().px(10).py(6).rounded(8).bg(t.background).font_family(c.mono).text_size(11.5)
       .text_color(t.dim).max_h(120).overflow_hidden().child(tl.args) : null;
     const label = ch => ch.label === "Deny" ? "Decline" : ["Allow", "Allow once"].includes(ch.label) ? "Approve" : ch.label;
+    const grants = choices.filter(ch => ch.kind === "allow_always" && ch.description);
     const primary = [choices.find(ch => ch.kind === "deny"), choices.find(ch => ch.kind === "allow")].filter(Boolean);
     const extras = choices.filter(ch => !primary.includes(ch));
     const button = (ch) => {
@@ -197,7 +198,8 @@ export class DialogCard {
         : div().text_size(12.5).text_color(t.muted).child(d.message)))
       .children(args ? [args] : [])
       .child(h_flex().gap(8).flex_wrap().children(primary.map(button))
-        .when(extras.length > 0, el => el.child(h_flex().id("approval-more").h(30).px(10).items_center().rounded(8).cursor_pointer().hover(s => s.bg(t.hover))
+        .when(extras.length > 0, el => el.child(h_flex().id("approval-more")
+          .when(grants.length > 0, button => button.tooltip(grants.map(ch => ch.label + " · " + ch.description).join("\n"))).h(30).px(10).items_center().rounded(8).cursor_pointer().hover(s => s.bg(t.hover))
           .on_click((_e, cx) => { this.more = !this.more; cx.notify(); }).child(this.more ? "Less" : "More…"))))
       .when(this.more, el => el.child(h_flex().gap(6).flex_wrap().children(extras.map(button))))
       .children(wrap ? [wrap] : [])

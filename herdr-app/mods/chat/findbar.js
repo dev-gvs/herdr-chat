@@ -483,7 +483,7 @@ export class FindBar {
       const all = buildRows(v.store.items, v.store.state, () => true);
       const i = all.findIndex((r) => r.id === id);
       for (let k = i - 1; k >= 0; k--) {
-        if (all[k].kind === "fold") { v.expanded.add(all[k].id); break; }
+        if (all[k].kind === "fold") { v.expanded.add(all[k].id); if (all[k].parentFold) v.expanded.add(all[k].parentFold); break; }
         if (all[k].kind === "item" && all[k].item.kind === "user") break;
       }
     }

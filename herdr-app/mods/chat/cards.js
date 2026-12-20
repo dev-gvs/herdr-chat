@@ -49,8 +49,10 @@ export function row(r, c) {
 }
 
 function rowBody(r, c) {
+  if (r.kind === "gap" && c.gapStatus?.get(r.id) === "loading") return v_flex().id(r.id).gap(6).py(8)
+    .children([80, 60, 70].map(w => div().h(12).w(w + "%").bg(c.t.hover).rounded(5)));
   if (r.kind === "gap") return div().id(r.id).py(8).text_center().text_color(c.t.accent).cursor_pointer()
-    .hover(s => s.bg(c.t.hover)).on_click((_e, cx) => c.fillGap(r, cx)).child("Load missing messages");
+    .hover(s => s.bg(c.t.hover)).on_click((_e, cx) => c.fillGap(r, cx)).child(c.gapStatus?.has(r.id) ? "Couldn't load work. Click to retry." : "Load missing messages");
   if (r.kind === "group") return group(r, c);
   if (r.kind === "created") return h_flex().items_center().gap(8).py(6).text_size(uiSize(c, 12)).text_color(c.t.muted)
     .child(icon("messages-square", 14)).child(div().min_w(0).truncate().child("Created thread · " + r.title))
@@ -153,10 +155,11 @@ function actions(it, footer, c, { align = "start", text, float = false } = {}) {
     .when(float, e => e.max_w(c.colW * 0.2 - 8).flex_wrap().justify_end())
     .opacity(on ? 1 : 0).transition("opacity", { duration: c.appearance?.motion === false ? 0 : 200, easing: "ease-out" })
     .when(it.kind !== "assistant", e => e.child(timestamp))
-    .when(on && it.kind === "user" && it.checkpoint != null && Boolean(c.rewind), (e) => e.child(btn(`rewind-${it.id}`, "undo-2", "Rewind to here", (_e, cx) => c.rewind(it, cx))))
+    .when(on && it.kind === "user" && it.checkpoint != null && Boolean(c.rewind), (e) => e.child(c.rewindBusy ? div().id(`rewind-${it.id}`).w(24).opacity(.5).tooltip("Wait for this turn to finish before editing from here").child(icon("pencil", 13))
+      : btn(`rewind-${it.id}`, "pencil", "Edit from here", (_e, cx) => c.rewind(it, cx))))
     .when(on, (e) => e.child(messageCopy(it, c, text ?? it.text ?? ""))
       .when(it.kind === "user" && Boolean(c.promptLink), (x) => x.child(messageCopy(it, c, null, true)))
-      .when(it.kind === "user", (x) => x.child(btn(`edit-${it.id}`, "pencil", "Edit and resend", (_e, cx) => c.editResend(it, cx))))
+      .when(it.kind === "user", (x) => x.child(btn(`edit-${it.id}`, "corner-up-right", "Edit and resend", (_e, cx) => c.editResend(it, cx))))
       .when(it.kind === "assistant" && Boolean(c.reply) && Boolean(it.text?.trim()), (x) => x.children(answerActions(it, c, btn))))
     .when(it.kind === "assistant", e => e.child(timestamp))
     : null;
@@ -258,8 +261,9 @@ function user(it, c, row = { groupedWithPrevious: false, groupedWithNext: false 
   if (from) tags.push(h_flex().gap(4).items_center().child(icon("message", 11)).child(`from ${from}`));
   else if (it.source === "external") tags.push(div().child("from outside"));
   else if (it.source === "extension") tags.push(div().child("from an extension"));
-  else if (it.steer) tags.push(h_flex().items_center().gap(4).child(icon("corner-up-right", 12)).child("Steer"));
-  else if (it.source === "queued") tags.push(div().child("queued"));
+  else if (it.steer && !row.sameSteer) tags.push(h_flex().id("steer-" + it.id).items_center().gap(4)
+    .tooltip("Delivered while the agent was working").child(icon("corner-up-right", 12)).child("Steer"));
+  else if (!it.steer && it.source === "queued") tags.push(div().child("queued"));
   if (imageCount(it)) tags.push(h_flex().gap(4).items_center().child(icon("image", 11)).child(plural(it.images, "image")));
   const b = SPACE.bubble;
   const marks = c.find?.(it.id);
@@ -475,7 +479,7 @@ function workTime(total) {
 function fold(r, c) {
   const t = c.t;
   const time = !r.ms ? null : r.ms < 1000 ? Math.round(r.ms) + "ms" : r.ms < 10000 ? Math.round(r.ms / 100) / 10 + "s" : workTime(Math.round(r.ms / 1000));
-  const label = r.cut ? "Cut off by a steer" : r.continued && !r.stopped ? time ? "Continued for " + time : "Continued" : r.stopped ? (time ? `You stopped after ${time}` : "You stopped this response") : time ? `Worked for ${time}` : "Worked";
+  const label = r.whole ? "All work" + (time ? " · " + time : "") : r.cut ? "Cut off by a steer" : r.continued && !r.stopped ? time ? "Continued for " + time : "Continued" : r.stopped ? (time ? `You stopped after ${time}` : "You stopped this response") : time ? `Worked for ${time}` : "Worked";
   // t3code: the divider, then 6 px before what follows (MessagesTimeline.tsx pb-1.5).
   return div().pb(6).child(div().pt(4).pb(8).border_b_1().border_color(alpha(t.border, 0.6))
     .child(workButton(h_flex().id(r.id).h(WORK_H).px(4).gap(4).items_center().cursor_pointer().text_size(uiSize(c, 14)).text_color(t.muted)
@@ -734,15 +738,30 @@ function activity(c) {
     .child(shine(div().flex_none().child(a.text), !a.waiting, c, "activity", a.text));
 }
 
+export function workflowRows(members, id, c) {
+  const t = c.t;
+  return (members ?? []).map(m => {
+    const key = "workflow-" + id + "-" + m.index + "-" + m.attempt;
+    const open = c.expanded.has(key);
+    return v_flex().id(key).pl(18).gap(4).text_size(uiSize(c, 12))
+      .child(h_flex().items_center().gap(6).text_color(t.muted)
+        .when(Boolean(m.result), e => e.cursor_pointer().hover(s => s.text_color(t.foreground)).on_click((_, cx) => c.toggle(key, cx))
+          .child(icon(open ? "chevron-down" : "chevron-right", 12)))
+        .child(div().flex_1().truncate().child([m.phase, m.label, m.attempt > 1 ? "Attempt " + m.attempt : ""].filter(Boolean).join(" · ")))
+        .child(div().text_color(m.state === "Failed" ? t.ansi1 : t.muted).child(m.state)))
+      .when(open && Boolean(m.result), e => e.child(div().pl(18).text_color(t.foreground).child(m.result)));
+  });
+}
+
 function notice(it, c) {
   const t = c.t;
   if (it.taskResult) {
     const { item, status, exitCode } = it.taskResult;
-    return h_flex().id("result-" + it.id).gap(6).items_center().text_size(uiSize(c, 13)).text_color(t.muted)
+    return v_flex().gap(4).child(h_flex().id("result-" + it.id).gap(6).items_center().text_size(uiSize(c, 13)).text_color(t.muted)
       .when(!!item, e => e.cursor_pointer().hover(s => s.text_color(t.foreground)).on_click((_, cx) => c.openAgent(item, cx)))
       .child(icon(status === "Failed" ? "alert" : status === "Stopped" ? "square" : status === "Ended" ? "info" : "check", 14))
       .child(div().min_w(0).flex_1().truncate().tooltip(it.text).child(it.text)).child(div().flex_none().text_color(status === "Failed" ? t.ansi1 : t.muted).child(status + (exitCode != null ? " · exit " + exitCode : "")))
-      .child(tabular(div()).flex_none().text_size(uiSize(c, 11)).child(formatDayAwareTimestamp(it.ts, c.now)));
+      .child(tabular(div()).flex_none().text_size(uiSize(c, 11)).child(formatDayAwareTimestamp(it.ts, c.now)))).children(workflowRows(it.taskResult.members, it.id, c));
   }
   if (it.source === "compaction") {
     const m = it.compaction;

@@ -56,7 +56,15 @@ export function usageWindows(r: Rec): LimitWindow[] | null {
     const w = r.rate_limits[id];
     if (typeof w?.utilization !== "number") continue;
     const win = windowOf(id, w.utilization, isoMs(w.resets_at));
-    if (win) out.push(win);
+    if (!win) continue;
+    if (Array.isArray(w.members)) {
+      win.members = w.members.flatMap((m: Rec) => {
+        if (typeof m?.display_name !== "string" || !Number.isFinite(m.utilization)) return [];
+        const at = isoMs(m.resets_at);
+        return [{ label: m.display_name, usedPercent: m.utilization, ...(at ? { resetsAt: at } : {}) }];
+      });
+    }
+    out.push(win);
   }
   const scoped: Rec[] = Array.isArray(r.rate_limits.model_scoped) ? r.rate_limits.model_scoped : [];
   for (const m of scoped) {

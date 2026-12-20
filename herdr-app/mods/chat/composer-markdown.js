@@ -357,6 +357,9 @@ export function markdownSpans(value, { from = 0, to = value.length, tokens = [] 
 }
 
 function lineSpans(line, offset) {
+  const quote = /^ {0,3}>[ \t]+(.+)$/.exec(line);
+  if (quote) return [{ kind: "quote", start: offset, end: offset + line.length, inner: quote[1] }];
+  if (/^ {0,3}(?:-{3,}|_{3,}|\*{3,})[ \t]*$/.test(line)) return [{ kind: "rule", start: offset, end: offset + line.length, inner: "" }];
   const h = HEADING.exec(line);
   if (h) return [{ kind: `h${h[1].length}`, start: offset, end: offset + line.replace(/[ \t]+$/, "").length, inner: h[2] }];
   const out = [];
@@ -367,6 +370,12 @@ function lineSpans(line, offset) {
   }
   const code = codeRanges(line);
   const taken = out.map((s) => ({ start: s.start - offset, end: s.end - offset }));
+  for (const m of line.matchAll(/(?<!!)\[([^\]\n]+)\]\(([^()\s]+)\)/g)) {
+    const end = m.index + m[0].length;
+    if ([...code, ...taken].some(r => r.start < end && r.end > m.index)) continue;
+    out.push({ kind: "link", start: offset + m.index, end: offset + end, inner: m[1] });
+    taken.push({ start: m.index, end });
+  }
   for (const { kind, re } of INLINE) {
     for (const m of line.matchAll(re)) {
       const r = { start: m.index, end: m.index + m[0].length };
@@ -385,6 +394,8 @@ export function spanEndingAt(value, cursor, tokens = []) {
 }
 
 export function innerRange(kind, start, text) {
+  if (kind === "quote") return { start: start + (/^ {0,3}>[ \t]+/.exec(text)?.[0].length ?? 0), end: start + text.length };
+  if (kind === "link") return { start: start + 1, end: start + text.indexOf("](") };
   if (/^h\d$/.test(kind)) return { start: start + (/^#{1,6}[ \t]+/.exec(text)?.[0].length ?? 0), end: start + text.length };
   const mark = { code: 1, italic: 1, bold: 2, strike: 2 }[kind] ?? 0;
   return { start: start + mark, end: start + text.length - mark };
@@ -414,5 +425,6 @@ export function activeFence(value, cursor, tokens = []) {
     if (isClosingFence(line.text, open.fence)) break;
     at = line.end + 1;
   }
-  return { start, end: header.end, info: open.info, caret: Math.max(header.end + 1, at - 1) };
+  const closing = at < value.length ? lineAt(value, at) : null;
+  return { from: open.start, fence: open.fence, closing, start, end: header.end, info: open.info, caret: Math.max(header.end + 1, at - 1) };
 }

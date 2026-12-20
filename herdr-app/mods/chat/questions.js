@@ -8,7 +8,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
-import { alpha, icon } from "./util.js";
+import { alpha, glass, icon } from "./util.js";
 import { SPACE } from "./space.js";
 
 export class QuestionsForm {
@@ -22,12 +22,14 @@ export class QuestionsForm {
     this.focusComposer = focusComposer;
     this.picked = new Map(); // question id → Set of option labels
     this.files = new Map();
+    this.mentions = new Map();
     this.others = new Map(); // question id → InputState ("Other")
     this.otherFocus = null; // the question id whose Other field has the keyboard
     questions.forEach((q, qi) => {
       this.picked.set(q.id, new Set());
       if (!q.allowOther) return;
-      const f = TextareaState.new({ placeholder: q.options?.length ? "Type a different answer…" : "Type your answer…" });
+      const f = TextareaState.new({ placeholder: !q.options?.length ? "Type your answer…" :
+        q.multiSelect ? "Add another answer (optional)…" : "Type a different answer…" });
       f.set_auto_grow(2, 6);
       f.on("change", (_e, cx) => this.otherChanged(q, cx));
       f.on("focus", (_e, cx) => {
@@ -76,6 +78,15 @@ export class QuestionsForm {
 
   digit(n, cx) {
     this.pick(this.cur.q, n - 1, cx);
+  }
+
+  addThread(q, thread, cx) {
+    if (!this.others.has(q.id) || !thread.detail || this.disabled) return;
+    const refs = this.mentions.get(q.id) ?? [];
+    if (!refs.some(r => r.detail === thread.detail)) this.mentions.set(q.id, [...refs, thread]);
+    this.otherChanged(q, cx);
+    this.focusOther(q);
+    cx.notify();
   }
 
   addFiles(q, paths, cx) {
@@ -179,6 +190,7 @@ export class QuestionsForm {
       set.clear();
       if (this.otherText(q)) this.others.get(q.id).set_value("");
       this.files.delete(q.id);
+      this.mentions.delete(q.id);
     }
     if (set.has(label)) set.delete(label); else set.add(label);
   }
@@ -221,7 +233,8 @@ export class QuestionsForm {
 
   otherText(q) {
     const refs = (this.files.get(q.id) ?? []).map(path => "@" + JSON.stringify(path));
-    return [this.others.get(q.id)?.value().trim(), ...refs].filter(Boolean).join("\n");
+    const threads = (this.mentions.get(q.id) ?? []).map(t => "@" + t.value + " (thread " + t.detail + ")");
+    return [this.others.get(q.id)?.value().trim(), ...threads, ...refs].filter(Boolean).join("\n");
   }
 
   answered(q) {
@@ -303,7 +316,13 @@ export class QuestionsForm {
             .text_size(13).text_color(t.muted).child(TextView.markdown(`option-${q.id}-${i}`, o.preview)));
         }))));
     };
-    const editor = v_flex().min_w(0)
+    const editor = v_flex().min_w(0).rounded(12).bg(glass(t, t.surface))
+        .children((this.mentions.get(q.id) ?? []).map((ref, i) => h_flex().id("answer-thread-" + i).px(12).py(4).gap(6).items_center()
+          .cursor_pointer().tooltip("Remove " + ref.detail).on_click((_, cx) => {
+            this.mentions.get(q.id).splice(i, 1);
+            this.otherChanged(q, cx);
+            cx.notify();
+          }).child(icon("messages-square", 14)).child(div().truncate().text_size(12).child(ref.label)).child(icon("x", 12))))
         .children((this.files.get(q.id) ?? []).map((path, i) => h_flex().id("answer-file-" + i).items_center().gap(6).px(12).py(4)
           .cursor_pointer().tooltip("Remove " + path).on_click((_, cx) => {
             this.files.get(q.id).splice(i, 1);
@@ -327,7 +346,7 @@ export class QuestionsForm {
           })
           .on_action("herdrchat_dialog_escape", (_e, cx) => { this.key("escape", { inOther: qi }); cx.notify(); })
           .child(Textarea.new(this.others.get(q.id)).w_full().px(16).py(10).rounded(12).border_1().border_color(this.otherFocus ? t.accent : t.input)
-            .bg(t.background).text_size(c.appearance?.composer?.size ?? 14))));
+            .bg(alpha(t.background, 0)).when(Boolean(c.appearance?.composer?.family), e => e.font_family(c.appearance.composer.family)).text_size(c.appearance?.composer?.size ?? 14))));
     const panel = v_flex().id("dlg-questions").gap(SPACE.block).overflow_y_scroll()
       .track_focus(questionFocus)
       .on_key_down((ev, cx) => {

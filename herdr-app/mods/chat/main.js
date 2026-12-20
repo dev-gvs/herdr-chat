@@ -35,7 +35,7 @@ import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
 import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
-import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
+import { Connection, NotTaken, settingsPath, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
 import { installedAgents, probingNow, readCatalog, refreshCatalog, resolveCatalogScope } from "./catalog.js";
 import { ModelPicker } from "./modelpicker.js";
 import { Store } from "./store.js";
@@ -75,7 +75,7 @@ import { ChipPopover, terminalOffer } from "./contextui.js";
 import { QUOTE_MAX, Quotes, citationOf, parseSent, partText, sideDraft } from "./quote.js";
 import { SELECTION_READY_KEY, SelectionBar, canSelect } from "./selection.js";
 import { Minimap } from "./minimap.js";
-import { detailsChip, detailsModel, rememberSideChat, sideChatsOf, toggleSection } from "./details.js";
+import { detailsCard, detailsChip, detailsModel, rememberSideChat, sideChatsOf, toggleSection } from "./details.js";
 import { relatedChip, relatedModel } from "./related.js";
 import { Stash, typedChar } from "./stash.js";
 import { BackgroundWork, elapsed, presentBackground } from "./background.js";
@@ -85,7 +85,7 @@ import { saveDraft, restoreDraft, blocked, edges, navigate, pasteToComposer } fr
 import { blocking, solid, topFade, fileDragOverlay } from "./overlay.js";
 import { PlanCards } from "./plancard.js";
 import { McpCards } from "./mcpcard.js";
-import { MOD, PROVIDERS, PROVIDER_NAMES, alpha, chatGrain, baseName, count, hexId, homeRel, icon, message, monoFont, plural, providerIcon, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
+import { MOD, PROVIDERS, PROVIDER_NAMES, alpha, glass, alertGlass, chatGrain, baseName, count, hexId, homeRel, icon, message, monoFont, plural, providerIcon, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
 
 const WIDTHS = { comfortable: 736, wide: 1152, full: Infinity };
 // The composer floats over the timeline (T3 Code's composer overlay): OVERLAY_TOP is the
@@ -205,6 +205,7 @@ export default class HerdrChat extends View {
     this.homeDir = home();
     this.prefs = loadPrefs();
     this.appearance = loadAppearance(this.chat);
+    this.restoreDock = localStorage.getItem("herdr-chat:dock:" + this.chat) === "1" && !this.sub;
     cx.spawn(async cx => {
       await this.refreshMotion(cx);
     });
@@ -482,7 +483,7 @@ export default class HerdrChat extends View {
   }
 
   modalOpen() {
-    return Boolean(this.planCards?.save || this.rewindAsk || this.bgWork?.open);
+    return Boolean(this.mcpCards?.active || this.planCards?.save || this.rewindAsk || this.bgWork?.open);
   }
 
   focusInput() {
@@ -516,6 +517,14 @@ export default class HerdrChat extends View {
   }
 
   tick(cx) {
+    const signIn = this.mcpCards?.active;
+    if (signIn) {
+      const current = this.store.get(signIn.id);
+      if (current?.state === "done" || !current) {
+        this.mcpCards.cancel(signIn, cx);
+        if (current) this.flash("Signed in to " + signIn.server, cx);
+      }
+    }
     const tokens = this.compactTokens();
     if (tokens !== this.offeredTokens) {
       this.offeredTokens = tokens;
@@ -1278,6 +1287,14 @@ export default class HerdrChat extends View {
 
   // `mode`: "auto" (Enter: steers while the agent works) or "followUp" (Alt+Enter: after this run).
   // A follow-up taken out of its lane for editing goes back to it on Enter (its lane never changes implicitly).
+  canResume() {
+    const s = this.store.state;
+    if (s.phase !== "idle" || this.conn.status !== "connected" || this.sub || this.sending || this.heldSend || this.stopPhase ||
+        this.freshSession || this.editingQueued || this.visibleDialog() || this.quotes.reply || s.queue?.followUp?.length || s.queue?.steering?.length) return false;
+    const last = this.store.items.findLast(it => it.kind === "user" && !it.parent || it.source === "session");
+    return last?.kind === "user" && last.stopped === true;
+  }
+
   send(cx, mode = "auto") {
     const redirect = this.visibleDialog()?.method === "permission";
     const editing = this.editingQueued;
@@ -1287,9 +1304,15 @@ export default class HerdrChat extends View {
     const text = this.composer.message().replace(/\s+$/, "");
     const images = draft.images.map((c) => c.path);
     if (!text.trim() && !images.length) {
+      if (mode === "auto" && this.canResume() && !this.composer.value.trim()) {
+        this.composer.set("Continue where you left off.");
+        this.timeline.toBottom();
+        return this.send(cx, "resume");
+      }
       if (mode === "followUp" && !editing && this.store.working()) this.queueShortcut("move", cx);
       return;
     }
+    if (mode === "resume") mode = "auto";
     this.finishTyping(cx);
     if (this.sending) return this.sendWarning("Still sending your previous message.", "Send again once it goes through or fails.", cx);
     // As T3 Code: an oversized prompt is caught before the send, and the warning stands until it fits.
@@ -1399,7 +1422,7 @@ export default class HerdrChat extends View {
         this.editingQueued ??= editing;
         const error = `send: ${message(e)}${e instanceof NotTaken ? "" : " (it may have been sent)"}`;
         if (changed) this.sendWarning("Draft changed while preparing this message. Review it and send again.", error, cx);
-        else this.flash(error, cx);
+        else this.sendWarning(e instanceof NotTaken ? "Message not sent" : "Delivery unconfirmed", error, cx);
       } finally {
         this.sending = false;
         this.debug.mark();
@@ -2082,6 +2105,12 @@ export default class HerdrChat extends View {
   pickerSource() {
     const v = this;
     return {
+      manage: v.agentLocked() ? null : cx => {
+        v.closePicker(cx);
+        const cmd = v.commandList().find(x => x.name === "settings" && x.argv?.length);
+        if (cmd) return v.startHandoff("utility", cmd.name, cx, cmd.argv, cmd.input);
+        openWithSystem(settingsPath()).catch(e => v.flash(message(e), cx));
+      },
       agents: () => (v.agents ? v.agents.map((id) => ({ id, name: PROVIDER_NAMES[id] ?? id })) : null),
       models: (id) => {
         const live = v.liveModels?.agent === id ? v.liveModels.list : null;
@@ -2979,6 +3008,7 @@ export default class HerdrChat extends View {
   // the answer's images the viewer pages through with ← →, the one shown among them.
   setDetailsOpen(open, cx) {
     this.detailsOpen = open;
+    if (this.dockDetails || !open) localStorage.setItem("herdr-chat:dock:" + this.chat, open ? "1" : "0");
     if (!open) this.detailsChoosing = false;
     this.debug.mark();
     cx.notify();
@@ -3996,6 +4026,10 @@ export default class HerdrChat extends View {
   }
 
   // Layout px: the width as reported, at the zoom now (a zoom change needn't re-report it).
+  get dockDetails() {
+    return this.paneWidth >= 1000;
+  }
+
   get width() {
     return this.widthPt / uiScale();
   }
@@ -4082,7 +4116,11 @@ export default class HerdrChat extends View {
       openAgent: (id, cx) => { this.expanded.add("kids:" + id); this.find.bring(id, cx); },
       foreground: this.store.state.foreground,
       stopAgent: (id, cx) => this.bgWork.control("bg:stop:" + id, cx),
+      gapStatus: this.gapStatus ??= new Map(),
       fillGap: (gap, cx) => cx.spawn(async cx => {
+        if (this.gapStatus.get(gap.id) === "loading") return;
+        this.gapStatus.set(gap.id, "loading");
+        cx.notify();
         try {
           const snapshot = this.store.snapshots;
           const page = await this.req("history_window", { target: gap.before, gaps: [gap] }, cx);
@@ -4091,7 +4129,9 @@ export default class HerdrChat extends View {
             this.debug.mark();
           }
           cx.notify();
-        } catch (e) { this.flash(message(e), cx); }
+          this.gapStatus.delete(gap.id);
+        } catch (e) { this.gapStatus.set(gap.id, message(e)); }
+        cx.notify();
       }),
       background: this.store.state.background ?? [],
       canRetry: this.store.state.capabilities?.shell && !this.store.working(),
@@ -4155,7 +4195,7 @@ export default class HerdrChat extends View {
       find: (id) => this.find.marker(id, t.accent), goTo: (id, cx, text) => this.find.jump(id, cx, text),
       promptLink: this.sub ? null : (it, cx) => this.copyPromptLink(it, cx),
       forkAnswer: this.caps()?.sideChat && !this.sub ? (it, cx) => this.forkAnswer(it, cx) : null,
-      rewind: this.sub ? null : (it, cx) => this.askRewind(it, cx),
+      rewindBusy: this.store.working() || Boolean(this.rewindAsk), rewind: this.sub ? null : (it, cx) => this.askRewind(it, cx),
       reply: (it, cx) => this.replyTo(it, cx), quote: (it, cx) => this.quoteClip(it, cx),
       // A Herdr whose TextView reports selections has the toolbar (selection.js); else the clipboard's passage.
       quotable: this.nativeSelect ? null : (it) => this.quotes.clipCitation(it),
@@ -4203,15 +4243,21 @@ export default class HerdrChat extends View {
     let el;
     try {
       el = this.renderChat(cx);
+      if (this.dockDetails && this.detailsOpen && !this.sub) {
+        const t = theme();
+        el = h_flex().size_full().bg(t.background).child(div().flex_1().min_w(0).h_full().child(el)).child(detailsCard(this, t));
+      }
       if (this.modalOpen()) {
         const t = theme(), c = this.ctx(t), height = this.heightPt / uiScale();
-        const content = this.planCards.save ? this.planCards.saveForm(this.planCards.save, { ...c, viewH: height }) : this.rewindAsk
+        const signIn = this.mcpCards?.active;
+        const content = signIn ? div().w(Math.min(440, this.width - 32)).max_h(height - 32).overflow_y_scroll().id("signin-dialog")
+          .child(this.mcpCards.view(signIn, { ...c, signInDialog: true })) : this.planCards.save ? this.planCards.saveForm(this.planCards.save, { ...c, viewH: height }) : this.rewindAsk
           ? rewindCard(this.rewindAsk, t, c, (kind, cx) => this.rewindAct(kind, cx), height)
           : this.bgWork.details(t, c, height);
         const modal = div().id("chat-backdrop").absolute().top(0).bottom(0).left(0).right(0).p(16)
           .flex().items_center().justify_center().bg("#00000080").track_focus(this.modalFocus)
           .key_context(this.rewindAsk ? "HerdrChatRewind" : "HerdrChatBackground")
-          .on_action("herdrchat_modal_close", (_e, cx) => this.planCards.save ? this.planCards.cancelSave(cx) : this.rewindAsk ? this.rewindAct("cancel", cx) : this.bgWork.close(cx))
+          .on_action("herdrchat_modal_close", (_e, cx) => signIn ? this.mcpCards.cancel(signIn, cx) : this.planCards.save ? this.planCards.cancelSave(cx) : this.rewindAsk ? this.rewindAct("cancel", cx) : this.bgWork.close(cx))
           .when(Boolean(this.rewindAsk), (e) => e
             .on_action("herdrchat_rewind_accept", (_e, cx) => this.rewindAct(this.rewindAsk?.selected ?? "cancel", cx))
             .on_action("herdrchat_rewind_next", (_e, cx) => this.moveRewind(1, cx))
@@ -4226,7 +4272,13 @@ export default class HerdrChat extends View {
       return div().p(16).text_color(theme().ansi1).child(`render failed: ${this.renderError}`);
     }
     this.renderError = null;
-    return el;
+    return div().size_full().on_size_change((sz, cx) => {
+      const wide = this.dockDetails;
+      this.paneWidth = sz.width / uiScale();
+      if (this.restoreDock && this.dockDetails) this.detailsOpen = true;
+      if (sz.width > 0) this.restoreDock = false;
+      if (wide !== this.dockDetails) cx.notify();
+    }).child(el);
   }
 
   // The background is painted over the pane's own, so it has to round the same
@@ -4281,7 +4333,7 @@ export default class HerdrChat extends View {
       : footerControls(this, t, { width: this.colW() - 50 });
     const hintText = this.flashText?.text ?? null;
     const stashTab = !question && this.stash?.badge(t, { tiny: this.colW() < 500 });
-    const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, shell, question, abort,
+    const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, discardField: field => cx.timer.after(0, () => field.release()), working, footer, shell, question, abort,
       chooseLanguage: (languages, current, apply, cx) => this.openPicker(new Picker("language", "Search languages",
         languages.map(l => ({ label: l.label, value: l.id, detail: l.id, current: l.id === current })),
         (it, cx) => { this.closePicker(cx); apply(it.value); }, { empty: "No languages found" }), cx),
@@ -4290,7 +4342,7 @@ export default class HerdrChat extends View {
       compactTokens: shell ? null : this.compactTokens(), keepHistory: this.keepHistory, toggleCompact: cx => this.toggleCompact(cx),
       busy: this.sending || Boolean(this.stopPhase), held: Boolean(this.heldSend) || Date.now() < this.stopGuardUntil, updating: Boolean(this.editingQueued?.id),
       placeholder: this.visibleDialog()?.method === "permission" ? "Redirect the agent or give feedback…" : this.undecided() ? "Choose a model to start…" : null,
-      canSteer: s.capabilities?.steer, queue: cx => this.send(cx, "followUp"),
+      resumable: !shell && this.canResume(), canSteer: s.capabilities?.steer, queue: cx => this.send(cx, "followUp"),
       followUp: this.editingQueued?.lane === "followUp" || (working && !s.capabilities?.steer),
       stopPhase: this.stopPhase, guardSend: () => Date.now() < this.stopGuardUntil, promptLengthError: this.promptTooLong, editing: Boolean(this.editingQueued), action: (a, cx) => this.action(a, cx), attach: (cx, folder) => this.pickAttachments(cx, folder) }))
       .anchor("bottom_left").w_full()
@@ -4347,14 +4399,13 @@ export default class HerdrChat extends View {
           } catch (e) { this.flash(message(e), cx); }
         }),
         mentionAnswer: (form, q, cx) => {
-          const refs = terminals().filter(x => x.state === "live" && x.labels?.["herdr-chat.chat"]);
+          const refs = terminals().filter(x => x.state === "live" && x.labels?.["herdr-chat.chat"] && x.labels["herdr-chat.chat"] !== this.chat);
           this.openPicker(new Picker("mention", "Mention a thread", refs.map(x => ({
             value: x.address, label: x.name || x.title || x.address, detail: x.labels["herdr-chat.chat"],
           })), (it, cx) => {
             this.closePicker(cx);
             if (this.dialog.form !== form) return;
-            form.focusOther(q);
-            form.others.get(q.id).replace("@" + it.value + " ");
+            form.addThread(q, it, cx);
           }), cx);
         },
         focusAnswer: () => this.focusInput(),
@@ -4374,12 +4425,12 @@ export default class HerdrChat extends View {
         const noun = pending.some(ch => ch.file) ? "attachment" : "image";
         const title = pending.length === 1 ? `Sending once ${noun} is ready` : `Sending once ${pending.length} ${noun}s are ready`;
         const spinner = icon("loader-2", 14);
-        return e.child(h_flex().id("held-send").items_center().rounded(10).p(10).gap(8).bg(t.raised).text_size(13)
+        return e.child(h_flex().id("held-send").items_center().rounded(10).p(10).gap(8).bg(glass(t, t.raised)).text_size(13)
           .child(typeof spinner.spin === "function" ? spinner.spin(900) : spinner)
           .child(v_flex().flex_1().child(title).child(div().text_size(12).text_color(t.muted).child("Edit or press Esc to cancel")))
           .child(div().id("cancel-held-send").cursor_pointer().p(4).on_click((_, cx) => this.cancelHeldSend(cx)).child("Cancel")));
       })
-      .when(Boolean(this.sendNotice), e => e.child(v_flex().w_full().rounded(10).p(12).gap(4).bg(t.raised).text_size(13)
+      .when(Boolean(this.sendNotice), e => e.child(v_flex().w_full().rounded(10).p(12).gap(4).bg(alertGlass(t, t.ansi1)).text_size(13)
         .child(div().font_medium().child(this.sendNotice.title))
         .when(Boolean(this.sendNotice.detail), b => b.child(div().text_color(t.muted).child(this.sendNotice.detail)))))
       .child(v_flex().relative().w_full().gap(8).pb(4)
@@ -4458,6 +4509,11 @@ export default class HerdrChat extends View {
       .child(div().relative().flex_1().min_h(0).flex().flex_col()
         .on_key_down((e, cx) => this.typeToComposer(e, cx))
         .child(timeline)
+        .when(Boolean(this.historyFailure || this.loadingOlder), e => e.child(v_flex().absolute().top(8).left(this.pad()).right(this.pad())
+          .id("history-retry").p(8).gap(6).rounded(8).bg(glass(t, t.surface)).text_size(12).text_color(t.muted)
+          .when(this.loadingOlder, x => x.children([75, 52, 64].map(w => div().h(10).w(w + "%").rounded(4).bg(t.hover))))
+          .when(Boolean(this.historyFailure), x => x.cursor_pointer().tooltip(this.historyFailure)
+            .on_click((_, cx) => { if (!this.loadingOlder) this.fetchOlder(cx); cx.notify(); }).child("Couldn't load work. Click to retry."))))
         .when(!banner, (e) => e.child(topFade(t)))
         .children([this.find.bar(t, Math.min(360, Math.max(200, (this.width || 400) - 24)))].filter(Boolean).map((bar) => div().absolute().top(12).right(12).child(bar)))
         .children([this.minimap.view(t, { gutter: this.colLeft(), viewH: this.timeline.viewH, header: Math.max(0, this.heightPt / uiScale() - this.timeline.viewH) })].filter(Boolean))
@@ -4480,7 +4536,7 @@ export default class HerdrChat extends View {
   // and no field there is open.
   typeToComposer(e, cx) {
     const ch = typedChar(e);
-    if (!ch || this.chipPopover.open || this.composer.focused || this.picker || this.find.open || this.modalOpen() || this.store.state.dialog) return;
+    if (!ch || this.composer.fenceEdit || this.chipPopover.open || this.composer.focused || this.picker || this.find.open || this.modalOpen() || this.store.state.dialog) return;
     if (this.planCards.save || [...this.mcpCards.flows.values()].some((f) => f?.field)) return;
     cx.stop_propagation();
     this.composer.focus();
@@ -4543,11 +4599,12 @@ export default class HerdrChat extends View {
 
   // From render: only notice; tick() fetches.
   wantOlder() {
-    if (this.store.hasOlder && !this.loadingOlder && this.store.items.length) this.olderWanted = true;
+    if (!this.historyFailure && this.store.hasOlder && !this.loadingOlder && this.store.items.length) this.olderWanted = true;
   }
 
   fetchOlder(cx) {
     this.olderWanted = false;
+    this.historyFailure = null;
     this.loadingOlder = true;
     const before = this.store.items[0]?.id;
     const snapshot = this.store.snapshots;
@@ -4559,7 +4616,7 @@ export default class HerdrChat extends View {
         this.timeline.prepended();
         this.store.prepend(older, d?.hasOlder);
       } catch (e) {
-        this.flash(`history: ${message(e)}`, cx);
+        if (snapshot === this.store.snapshots) this.historyFailure = message(e);
       } finally {
         this.loadingOlder = false;
         this.debug.mark();

@@ -82,7 +82,10 @@ export type Capabilities = {
  * a background subagent. `awaited`: the agent waits on it before it finishes.
  * `callId`: the tool call that started it, when known.
  */
+export type WorkflowMember = { index: number; attempt: number; label: string; state: string; phase?: string; result?: string };
+
 export type BackgroundTask = {
+  members?: WorkflowMember[];
   id: string;
   kind: "subagent" | "command" | "monitor" | "background_task";
   progress?: string;
@@ -235,7 +238,7 @@ export type NormalizedEvent = Common &
     | { type: "foreground"; callId: string; task: string | null }
     | { type: "fallback"; from: string; to: string; reason?: string }
     | { type: "mcp_issue"; server: string; status: string }
-    | { type: "task_finished"; callId?: string; task: string; label: string; status: "Finished" | "Failed" | "Stopped" | "Ended"; exitCode?: number }
+    | { type: "task_finished"; members?: WorkflowMember[]; callId?: string; task: string; label: string; status: "Finished" | "Failed" | "Stopped" | "Ended"; exitCode?: number }
     /** Every task the agent has running in the background now; it replaces the last list. */
     | { type: "background"; tasks: BackgroundTask[] }
 
@@ -281,7 +284,8 @@ export type NormalizedEvent = Common &
  * One usage-limit window of the account (T3 Code's ServerProviderUsageWindow).
  * `usedPercent` 0–100; `resetsAt` epoch ms; `windowDurationMins` gives the pace.
  */
-export type LimitWindow = { id: string; kind: "session" | "weekly" | "monthly"; label: string; usedPercent: number; windowDurationMins?: number; resetsAt?: number };
+export type LimitMember = { label: string; usedPercent: number; resetsAt?: number };
+export type LimitWindow = { members?: LimitMember[]; id: string; kind: "session" | "weekly" | "monthly"; label: string; usedPercent: number; windowDurationMins?: number; resetsAt?: number };
 
 export type EventOf<T extends NormalizedEvent["type"]> = Extract<NormalizedEvent, { type: T }>;
 
@@ -346,6 +350,7 @@ export class AgentError extends Error {
 
 /** What the core lets an adapter see. Bound to one `start`: events from an older process are dropped. */
 export interface AdapterHost {
+  readonly canCompactCopy?: boolean;
   emit(ev: NormalizedEvent): void;
   log(msg: string): void;
   /** A run is active (run_started seen, not settled). */

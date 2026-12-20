@@ -161,7 +161,7 @@ function foldRun(rows, from, ms, isOpen, stopped, latest, run) {
   const foldRow = { id, kind: "fold", ms, open, first: first.kind === "group" ? first.items[0].id : first.id, ...(stopped ? { stopped: true } : {}) };
   if (run.continued) foldRow.continued = true;
   if (run.cut) foldRow.cut = true;
-  if (open) { rows.splice(hidden[0], 0, foldRow); return; }
+  if (open) { if (run.cut || run.continued) foldRow.workRows = hidden.map(i => rows[i]); rows.splice(hidden[0], 0, foldRow); return; }
   for (let k = hidden.length - 1; k >= 0; k--) rows.splice(hidden[k], 1);
   rows.splice(hidden[0], 0, foldRow);
 }
@@ -195,6 +195,8 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
   rows.children = childrenOf(items);
   if (state.forkSource) rows.push({ id: "fork-source", kind: "fork", source: state.forkSource });
   let group = null;
+  let turn = null;
+  const turns = [];
   const notified = new Set();
   const flush = () => {
     if (!group) return;
@@ -215,7 +217,18 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
     const ms = span != null ? Math.max(span, foot?.ms ?? 0) : foot?.ms ?? null;
     if (visibility === "zen") {
       for (const i of commentaryRows(rows, r.from)) rows.splice(i, 1);
-    } else if (visibility === "showAll") foldRun(rows, r.from, ms, isOpen, r.stopped === true, latest, r);
+    } else if (visibility === "showAll") {
+      const parent = turn && (r.cut || r.continued) ? turn : null;
+      foldRun(rows, r.from, ms, isOpen, r.stopped === true, latest, r);
+      if (parent) {
+        const child = rows.slice(r.from).find(row => row.kind === "fold");
+        if (child) {
+          child.parentFold = parent.id;
+          parent.folds.push(child);
+          parent.ms += ms || 0;
+        }
+      }
+    }
     let tailIdx = rows.length;
     while (tailIdx > r.from && rows[tailIdx - 1]?.kind === "item" && rows[tailIdx - 1].item.shell) tailIdx--;
     const changed = changedFiles(r.tools ?? [], state.cwd);
@@ -240,12 +253,14 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
     if (it.kind === "gap") {
       flush();
       endRun(false, false);
+      turn = null;
       rows.push(it);
       continue;
     }
     if (it.kind === "notice" && it.source === "session") {
       flush();
       endRun(true, false);
+      turn = null;
       rows.push({ id: it.id, kind: "session" });
       continue;
     }
@@ -256,6 +271,11 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
         run.end = Math.max(run.end ?? 0, it.ts);
       }
       endRun(true, false);
+      if (!it.steer || !turn) {
+        const id = "turn-" + it.id;
+        turn = { id, kind: "fold", whole: true, open: isOpen(id), folds: [], ms: 0 };
+        turns.push(turn);
+      }
       run = { continued: it.steer, assistants: [], from: rows.length, stopped: it.stopped, user: it.id, start: it.ts, end: it.ts + (it.durationMs ?? 0) };
     }
     if (run && it.kind === "tool" && !it.shell) (run.tools ??= []).push(it);
@@ -287,6 +307,30 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
   flush();
   const working = state.phase === "working" || state.phase === "compacting";
   endRun(!working, true);
+  const firsts = new Map();
+  const concealed = new Set();
+  for (const parent of turns) {
+    if (parent.folds.length < 2) {
+      if (parent.folds[0]) delete parent.folds[0].parentFold;
+      continue;
+    }
+    if (!parent.open) for (const fold of parent.folds) {
+      concealed.add(fold);
+      for (const row of fold.workRows ?? []) concealed.add(row);
+    }
+    parent.first = parent.folds[0].first;
+    firsts.set(parent.folds[0], parent);
+  }
+  if (firsts.size) {
+    const projected = [];
+    for (const row of rows) {
+      const parent = firsts.get(row);
+      if (parent) projected.push(parent);
+      if (!concealed.has(row)) projected.push(row);
+    }
+    rows.length = 0;
+    for (const row of projected) rows.push(row);
+  }
   for (const child of state.created ?? []) {
     const next = rows.findIndex(r => r.item?.kind === "user" && r.item.ts > child.at);
     rows.splice(next < 0 ? rows.length : next, 0, {
@@ -312,6 +356,7 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
   for (const [i, row] of rows.entries()) {
     if (row.item?.kind !== "user") continue;
     Object.assign(row, {
+      sameSteer: Boolean(row.item.steer && rows[i - 1]?.item?.steer),
       groupedWithPrevious: ordinary[i] && Boolean(ordinary[i - 1]),
       groupedWithNext: ordinary[i] && Boolean(ordinary[i + 1]),
     });

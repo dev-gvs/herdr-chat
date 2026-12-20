@@ -24,7 +24,13 @@ export function snapshotWindows(snap: Rec | null | undefined): LimitWindow[] {
     const mins = typeof w.windowDurationMins === "number" ? w.windowDurationMins : fallback;
     const kind = kindFor(mins);
     const resetsAt = epochMs(w.resetsAt);
-    out.push({ id, kind, label: LABEL[kind], usedPercent: w.usedPercent, windowDurationMins: mins, ...(resetsAt ? { resetsAt } : {}) });
+    const members = (Array.isArray(w.members) ? w.members : []).flatMap((m: Rec) => {
+      if (typeof m?.label !== "string" || !Number.isFinite(m.usedPercent)) return [];
+      const at = epochMs(m.resetsAt);
+      return [{ label: m.label, usedPercent: m.usedPercent, ...(at ? { resetsAt: at } : {}) }];
+    });
+    out.push({ id, kind, label: LABEL[kind], usedPercent: w.usedPercent, windowDurationMins: mins,
+      ...(members.length ? { members } : {}), ...(resetsAt ? { resetsAt } : {}) });
   }
   const ind = snap.individualLimit;
   if (ind && typeof ind.remainingPercent === "number") {

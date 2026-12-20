@@ -831,7 +831,7 @@ async function control(rec) {
       return ok();
     case "get_context_usage":
       if (scenario.idleMs && existsSync(transcript)) utimesSync(transcript, new Date(), new Date(Date.now() - scenario.idleMs));
-      return ok({ totalTokens: contextTokens, maxTokens: 1000000, percentage: Math.round((contextTokens / 1000000) * 100), model: resolved(), categories: [] });
+      return ok({ autoCompactThreshold: scenario.autoCompactThreshold, totalTokens: contextTokens, maxTokens: 1000000, percentage: Math.round((contextTokens / 1000000) * 100), model: resolved(), categories: [] });
     case "rename_session":
       out({ type: "system", subtype: "session_title_changed", title: request.title, ...base() });
       if (!replayPath) appendFileSync(transcript, JSON.stringify({ type: "custom-title", customTitle: request.title, sessionId }) + "\n");

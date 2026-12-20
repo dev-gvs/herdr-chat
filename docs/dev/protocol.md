@@ -219,7 +219,7 @@ type Item =
                                   //     by the file's extension (same bounds as `output`)
       detail: ToolDetail }
   | { id; kind: "notice"; ts; level: "info" | "warning" | "error";
-      taskResult?: { item?: string; status: string; exitCode?: number };
+      taskResult?: { item?: string; status: string; exitCode?: number; members?: WorkflowMember[] };
       compaction?: { outcome: string; before?: number; after?: number; error?: string };
       source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan" | "session";
       text: string; spans?: Span[] }
@@ -824,6 +824,7 @@ limitStop: { resetAt: number | null; stoppedAt: number; autoResume: boolean; sno
 
 type LimitWindow = { id: string; kind: "session" | "weekly" | "monthly"; label: string;   // "Session", "Weekly", "Monthly"…
                      usedPercent: number;            // 0–100
+                     members?: { label: string; usedPercent: number; resetsAt?: number }[];
                      windowDurationMins?: number;    // with resetsAt: the pace (how much of the window is left)
                      resetsAt?: number };            // epoch ms
 ```
@@ -1185,3 +1186,18 @@ Markdown and tree blocks may have `favicons`, a map from lowercase hostnames to 
 - `state.foreground` maps tool call ids to active child task ids. Pass one id as `task` to `background_stop` to interrupt only that child. With no id the host stops only listed background work. In a completion notice, `taskResult.status` can be `Ended` when a process disappeared without a reported outcome.
 - `state.mcpIssues` lists affected servers and status summaries. For a reported server, `mcp_disable {server}` asks the provider to disable it. `state.fallback` has `from`, `to` and an optional reason after a provider reroute. Use `set_model` with the original model to switch back.
 - To opt in to restart continuation, set `HERDR_CHAT_CONTINUE_ON_RESTART=1` in the host environment before the turn starts. Codex must report the same thread and latest turn as interrupted within 15 minutes. The host consumes the record before sending a continuation request. Stop, outstanding approval requests and completed turns invalidate the record.
+
+## Workflow attempts and background compaction
+
+For workflow tasks, the host can include an optional `members` array in
+`state.background[]` and the terminal notice's `taskResult`. A `WorkflowMember`
+has numeric `index` and `attempt`, string `label` and `state`, and optional
+`phase` and `result` text. Track each attempt by task id, index and attempt.
+The client displays account averages only when a provider reports member readings.
+
+Set `HERDR_CHAT_BACKGROUND_COMPACT=1` in the host environment to opt into
+Claude compaction on a copy. At 85% of Claude's reported auto-compaction
+threshold, the host can start a second process while idle. It checks the
+source transcript and selection again before switching to the compacted
+session. The original transcript remains on disk. A prompt during preparation
+cancels the copy. Manual `/compact` still runs in the active session.

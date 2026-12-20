@@ -5,6 +5,7 @@
 // before a compaction stays visible (with a compaction notice), as live.
 import { existsSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
+import { Workflows } from "./workflow.ts";
 import { readTranscript, promptText } from "./sessions.ts";
 import { imagesOf, stopHookNotice, textOf, toolEnded, usageOf } from "./mapper.ts";
 import { shellEvents, shellOutput, splitShellBlocks } from "./shell.ts";
@@ -118,6 +119,7 @@ function emitAssistant(group: Rec[], ctx: Ctx, parent?: string): void {
 }
 
 function emitRecords(records: Rec[], ctx: Ctx, parent?: string): void {
+  const workflows = new Workflows();
   let group: Rec[] = [];
   const flush = () => {
     if (group.length) emitAssistant(group, ctx, parent);
@@ -136,6 +138,13 @@ function emitRecords(records: Rec[], ctx: Ctx, parent?: string): void {
     const p = parent ? { parent } : {};
     if (r.type === "system") {
       if (parent) continue;
+      const members = workflows.update(r, r.tool_use_id);
+      if (members && r.subtype === "task_notification") {
+        ctx.out.push({ type: "task_finished", task: r.task_id, callId: r.tool_use_id, members,
+          label: r.description || "Workflow", status: r.status === "failed" ? "Failed" :
+            r.status === "stopped" || r.status === "killed" ? "Stopped" : "Finished", ...t });
+        workflows.finish(r.task_id, r.tool_use_id);
+      }
       if (r.subtype === "compact_boundary") {
         const md: Rec = r.compactMetadata ?? r.compact_metadata ?? {};
         const before = md.preTokens ?? md.pre_tokens;
@@ -151,6 +160,7 @@ function emitRecords(records: Rec[], ctx: Ctx, parent?: string): void {
       }
       continue;
     }
+    workflows.launch(r);
     const c = r.message?.content;
     if (Array.isArray(c) && c.some((b: Rec) => b?.type === "tool_result")) {
       for (const b of c) {
