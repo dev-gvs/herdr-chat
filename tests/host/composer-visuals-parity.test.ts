@@ -145,3 +145,20 @@ test("stash snippets preserve emoji sequences at the boundary", async () => {
   const line = "a".repeat(89) + "👩‍💻";
   assert.equal(snippet({ text: line + "b" }), line + "…");
 });
+
+test("chatGrain packs tiles in a flex grid without absolute tile offsets", async () => {
+  const { chatGrain } = await import("../../herdr-app/mods/chat/util.js");
+  assert.equal(chatGrain(0, 600)._children.length, 0);
+  const grid = chatGrain(800, 600);
+  assert.equal(grid._absolute, true);
+  assert.equal(grid._children.length, Math.ceil(600 / 256) + 1);
+  for (const row of grid._children) {
+    assert.equal(row._absolute, false);
+    assert.equal(row._children.length, Math.ceil(800 / 256) + 1);
+    for (const tile of row._children) {
+      assert.equal(tile._kind, "image");
+      assert.equal(tile._path, "mods/chat/grain-256.svg");
+      assert.equal(tile._absolute, false);
+    }
+  }
+});

@@ -59,14 +59,20 @@ export function monoFont() {
 // "#rrggbb" + alpha (0..1) → "#rrggbbaa".
 // A color that already has an alpha keeps it, scaled.
 export function chatGrain(width, height) {
+  if (!(width > 0 && height > 0)) return div().absolute().inset_0().overflow_hidden();
   const size = settings()?.theme === "t3-chat" ? 128 : 256;
-  const tiles = [];
-  for (let y = 0; y < height; y += size) {
-    for (let x = 0; x < width; x += size) {
-      tiles.push(image(`mods/${MOD}/grain-${size}.svg`).absolute().left(x).top(y).size(size));
-    }
+  const cols = Math.ceil(width / size) + 1;
+  const rows = Math.ceil(height / size) + 1;
+  const src = `mods/${MOD}/grain-${size}.svg`;
+  // Pack tiles in a flex grid instead of absolute left/top offsets: at fractional zoom (e.g. 1.2)
+  // GPUI rounds each tile's size and origin independently, leaving 1 px gaps where round(k*s) jumps.
+  const grid = [];
+  for (let r = 0; r < rows; r++) {
+    const row = [];
+    for (let c = 0; c < cols; c++) row.push(image(src).size(size).flex_none());
+    grid.push(div().flex().flex_row().flex_none().children(row));
   }
-  return div().absolute().inset_0().overflow_hidden().children(tiles);
+  return div().flex().flex_col().absolute().inset_0().overflow_hidden().children(grid);
 }
 
 export function glass(t, color = t.background, dropdown = false) {
