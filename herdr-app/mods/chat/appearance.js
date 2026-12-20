@@ -8,6 +8,7 @@ export function loadAppearance(chat) {
 }
 
 export function changeAppearance(current, rest) {
+  if (/^clock (12|24|locale)$/.test(rest)) return { ...current, clock: rest.slice(6) };
   if (/^diff (default|blue-orange)$/.test(rest)) return { ...current, diff: rest.slice(5) };
   if (/^motion (on|off)$/.test(rest)) return { ...current, motion: rest.endsWith("on") };
   if (rest === "reset") return {};

@@ -91,7 +91,7 @@ export function footerControls(v, t, { width }) {
   // The trigger sits right-aligned next to the send button, so pinning the popup's right edge keeps it
   // horizontally still as the trigger's label or effort chip changes width.
   left.push(open ? Popup.new("model-picker-anchor", trigger).flex_none().anchor("bottom_right")
-    .content(div().pb(4).child(v.picker.view(t, (a, cx) => v.action(a, cx), { width: v.colW(), height: v.heightPt / uiScale(), onOutside: (cx) => v.outside(cx) }))) : trigger);
+    .content(div().pb(4).child(v.picker.view(t, (a, cx) => v.action(a, cx), { appearance: v.appearance, width: v.colW(), height: v.heightPt / uiScale(), onOutside: (cx) => v.outside(cx) }))) : trigger);
   const u = s.usage;
   const usage = [];
   if (u && (u.percent != null || u.contextTokens != null)) {

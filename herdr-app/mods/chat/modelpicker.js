@@ -1,3 +1,4 @@
+import { uiSize } from "./appearance.js";
 // The composer's model picker, as T3 Code's (ModelPickerContent, ModelPickerSidebar, ModelListRow,
 // ComposerEffortColumn, ComposerPickerFooter; visual-v2.md §8): a rail of agents with Favorites on top,
 // a searched list of models, the model's effort levels docked beside it, permissions in a footer.
@@ -6,7 +7,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { glass, alpha, icon, modelIcon, providerIcon, uiScale } from "./util.js";
+import { glassBorder, glass, alpha, icon, modelIcon, providerIcon, uiScale } from "./util.js";
 import { rank } from "./composer.js";
 import { PLATFORM } from "./platform.js";
 
@@ -562,11 +563,13 @@ export class ModelPicker {
 
   // o: {width: the room it may take, onOutside(cx), onWheel}
   view(t, actions, o = {}) {
+    this.appearance = o.appearance;
     const stacked = (o.width ?? STACK_BELOW) < STACK_BELOW;
     const width = stacked ? Math.max(120, o.width ?? LIST_W) : LIST_W + EFFORT_W;
-    const room = Math.max(106, (o.height || 800) - 64);
-    const listH = stacked ? Math.min(224, Math.max(72, Math.floor(room * 0.52))) : Math.min(HEIGHT, room);
-    const effortH = stacked ? Math.min(256, room - listH) : listH;
+    const room = Math.max(48, (o.height || 800) - 64);
+    const compact = stacked && room < 210;
+    const listH = compact ? room : stacked ? Math.min(224, Math.max(72, Math.floor(room * 0.52))) : Math.min(HEIGHT, room);
+    const effortH = compact ? room : stacked ? Math.min(256, room - listH) : listH;
     this.budget = this.listBudget(listH);
     const rule = alpha(t.border, 0.7);
     const muted40 = alpha(t.foreground, 0.012); // bg-muted/40: T3's muted is white at 3 % (dark)
@@ -581,7 +584,7 @@ export class ModelPicker {
         actions(a, cx);
       });
     }
-    field = field.child(Input.new(this.input).h(26).pl(20).pr(0).text_size(14).bg(alpha(t.background, 0)).border_0());
+    field = field.child(Input.new(this.input).h(26).pl(20).pr(0).text_size(uiSize(this, 14)).bg(alpha(t.background, 0)).border_0());
     // ComboboxSearchInput: a search icon at 55 %, the field, a rule that takes the ring color while it has the keys.
     const search = div().flex_none().px(12).pt(10).child(
       div().relative().pb(6).border_b_1().border_color(this.area === "list" ? t.accent : rule)
@@ -603,23 +606,23 @@ export class ModelPicker {
         .child(v_flex().id("model-picker-list").flex_1().min_h(0).pl(12).pr(10).py(LIST_PAD).gap(ROW_GAP).overflow_hidden()
           .on_scroll_wheel((e, cx) => { cx.stop_propagation(); if (this.wheel(e.delta.y / uiScale())) this.notify(cx); })
           .children(list)
-          .when(!rows.length, (e) => e.child(div().p(8).text_size(14).text_color(t.muted).flex().justify_center().child(empty))))
+          .when(!rows.length, (e) => e.child(div().p(8).text_size(uiSize(this, 14)).text_color(t.muted).flex().justify_center().child(empty))))
         // T3's scroll fades: rows past either edge fade out under it.
         .when(start > 0, (e) => e.child(listFade(t, "top")))
         .when(end < rows.length, (e) => e.child(listFade(t, "bottom"))))
-      .when(Boolean(note), (e) => e.child(div().flex_none().border_t_1().border_color(rule).px(12).py(8).text_size(12).line_height(1.375).text_color(t.muted).child(note)));
+      .when(Boolean(note), (e) => e.child(div().flex_none().border_t_1().border_color(rule).px(12).py(8).text_size(uiSize(this, 12)).line_height(1.375).text_color(t.muted).child(note)));
     const picker = h_flex().w(stacked ? width : LIST_W).h(listH).flex_none().overflow_hidden()
       .when(!this.searching() && this.entries().length > 0, (e) => e.child(this.railView(t)))
       .child(content);
     const effort = this.effortView(t, rule, muted40, stacked, effortH);
-    const body = stacked ? v_flex().w(width).child(picker).child(effort) : h_flex().h(listH).child(picker).child(effort);
+    const body = compact ? v_flex().id("short-model-scroll").h(room).overflow_y_scroll().child(picker).child(effort) : stacked ? v_flex().w(width).child(picker).child(effort) : h_flex().h(listH).child(picker).child(effort);
     const footer = this.footerView(t, rule, muted40);
-    let card = v_flex().id("model-picker").relative().w(width).rounded(8).border_1().border_color(t.border).bg(glass(t, t.popover, true)).shadow_lg().overflow_hidden()
+    let card = v_flex().id("model-picker").relative().w(width).rounded(8).border_1().border_color(glassBorder(t)).bg(glass(t, t.popover, true)).shadow_lg().overflow_hidden()
       .on_scroll_wheel((_e, cx) => cx.stop_propagation())
       .child(body)
       .when(Boolean(footer), (e) => e.child(footer));
     if (o.onOutside) card = card.on_mouse_down_out((_e, cx) => o.onOutside(cx));
-    if (this.modesOpen) card = card.child(this.modesMenu(t));
+    if (this.modesOpen) card = card.child(this.modesMenu(t).max_h(room).overflow_y_scroll());
     return card;
   }
 
@@ -631,13 +634,13 @@ export class ModelPicker {
       .on_click((_e, cx) => { cx.stop_propagation(); this.area = "list"; this.choose(i, cx); });
     if (hi) row = row.bg(hl);
     if (r.type === "legacy") {
-      return row.h(ROW_H).child(div().text_size(14).line_height(1.375).text_color(hi ? t.foreground : t.muted).child(r.expanded ? "Show less" : "Show more"));
+      return row.h(ROW_H).child(div().text_size(uiSize(this, 14)).line_height(1.375).text_color(hi ? t.foreground : t.muted).child(r.expanded ? "Show less" : "Show more"));
     }
     if (r.type === "section") {
       return row.h(SECTION_H)
         .child(v_flex().flex_1().min_w(0)
-          .child(div().min_w(0).truncate().text_size(14).line_height(1.375).text_color(t.foreground).child(r.name))
-          .child(div().mt(4).text_size(12).line_height(1.375).text_color(t.muted).child(`${r.count} ${r.count === 1 ? "model" : "models"}`)))
+          .child(div().min_w(0).truncate().text_size(uiSize(this, 14)).line_height(1.375).text_color(t.foreground).child(r.name))
+          .child(div().mt(4).text_size(uiSize(this, 12)).line_height(1.375).text_color(t.muted).child(`${r.count} ${r.count === 1 ? "model" : "models"}`)))
         .child(icon(r.expanded ? "chevron-down" : "chevron-right", 16).text_color(t.muted));
     }
     const selected = r.agent === activeAgent && (r.m ? `${r.m.provider}/${r.m.id}` === activeModel : !activeModel);
@@ -649,12 +652,12 @@ export class ModelPicker {
     return row.h(ROW_H)
       .child(r.m?.icon ? modelIcon(r.m.icon, r.agent, 16) : providerIcon(r.agent, 16))
       .child(h_flex().flex_1().min_w(0).gap(8).items_center()
-        .child(div().min_w(0).truncate().text_size(14).line_height(1.375).text_color(t.foreground).child(r.name))
-        .when(Boolean(r.m?.isNew || r.m?.unavailableReason), e => e.child(div().flex_none().px(5).py(1).rounded(4).font_semibold().text_size(10)
+        .child(div().min_w(0).truncate().text_size(uiSize(this, 14)).line_height(1.375).text_color(t.foreground).child(r.name))
+        .when(Boolean(r.m?.isNew || r.m?.unavailableReason), e => e.child(div().flex_none().px(5).py(1).rounded(4).font_semibold().text_size(uiSize(this, 10))
           .when(Boolean(r.m?.unavailableReason), b => b.border_1().border_color(t.border))
           .text_color(r.m?.unavailableReason ? t.muted : t.accent).child(r.m?.unavailableReason ? "Unavailable" : "NEW")))
         .when(selected, (e) => e.child(icon("check", 14).text_color(t.foreground)))
-        .when(Boolean(r.sub), (e) => e.child(div().min_w(0).truncate().text_size(12).text_color(alpha(t.muted, 0.7)).child(r.sub))))
+        .when(Boolean(r.sub), (e) => e.child(div().min_w(0).truncate().text_size(uiSize(this, 12)).text_color(alpha(t.muted, 0.7)).child(r.sub))))
       .child(h_flex().flex_none().gap(6).items_center()
         .when(r.type === "model", (e) => e.child(div().id(`fav-${i}`).size(24).flex().items_center().justify_center().rounded(6).cursor_pointer()
           .hover((s) => s.bg(t.hover))
@@ -662,7 +665,7 @@ export class ModelPicker {
           .on_click((_e, cx) => { cx.stop_propagation(); this.toggleFavorite(i, cx); })
           .child(icon(r.fav ? "star-filled" : "star", 12).text_color(r.fav ? t.blocked : t.muted).opacity(starShown ? 1 : 0))))
         .when(Boolean(jump), (e) => e.child(div().h(20).min_w(20).px(4).rounded(4).flex().items_center().justify_center()
-          .bg(alpha(t.foreground, 0.07)).text_size(12).font_medium().text_color(t.muted).child(jump))));
+          .bg(alpha(t.foreground, 0.07)).text_size(uiSize(this, 12)).font_medium().text_color(t.muted).child(jump))));
   }
 
   railView(t) {
@@ -694,28 +697,28 @@ export class ModelPicker {
     const context = sel?.m.contextWindow ?? this.src.contextWindow?.();
     const levels = e?.levels?.length ? e.levels : [];
     const header = div().flex_none().px(12).pt(10).child(
-      h_flex().h(33).pb(6).gap(8).items_center().border_b_1().border_color(rule).text_size(14)
+      h_flex().h(33).pb(6).gap(8).items_center().border_b_1().border_color(rule).text_size(uiSize(this, 14))
         .child(div().text_color(t.muted).child("Effort"))
-        .child(div().ml_auto().min_w(0).truncate().text_size(12).text_color(t.muted).child(e?.modelLabel ?? this.src.modelLabel() ?? "")));
+        .child(div().ml_auto().min_w(0).truncate().text_size(uiSize(this, 12)).text_color(t.muted).child(e?.modelLabel ?? this.src.modelLabel() ?? "")));
     const rows = levels.length
       ? levels.map((l, i) => {
         const selected = l === e.current;
         const focused = this.area === "effort" && this.effortSel === i;
-        let row = h_flex().id(`effort-${i}`).h(32).w_full().flex_none().px(8).gap(8).items_center().rounded(4).cursor_pointer().text_size(14).text_color(t.foreground)
+        let row = h_flex().id(`effort-${i}`).h(32).w_full().flex_none().px(8).gap(8).items_center().rounded(4).cursor_pointer().text_size(uiSize(this, 14)).text_color(t.foreground)
           .hover((s) => s.bg(alpha(t.foreground, 0.09))).on_click((_e, cx) => { cx.stop_propagation(); this.area = "effort"; this.pickEffort(i, cx); })
           .child(div().flex_1().min_w(0).truncate().child(levelLabel(l)))
           .when(selected, (x) => x.child(icon("check", 14).text_color(t.foreground)));
-        if (sel?.m.defaultEffort === l) row = row.child(div().text_size(11).text_color(t.muted).child("Default"));
+        if (sel?.m.defaultEffort === l) row = row.child(div().text_size(uiSize(this, 11)).text_color(t.muted).child("Default"));
         if (sel?.m.effortDescriptions?.[l]) row = row.tooltip(sel.m.effortDescriptions[l]);
         if (sel?.m.unavailableReason) row = row.opacity(0.64).cursor_default();
         if (focused) row = row.bg(alpha(t.foreground, 0.09));
         return row;
       })
-      : [h_flex().h(32).px(8).items_center().text_size(14).text_color(t.muted).child("No effort levels")];
+      : [h_flex().h(32).px(8).items_center().text_size(uiSize(this, 14)).text_color(t.muted).child("No effort levels")];
     let col = v_flex().id("model-picker-effort").flex_none().bg(muted40).border_color(rule)
       .child(header)
       .child(v_flex().id("effort-options").flex_1().min_h(0).px(8).pt(10).pb(6).gap(2).overflow_y_scroll().children(rows)
-        .when(Boolean(context), el => el.child(div().px(8).py(4).text_size(12).text_color(t.muted).child("Context · " + context.toLocaleString() + " tokens"))));
+        .when(Boolean(context), el => el.child(div().px(8).py(4).text_size(uiSize(this, 12)).text_color(t.muted).child("Context · " + context.toLocaleString() + " tokens"))));
     col = stacked ? col.w_full().h(effortH).border_t_1() : col.w(EFFORT_W).h(effortH).border_l_1();
     return col;
   }
@@ -727,7 +730,7 @@ export class ModelPicker {
     if (m?.modes?.length) {
       this.reserveFooter = true;
       const cur = m.modes.find((x) => x.id === m.current) ?? null;
-      let trigger = h_flex().id("model-picker-modes").ml_auto().h(28).px(8).gap(6).items_center().rounded(6).cursor_pointer().text_size(12)
+      let trigger = h_flex().id("model-picker-modes").ml_auto().h(28).px(8).gap(6).items_center().rounded(6).cursor_pointer().text_size(uiSize(this, 12))
         .text_color(this.modesOpen ? t.foreground : t.muted).hover((s) => s.bg(alpha(t.foreground, 0.09)).text_color(t.foreground))
         .on_click((_e, cx) => { cx.stop_propagation(); this.openModes(!this.modesOpen); this.notify(cx); })
         .child(icon("shield", 14)).child(cur?.label ?? "Permissions").child(icon("chevron-up", 12));
@@ -736,16 +739,16 @@ export class ModelPicker {
     }
     if (!this.reserveFooter) return null;
     return h_flex().items_center().gap(8).px(12).py(8).border_t_1().border_color(rule).bg(muted40)
-      .child(h_flex().ml_auto().h(28).px(8).gap(6).items_center().text_size(12).text_color(t.dim).opacity(0.5)
+      .child(h_flex().ml_auto().h(28).px(8).gap(6).items_center().text_size(uiSize(this, 12)).text_color(t.dim).opacity(0.5)
         .child(icon("shield", 14)).child("Permissions"));
   }
 
   // The permissions menu, over the effort column above the footer (side top, align end).
   modesMenu(t) {
     const m = this.src.modes();
-    return v_flex().id("model-picker-modes-menu").absolute().right(12).bottom(48).w(224).p(4).gap(2).rounded(8).border_1().border_color(t.border).bg(glass(t, t.popover, true)).shadow_lg()
+    return v_flex().id("model-picker-modes-menu").absolute().right(12).bottom(48).w(224).p(4).gap(2).rounded(8).border_1().border_color(glassBorder(t)).bg(glass(t, t.popover, true)).shadow_lg()
       .on_mouse_down_out((_e, cx) => { if (this.modesOpen) { this.openModes(false); this.notify(cx); } })
-      .children((m?.modes ?? []).map((x, i) => h_flex().id(`mode-${i}`).h(32).px(8).gap(8).items_center().rounded(4).cursor_pointer().text_size(14).text_color(t.foreground)
+      .children((m?.modes ?? []).map((x, i) => h_flex().id(`mode-${i}`).h(32).px(8).gap(8).items_center().rounded(4).cursor_pointer().text_size(uiSize(this, 14)).text_color(t.foreground)
         .hover((s) => s.bg(alpha(t.foreground, 0.09)))
         .when(this.area === "modes" && this.modeSel === i, (e) => e.bg(alpha(t.foreground, 0.09)))
         .on_click((_e, cx) => { cx.stop_propagation(); this.openModes(false); this.src.setMode(x.id, cx); this.notify(cx); })

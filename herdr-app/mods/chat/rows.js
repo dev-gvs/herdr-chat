@@ -212,9 +212,13 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
     run = null;
     if (!done || (!r.assistants.length && !r.stopped && !r.cut && !r.continued)) return;
     const foot = footerOf(r.assistants);
-    // A stopped run's replies don't cover the step it was stopped in: its time runs from the message to its last step's end.
-    const span = (r.stopped || r.cut || r.continued) && r.end > r.start ? r.end - r.start : null;
-    const ms = span != null ? Math.max(span, foot?.ms ?? 0) : foot?.ms ?? null;
+    const answer = r.assistants.at(-1);
+    const end = r.cut || r.stopped ? r.end : answer?.completedAt ?? r.end;
+    const span = end > r.start ? end - r.start : null;
+    // A provider can include time before a steer in the next assistant step.
+    const measured = r.cut || r.continued || answer?.completedAt != null;
+    const ms = r.durationMs ?? (span == null ? foot?.ms ?? null : measured ? span : Math.max(span, foot?.ms ?? 0));
+    if (foot) foot.ms = ms;
     if (visibility === "zen") {
       for (const i of commentaryRows(rows, r.from)) rows.splice(i, 1);
     } else if (visibility === "showAll") {
@@ -242,12 +246,11 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
     if (r.stopped) {
       const closed = rows.slice(r.from, tailIdx).some((row) => row.kind === "fold" && !row.open);
       if (!closed) { rows.splice(tailIdx, 0, { id: `interrupt-${r.user}`, kind: "interrupt" }); tailIdx++; }
-      if (foot && ms != null) foot.ms = ms;
     }
     if (!foot) return;
     const last = rows[tailIdx - 1];
     if (last?.kind === "item" && last.item.kind === "assistant") last.footer = foot;
-    else rows.splice(tailIdx, 0, { id: `f-${r.assistants[r.assistants.length - 1].id}`, kind: "footer", footer: foot });
+    else rows.splice(tailIdx, 0, { id: `f-${r.assistants[r.assistants.length - 1].id}`, kind: "footer", answer, footer: foot });
   };
   for (const it of items) {
     if (it.kind === "gap") {
@@ -268,7 +271,7 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
       flush();
       if (it.steer && run) {
         run.cut = true;
-        run.end = Math.max(run.end ?? 0, it.ts);
+        run.end = it.ts;
       }
       endRun(true, false);
       if (!it.steer || !turn) {
@@ -276,11 +279,15 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
         turn = { id, kind: "fold", whole: true, open: isOpen(id), folds: [], ms: 0 };
         turns.push(turn);
       }
-      run = { continued: it.steer, assistants: [], from: rows.length, stopped: it.stopped, user: it.id, start: it.ts, end: it.ts + (it.durationMs ?? 0) };
+      run = { continued: it.steer, assistants: [], from: rows.length, stopped: it.stopped, user: it.id, durationMs: it.durationMs, start: it.ts, end: it.ts + (it.durationMs ?? 0) };
     }
+    if (it.parent) continue;
     if (run && it.kind === "tool" && !it.shell) (run.tools ??= []).push(it);
-    if (run && !it.shell && typeof it.ts === "number") run.end = Math.max(run.end ?? it.ts, it.ts + (it.kind === "tool" || it.kind === "thinking" ? it.durationMs ?? 0 : 0));
-    if (it.parent) continue; // nested under its agent card
+    if (run && !it.shell && typeof it.ts === "number" && (WORK.has(it.kind) || it.kind === "assistant")) {
+      const end = it.completedAt ?? it.ts + (WORK.has(it.kind) ? it.durationMs ?? 0 : 0);
+      run.end = Math.max(run.end ?? it.ts, end);
+    }
+
     // An extension's notify that repeats an earlier one word for word (a startup
     // warning again after a resume): the first one says it.
     if (it.kind === "notice" && it.source === "notify") {

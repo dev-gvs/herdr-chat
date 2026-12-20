@@ -1,3 +1,4 @@
+import { uiSize } from "./appearance.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Popover } from "gpui-base";
 import * as herdr from "herdr";
@@ -36,13 +37,13 @@ export function retryButton(ch, i, t, retry) {
     .child(icon("rotate", 13));
 }
 
-export function composerFileRows(chips, t, { open, remove, retry }) {
-  return v_flex().px(12).mb(12).gap(4).children(chips.map(({ chip, i }) => h_flex().id(`file-chip-${i}`).min_w(0).py(4).gap(8).items_center().text_size(14)
+export function composerFileRows(chips, t, { open, remove, retry, appearance }) {
+  return v_flex().px(12).mb(12).gap(4).children(chips.map(({ chip, i }) => h_flex().id(`file-chip-${i}`).min_w(0).py(4).gap(8).items_center().text_size(uiSize({ appearance }, 14))
     .child(fileIcon(t, 14, chip.path))
     .child(div().id(`file-chip-open-${i}`).min_w(0).flex_1().truncate().text_color(t.foreground).cursor_pointer()
       .hover((s) => s.underline()).on_click((_e, cx) => open(chip.path, cx)).child(chip.label))
     .when(Boolean(chip.error), e => e.child(retryButton(chip, i, t, retry)))
-    .child(div().flex_none().text_size(12).text_color(chip.error ? t.ansi1 : t.muted).child(chip.error ? "Failed" : chip.pending ? "Preparing" : chip.bytes != null ? formatSize(chip.bytes) : extension(chip.label)))
+    .child(div().flex_none().text_size(uiSize({ appearance }, 12)).text_color(chip.error ? t.ansi1 : t.muted).child(chip.error ? "Failed" : chip.pending ? "Preparing" : chip.bytes != null ? formatSize(chip.bytes) : extension(chip.label)))
     .child(h_flex().id(`chip-x-${i}`).flex_none().w(22).h(22).items_center().justify_center().rounded(6).cursor_pointer().text_color(t.muted)
       .hover((s) => s.text_color(t.foreground).bg(t.hover)).tooltip(`Remove ${chip.label}`)
       .on_click((_e, cx) => { cx.stop_propagation(); remove(i, cx); }).child(icon("x", 11)))));

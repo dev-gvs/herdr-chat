@@ -49,11 +49,17 @@ export function pasteMarkdown(plain, html) {
   if (!html || html.length > 2_000_000 || /<(?:script|style|table|iframe|object|svg)\b|\shidden\b|display\s*:\s*none|visibility\s*:\s*hidden/i.test(html)) return plain;
   if (!/<(?:strong|b|em|i|del|s|strike|code|pre|blockquote|hr|ol|ul|h[1-6])\b/i.test(html)) return pasteLinks(plain, html);
   const stack = [], lists = [];
+  if (/`{64}/.test(html)) return plain;
+  const fence = "`".repeat(Math.max(3, 1 + (html.match(/`+/g) ?? []).reduce((n, x) => Math.max(n, x.length), 0)));
+  const indent = () => "    ".repeat(Math.max(0, lists.length - 1));
   const marks = { strong: "**", b: "**", i: "*", em: "*", s: "~~", del: "~~", strike: "~~", code: "`" };
   let out = "", visible = "", pre = false, quote = 0;
   const line = () => { if (out && !out.endsWith("\n")) out += "\n"; };
   const append = text => {
-    if ((!out || out.endsWith("\n")) && quote) out += "> ".repeat(quote);
+    if (!out || out.endsWith("\n")) {
+      if (quote) out += "> ".repeat(quote);
+      if (lists.at(-1)?.active) out += indent() + " ".repeat(lists.at(-1).width);
+    }
     out += text;
   };
   for (const [part] of html.matchAll(/<!--[\s\S]*?-->|<[^>]*>|[^<]+|</g)) {
@@ -61,7 +67,9 @@ export function pasteMarkdown(plain, html) {
       const text = decode(part);
       visible += text;
       if (!pre && !text.trim() && (!out || out.endsWith("\n"))) continue;
-      append(pre ? text : text.replace(/\s+/g, " "));
+      if (pre) {
+        for (const chunk of text.split(/(?<=\n)/)) append(chunk);
+      } else append(text.replace(/\s+/g, " "));
       continue;
     }
     const tag = /^<(\/?)([a-z0-9]+)\b/i.exec(part);
@@ -74,31 +82,44 @@ export function pasteMarkdown(plain, html) {
     if (close) {
       const frame = stack.pop();
       if (frame?.k !== k) return plain;
-      if (frame.end) out += frame.end;
-      else line();
-      if (k === "pre") { pre = false; line(); append("```\n"); }
+      if (frame.end) {
+        const spaces = out.match(/[ \t]+$/)?.[0] ?? "";
+        out = out.slice(0, out.length - spaces.length) + frame.end + spaces;
+      }
+      else if (frame.end !== null) line();
+      if (k === "pre") { pre = false; line(); append(fence + "\n"); }
+      if (k === "li") lists.at(-1).active = false;
       if (k === "blockquote") quote--;
       if (k === "ul" || k === "ol") lists.pop();
       continue;
     }
     if (stack.length > 64) return plain;
     let end = marks[k] || "";
-    if (end) append(end);
-    else if (k === "a") {
+    if (end) {
+      if (stack.some(f => f.end === end)) end = null;
+      else append(end);
+    } else if (k === "a") {
       const url = decode(/\shref\s*=\s*["']([^"']+)["']/i.exec(part)?.[1] || "");
       if (!/^(https?:\/\/|mailto:)/i.test(url) || /[\s<>\\\x00-\x1f]/.test(url)) return plain;
       append("[");
       end = "](" + url.replace(/[()]/g, "\\$&") + ")";
     } else {
       if (!(k === "p" && stack.at(-1)?.k === "li" && /[-.] $/.test(out))) line();
+      if (k === "p" && stack.at(-1)?.paragraph) out += "\n";
+      if (k === "p" && stack.at(-1)) stack.at(-1).paragraph = true;
       if (k === "blockquote") quote++;
       if (k === "ol" || k === "ul") lists.push({ ordered: k === "ol", n: Number(/\bstart=["']?(\d+)/i.exec(part)?.[1] || 1) });
       if (k === "li") {
         const list = lists.at(-1);
         if (!list) return plain;
-        append("    ".repeat(lists.length - 1) + (list.ordered ? list.n++ + ". " : "- "));
+        const value = /\svalue=["']?(\d{1,9})\b/i.exec(part);
+        if (value) list.n = Number(value[1]);
+        const marker = list.ordered ? list.n++ + ". " : "- ";
+        append(indent() + marker);
+        list.active = true;
+        list.width = marker.length;
       }
-      if (k === "pre") { pre = true; append("```\n"); }
+      if (k === "pre") { pre = true; append(fence + "\n"); }
       if (/^h\d$/.test(k)) append("#".repeat(+k[1]) + " ");
     }
     stack.push({ k, end });

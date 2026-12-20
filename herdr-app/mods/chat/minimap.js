@@ -1,3 +1,4 @@
+import { uiSize } from "./appearance.js";
 // The timeline minimap (T3 Code's TimelineMinimap): a strip per turn in the gutter left of the answers. The
 // pointer over it previews the turn under it, a click goes there, and the arrows above and below it go to the
 // turn before and after the one being read.
@@ -11,7 +12,7 @@
 import { clampLines } from "./textstyle.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
-import { alpha, glass, icon, unwrapHc } from "./util.js";
+import { glassBorder, alpha, glass, icon, unwrapHc } from "./util.js";
 import { plainLine } from "./plaintext.js";
 import { parseSent, partText } from "./quote.js";
 
@@ -164,6 +165,16 @@ export class Minimap {
     return i >= 0 && i < this.list.length ? i : null;
   }
 
+  release(cx) {
+    if (!this.passThrough && !this.pressed) return;
+    this.pressed = false;
+    if (this.passThrough) {
+      this.hovered = this.passThrough = false;
+      this.active = null;
+    }
+    cx.notify();
+  }
+
   pointerAt(e) {
     if (!e?.bounds?.height) return null;
     const pad = (e.bounds.height * 4) / Math.max(1, this.geo.height + 8); // the hit area's 4 px above and below
@@ -216,7 +227,7 @@ export class Minimap {
       })
       .on_mouse_up("left", () => { this.pressed = false; })
       .on_mouse_move((e, cx) => {
-        if (e.pressed_button && !this.pressed) { this.passThrough = true; cx.notify(); return; }
+        if (e.pressed_button && !this.pressed && !this.passThrough) { this.passThrough = true; cx.notify(); return; }
         const i = this.pointerAt(e);
         if (i != null && i !== this.active) { this.active = i; if (this.pressed) this.v.timeline.reveal(this.list[i].id, 0, TARGET); cx.notify(); }
       })
@@ -248,17 +259,17 @@ export class Minimap {
       const y = NAV + 6 + topPct(active, n) * height;
       const user = userLine(turn.item.text ?? "") || "User message";
       const answer = turn.answer ? clampLines(TextView.markdown(`map-${turn.id}`, turn.answer), 3, () => answerLines(turn.answer)) : null;
-      return div().absolute().left(HIT_LEFT).top(clamp(y - 100, NAV + 6 - top - header, Math.max(NAV + 6 - top - header, viewH - header - top + NAV + 6 - 200))).h(Math.min(200, viewH)).w(Math.min(CARD_W, Math.max(96, (this.v.width || 400) - hit.left - HIT_LEFT - 12))).flex().flex_col().justify_center()
-        .child(v_flex().p(12).rounded(12).border_1().border_color(alpha(t.border, 0.7)).bg(glass(t, t.popover, true)).shadow_lg()
-          .child(div().text_size(14).line_height("20px").font_medium().text_color(t.foreground).truncate().child(user))
-          .when(Boolean(answer), (e) => e.child(div().mt(4).text_size(14).line_height("20px").text_color(t.muted).child(answer))));
+      return div().absolute().left(HIT_LEFT).top(clamp(y - 100, NAV + 6 - top - header, Math.max(NAV + 6 - top - header, viewH - header - top + NAV + 6 - 200))).h(Math.min(200, viewH)).overflow_hidden().w(Math.min(CARD_W, Math.max(96, (this.v.width || 400) - hit.left - HIT_LEFT - 12))).flex().flex_col().justify_center()
+        .child(v_flex().p(12).rounded(12).border_1().border_color(glassBorder(t)).bg(glass(t, t.popover, true)).shadow_lg()
+          .child(div().text_size(uiSize(this.v, 14)).line_height("20px").font_medium().text_color(t.foreground).truncate().child(user))
+          .when(Boolean(answer), (e) => e.child(div().mt(4).text_size(uiSize(this.v, 14)).line_height("20px").text_color(t.muted).child(answer))));
     })() : null;
 
     return div().id("minimap").absolute().left(hit.left).top(top - NAV - 6).w(Math.max(hit.width, 8)).h(height + 2 * (NAV + 6))
       .on_hover((on, cx) => {
         if (on === this.hovered) return;
         this.hovered = on;
-        if (!on) this.pressed = false;
+        if (!on && !this.pressed) this.active = null;
         cx.notify();
       })
       .child(rail)

@@ -1,3 +1,4 @@
+import { uiSize } from "./appearance.js";
 // Sub-agent approvals in the parent chat: a sub-agent chat (a host started with
 // `hc run … pi-chat`, whose parent is this chat's host) that waits on a
 // permission shows it above this chat's composer, with its answer buttons. The
@@ -12,7 +13,7 @@ import { v_flex, h_flex, Popup } from "gpui-base";
 import { terminals, openOverlay } from "herdr";
 import { Connection, runsHost } from "./connection.js";
 import { Store } from "./store.js";
-import { alpha, message, icon } from "./util.js";
+import { glassBorder, alpha, glass, message, icon } from "./util.js";
 
 const isChild = (t, parent) => t.parent === parent && t.state === "live" && Boolean(t.labels?.["herdr-chat.chat"]) && runsHost(t);
 
@@ -20,7 +21,7 @@ const isChild = (t, parent) => t.parent === parent && t.state === "live" && Bool
 // else the agent's message (a plan to approve).
 function detailOf(d) {
   const x = d.tool?.detail;
-  if (x?.type === "bash" && x.command) return { text: x.command, usedMessage: false };
+  if (x?.type === "bash" && x.command) return { text: [x.command, x.cwd].filter(Boolean).join("\n"), usedMessage: false };
   if (x?.path) return { text: [x.path, x.diff].filter(Boolean).join("\n"), usedMessage: false };
   if (x?.server || x?.app) return { text: [x.app, x.server, d.tool.title].filter(Boolean).join(" · "), usedMessage: false };
   if (d.tool?.title) return { text: d.tool.title, usedMessage: false };
@@ -147,7 +148,7 @@ export class ChildApprovals {
     const items = list.map((k) => {
       const question = k.dialog().method === "questions";
       const open = () => openOverlay({ mod: "chat", kind: "dialog", width: 0.8, height: 0.8, props: { chat: k.chat, peek: k.address } });
-      const line = hideAttention ? null : h_flex().px(4).gap(6).items_center().text_size(12).min_h(24).bg(t.background).text_color(t.muted)
+      const line = hideAttention ? null : h_flex().px(4).gap(6).items_center().text_size(uiSize(c, 12)).min_h(24).bg(t.background).text_color(t.muted)
         .child(icon(question ? "message" : "shield", 14).text_color(t.accent))
         .child(div().flex_none().child(question ? "Subagent needs input" : "Approval needed from"))
         .child(div().flex_1().min_w(0).truncate().text_color(alpha(t.muted, 0.72)).cursor_pointer()
@@ -175,29 +176,30 @@ export class ChildApprovals {
     const disconnected = k.conn.status !== "connected" || ["error", "exited"].includes(k.store.state.phase);
     const canRespond = !disconnected && !k.responding;
     const id = (s) => `child-${k.address}-${s}`;
-    const button = (ch) => h_flex().items_center().gap(4).id(id(`choice-${ch.id}`)).flex_none().text_size(12).font_medium()
-      .text_color(ch.kind === "allow" ? t.foreground : t.muted)
-      .when(canRespond, (e) => e.cursor_pointer().hover((s) => s.underline().text_color(t.foreground))
+    const button = (ch) => h_flex().items_center().gap(4).id(id(`choice-${ch.id}`)).flex_none().text_size(uiSize(c, 12)).font_medium()
+      .rounded(6).px(10).py(5).bg(ch.kind === "allow" ? t.solid : t.raised)
+      .text_color(ch.kind === "allow" ? t.solid_foreground : t.foreground)
+      .when(canRespond, (e) => e.cursor_pointer().hover((s) => s.underline())
         .on_click((_e, cx) => this.respond(k.address, ch.id, cx)))
       .when(!canRespond, (e) => e.opacity(0.64))
       .when(Boolean(ch.warning || ch.description), (e) => e.tooltip(ch.warning || ch.description))
       .child(ch.label).when(Boolean(ch.warning), e => e.child(icon("alert", 12).text_color(t.blocked)));
-    const trigger = div().id(id("more")).flex_none().text_size(12).font_medium().text_color(t.muted)
-      .when(canRespond, (e) => e.cursor_pointer().hover((s) => s.underline().text_color(t.foreground))
+    const trigger = div().id(id("more")).flex_none().text_size(uiSize(c, 12)).font_medium().text_color(t.muted)
+      .when(canRespond, (e) => e.cursor_pointer().hover((s) => s.underline())
         .on_click((_e, cx) => this.control(`${k.address}:more`, cx)))
       .when(!canRespond, (e) => e.opacity(0.64))
       .child("More");
-    const menu = v_flex().id(id("more-menu")).p(4).min_w(160).rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_md()
+    const menu = v_flex().id(id("more-menu")).p(4).min_w(160).rounded(10).border_1().border_color(glassBorder(t)).bg(glass(t, t.popover, true)).shadow_md()
       .on_mouse_down_out((_e, cx) => { k.moreOpen = false; this.o.onChange(cx); })
-      .children(more.map((ch) => h_flex().id(id(`more-${ch.id}`)).px(8).py(5).rounded(6).text_size(12.5).text_color(t.foreground)
+      .children(more.map((ch) => h_flex().id(id(`more-${ch.id}`)).px(8).py(5).rounded(6).text_size(uiSize(c, 12.5)).text_color(t.foreground)
         .cursor_pointer().hover((s) => s.bg(t.hover)).when(Boolean(ch.warning || ch.description), (e) => e.tooltip(ch.warning || ch.description))
         .on_click((_e, cx) => this.respond(k.address, ch.id, cx)).child(ch.label).when(Boolean(ch.warning), e => e.child(icon("alert", 12).text_color(t.blocked)))));
-    return v_flex().id(id("card")).p(12).rounded(8).border_1().border_color(t.border).bg(t.background).text_size(12)
+    return v_flex().id(id("card")).p(12).rounded(8).border_1().border_color(t.border).bg(t.background).text_size(uiSize(c, 12))
       .child(div().mb(8).font_medium().text_color(t.foreground).child(`Approval needed from ${k.title}`))
       .child(div().id(id("detail")).max_h(160).overflow_y_scroll().font_family(c.mono).text_color(t.foreground).child(detail.text))
       .when(disconnected, e => e.child(div().mt(8).text_color(t.blocked)
         .child("Provider disconnected. Open the child chat and interrupt or restart it to respond.")))
-      .when(Boolean(allow?.warning), e => e.child(div().mt(4).text_color(t.blocked).child(allow.warning)))
+      .children([...new Set(primary.map(x => x.warning).filter(Boolean))].map(w => div().mt(4).text_color(t.blocked).child(w)))
       .when(Boolean(reason), (e) => e.child(div().mt(8).text_color(t.muted).child(reason)))
       .child(h_flex().mt(8).gap(8).flex_wrap().items_center()
         .children(primary.map(button))

@@ -12,6 +12,7 @@
 import { program, artwork } from "./workicons.js";
 import { font, uiSize } from "./appearance.js";
 import { clampLines, userWhitespace } from "./textstyle.js";
+import * as kit from "gpui-kit";
 import { div, image } from "gpui-kit";
 import { appHome } from "herdr";
 import { v_flex, h_flex, TextView } from "gpui-base";
@@ -50,6 +51,15 @@ export function row(r, c) {
 }
 
 function rowBody(r, c) {
+  if (r.kind === "failedDelivery") {
+    const f = r.failed;
+    return v_flex().items_end().gap(4)
+      .child(div().max_w(c.colW * .8).rounded(14).px(12).py(10).bg(c.t.raised).text_size(uiSize(c, 14)).child(f.text))
+      .child(h_flex().id(f.id).gap(5).items_center().rounded(99).px(8).py(3).bg(alpha(c.t.ansi1, .1))
+        .text_color(c.t.ansi1).text_size(uiSize(c, 12)).tooltip(f.error).child(icon("alert", 12))
+        .child(f.steer ? "Steer failed" : "Not sent")
+        .when(!f.historical, el => el.child(div().id("dismiss-" + f.id).cursor_pointer().tooltip("Dismiss").on_click((_, cx) => c.dismissFailure(cx)).child(icon("x", 12)))));
+  }
   if (r.kind === "gap" && c.gapStatus?.get(r.id) === "loading") return v_flex().id(r.id).gap(6).py(8)
     .children([80, 60, 70].map(w => div().h(12).w(w + "%").bg(c.t.hover).rounded(5)));
   if (r.kind === "gap") return div().id(r.id).py(8).text_center().text_color(c.t.accent).cursor_pointer()
@@ -67,7 +77,7 @@ function rowBody(r, c) {
         .on_click((_e, cx) => c.openSource(r.source ?? r.target, cx)))
       .child(icon(glyph, 14)).child(label);
   }
-  if (r.kind === "footer") return actions(null, r.footer, c);
+  if (r.kind === "footer") return actions(r.answer, r.footer, c, { pinned: true });
   if (r.kind === "activity") return activity(c);
   if (r.kind === "fold") return fold(r, c);
   if (r.kind === "working") return workingRow(r, c);
@@ -111,8 +121,6 @@ function images(paths, sizes, owner, c) {
   }));
 }
 
-// Under a message: when it was, copy, and (user) edit and resend. Fades in
-// on hover; the run's footer, when given, stays.
 const copyErrors = new WeakMap();
 
 function messageCopy(it, c, text, link = false) {
@@ -145,45 +153,38 @@ function messageCopy(it, c, text, link = false) {
       .bg(t.surface).text_color(t.ansi1).text_size(uiSize(c, 12)).child("Failed to copy")));
 }
 
-function actions(it, footer, c, { align = "start", text, float = false } = {}) {
+function actions(it, footer, c, { align = "start", text, float = false, pinned = false } = {}) {
   const t = c.t;
-  const on = it && c.hover === it.id;
+  const on = it && (pinned || c.hover === it.id || c.messageFocus?.get(it.id)?.is_focused());
   const btn = (id, ic, tip, fn) => h_flex().id(id).h(22).w(24).items_center().justify_center().rounded(6).cursor_pointer()
     .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(fn).child(icon(ic, 12.5));
   const timestamp = it && tabular(div()).id(`ts-${it.id}`).px(4).text_size(uiSize(c, 12)).text_color(t.dim)
-    .tooltip(formatChatTimestampTooltip(it.ts)).child(formatDayAwareTimestamp(it.ts, c.now));
-  const acts = it ? h_flex().gap(it.kind === "assistant" ? 8 : 2).items_center()
+    .tooltip([formatChatTimestampTooltip(it.ts, c.clock ?? c.appearance?.clock),
+      footer?.model && c.modelName?.(footer.model), footer?.ms && duration(footer.ms),
+      footer?.output && `${count(footer.input)} in · ${count(footer.output)} out`,
+      footer?.cache && `${count(footer.cache)} cached`,
+      footer?.cost != null && c.showCost !== false && money(footer.cost)].filter(Boolean).join("\n")).child(formatDayAwareTimestamp(it.ts, c.now, c.clock ?? c.appearance?.clock));
+  const acts = it ? h_flex().id("actions-" + it.id).gap(it.kind === "assistant" ? 8 : 2).items_center()
     .when(float, e => e.max_w(c.colW * 0.2 - 8).flex_wrap().justify_end())
     .opacity(on ? 1 : 0).transition("opacity", { duration: c.appearance?.motion === false ? 0 : 200, easing: "ease-out" })
     .when(it.kind !== "assistant", e => e.child(timestamp))
     .when(on && it.kind === "user" && it.checkpoint != null && Boolean(c.rewind), (e) => e.child(c.rewindBusy ? div().id(`rewind-${it.id}`).w(24).opacity(.5).tooltip("Wait for this turn to finish before editing from here").child(icon("pencil", 13))
       : btn(`rewind-${it.id}`, "pencil", "Edit from here", (_e, cx) => c.rewind(it, cx))))
-    .when(on, (e) => e.child(messageCopy(it, c, text ?? it.text ?? ""))
+    .when(on && (it.kind !== "assistant" || Boolean(it.text?.trim())), (e) => e.child(messageCopy(it, c, text ?? it.text ?? ""))
       .when(it.kind === "user" && Boolean(c.promptLink), (x) => x.child(messageCopy(it, c, null, true)))
-      .when(it.kind === "user", (x) => x.child(btn(`edit-${it.id}`, "corner-up-right", "Edit and resend", (_e, cx) => c.editResend(it, cx))))
+      .when(it.kind === "user" && (it.checkpoint == null || !c.rewind), (x) => x.child(btn(`edit-${it.id}`, "corner-up-right", "Edit and resend", (_e, cx) => c.editResend(it, cx))))
       .when(it.kind === "assistant" && Boolean(c.reply) && Boolean(it.text?.trim()), (x) => x.children(answerActions(it, c, btn))))
     .when(it.kind === "assistant", e => e.child(timestamp))
     : null;
-  let foot = null;
-  if (footer) {
-    const parts = [];
-    if (footer.model) parts.push(c.modelName(footer.model));
-    if (footer.ms) parts.push(duration(footer.ms));
-    if (footer.output) parts.push(`${count(footer.output)} tok`);
-    if (footer.cost != null && c.showCost !== false) parts.push(money(footer.cost));
-    const tip = [`in ${count(footer.input)} · out ${count(footer.output)}`, footer.cache ? `cache ${count(footer.cache)}` : null]
-      .filter(Boolean).join(" · ");
-    foot = tabular(div()).id(`foot-${it?.id ?? "run"}`).text_size(uiSize(c, 11)).text_color(t.dim).tooltip(tip).child(parts.join(" · "));
-  }
   return h_flex().when(!float, e => e.h(SPACE.slot)).gap(8).items_center().when(align === "end", (e) => e.justify_end())
-    .children(foot ? [foot] : []).children(acts ? [acts] : []);
+    .children(acts ? [acts] : []);
 }
 
 // An answer's Reply, and Quote selection while the clipboard holds a passage of it: on a Herdr whose TextView
 // doesn't report its selection (selection.js has the toolbar where it does).
 function answerActions(it, c, btn) {
   const out = [btn(`reply-${it.id}`, "reply", "Reply to this response", (_e, cx) => c.reply(it, cx))];
-  if (c.forkAnswer && !it.streaming && !it.parent) out.push(btn(`fork-${it.id}`, "git-branch", "Fork from this response", (_e, cx) => c.forkAnswer(it, cx)));
+  if (c.forkAnswer && !it.streaming && !it.parent) out.unshift(btn(`fork-${it.id}`, "git-branch", "Fork from this response", (_e, cx) => c.forkAnswer(it, cx)));
   const cite = c.quotable?.(it);
   if (!cite) return out;
   const t = c.t;
@@ -197,6 +198,9 @@ function answerActions(it, c, btn) {
 }
 
 function hoverable(el, it, c) {
+  c.messageOrder?.push(it.id);
+  const handle = c.messageFocus?.get(it.id);
+  if (handle) el = el.track_focus(handle).tab_stop(true);
   return el.id(`msg-${it.id}`).on_hover((h, cx) => c.setHover(it.id, h, cx));
 }
 
@@ -259,11 +263,10 @@ function user(it, c, row = { groupedWithPrevious: false, groupedWithNext: false 
   const text = env.from ? env.text : sent.parts.map((p) => (typeof p === "string" ? p : "")).join("");
   if (from) return report(it, from, text, c); // an `hc send` report (external, or queued first)
   const tags = [];
-  if (from) tags.push(h_flex().gap(4).items_center().child(icon("message", 11)).child(`from ${from}`));
-  else if (it.source === "external") tags.push(div().child("from outside"));
+  if (it.source === "external") tags.push(div().child("Sent externally"));
   else if (it.source === "extension") tags.push(div().child("from an extension"));
-  else if (it.steer && !row.sameSteer) tags.push(h_flex().id("steer-" + it.id).items_center().gap(4)
-    .tooltip("Delivered while the agent was working").child(icon("corner-up-right", 12)).child("Steer"));
+  if (it.steer && !row.sameSteer) tags.push(h_flex().id("steer-" + it.id).items_center().gap(4)
+    .tooltip(it.promoted ? "Promoted from the queue and delivered during the turn" : "Sent directly to the agent during the turn").child(icon("corner-up-right", 12)).child("Steer"));
   else if (!it.steer && it.source === "queued") tags.push(div().child("queued"));
   if (imageCount(it)) tags.push(h_flex().gap(4).items_center().child(icon("image", 11)).child(plural(it.images, "image")));
   const b = SPACE.bubble;
@@ -395,7 +398,7 @@ function report(it, from, text, c) {
 // the row sits inside the turn gap); else, on hover, over its last line's end.
 function assistant(it, c, footer, slot, changed, suppressEmptyResponse) {
   const t = c.t;
-  const over = !slot && !it.streaming && c.hover === it.id;
+  const over = !slot && !it.streaming && (c.hover === it.id || c.messageFocus?.get(it.id)?.is_focused());
   const stopped = it.interrupted || it.stopReason === "interrupted" || it.stopReason === "aborted";
   const empty = !it.text?.trim() && !it.streaming && !suppressEmptyResponse && !it.suppressEmptyResponse && !stopped && !it.error
     && !changed && !it.toolCalls?.length && !it.blocks?.length && (!it.stopReason || it.stopReason === "stop");
@@ -445,15 +448,25 @@ function workButton(el, id, c) {
   return el;
 }
 
+function chevron(id, open, c, size) {
+  const start = c.chevrons?.get(id);
+  if (!start || !kit.PathBuilder || !globalThis.window?.paint_path) return icon(open ? "chevron-down" : "chevron-right", size);
+  const progress = 1 - (1 - Math.min(1, (Date.now() - start) / 200)) ** 3;
+  const angle = (open ? progress : 1 - progress) * Math.PI / 2;
+  const point = (x, y) => [size * (.5 + x * Math.cos(angle) - y * Math.sin(angle)), size * (.5 + x * Math.sin(angle) + y * Math.cos(angle))];
+  const path = kit.PathBuilder.stroke(size / 12).add_polygon([point(-.125, .25), point(.125, 0), point(-.125, -.25)], false).build();
+  return globalThis.window.paint_path(path, c.t.dim).size(size);
+}
+
 function workTail(id, ts, c, open) {
   const active = c.hover === `w:${id}` || c.workFocus.get(id)?.is_focused();
   let tail = h_flex().flex_1().gap(6).items_center().justify_end();
   if (active && ts) {
-    const full = formatChatTimestampTooltip(ts);
-    const short = formatDayAwareTimestamp(ts, c.now);
+    const full = formatChatTimestampTooltip(ts, c.clock ?? c.appearance?.clock);
+    const short = formatDayAwareTimestamp(ts, c.now, c.clock ?? c.appearance?.clock);
     tail = tail.child(tabular(div()).id(`when-${id}`).flex_none().text_size(uiSize(c, 12)).text_color(c.t.dim).tooltip(full).child(short));
   }
-  if (open != null) tail = tail.child(icon(open ? "chevron-down" : "chevron-right", 12).text_color(c.t.dim).opacity(active || open ? 0.7 : 0));
+  if (open != null) tail = tail.child(chevron(id, open, c, 12).text_color(c.t.dim).opacity(active || open || c.chevrons?.has(id) ? 0.7 : 0));
   return tail;
 }
 
@@ -486,7 +499,7 @@ function fold(r, c) {
     .child(workButton(h_flex().id(r.id).h(WORK_H).px(4).gap(4).items_center().cursor_pointer().text_size(uiSize(c, 14)).text_color(t.muted)
       .hover((s) => s.text_color(t.foreground))
       .child(tabular(div()).flex_none().child(label))
-      .child(icon(r.open ? "chevron-down" : "chevron-right", 14).flex_none()), r.id, c)));
+      .child(chevron(r.id, r.open, c, 14).flex_none()), r.id, c)));
 }
 
 function workingRow(r, c) {
@@ -654,10 +667,18 @@ export function tool(it, c) {
   };
   const expandable = details || clipped || failed;
   const open = expandable && c.expanded.has(it.id);
-  const severe = failed && /rate limit|quota exceeded|unauthenticated|authentication required|account verification|usage limit/i.test(String(it.output || it.result || label));
+  const failure = failed ? String(it.output || it.result || label) : "";
+  const limited = /rate.limit|quota (?:exceeded|exhausted)|usage limit|too many requests|resource_exhausted/i.test(failure);
+  const auth = /unauthenticated|authentication (?:required|failed)|account verification|invalid api key|sign in again/i.test(failure);
+  const severe = failed && (auth || limited);
   const qaPreview = !open ? questionAnswerPreview(it) : null;
   const titleEl = isFileTool
-    ? h_flex().min_w(0).gap(4).items_center().text_color(severe ? t.ansi1 : t.muted)
+    ? h_flex().min_w(0).gap(4).items_center()
+      .when(!details && !!c.toolWidths, e => e.flex_1().relative().on_size_change(measure("room"))
+        .child(h_flex().absolute().left(0).top(0).gap(4).opacity(0).whitespace_nowrap().on_size_change(measure("natural"))
+          .child(VERB[d.type]).child(div().font_family(c.mono).child(fileShown))
+          .when(Boolean(fileRest), x => x.child(div().font_family(c.mono).text_size(uiSize(c, 12)).child(fileRest)))))
+      .text_color(severe ? t.ansi1 : t.muted)
       .child(div().flex_none().child(VERB[d.type]))
       .child(div().id(`tool-path-${it.id}`).min_w(0).truncate().cursor_pointer()
         .hover((s) => s.text_color(t.accent).text_decoration_1()).tooltip(`Open ${fileShown}`)
@@ -694,7 +715,7 @@ export function tool(it, c) {
   return v_flex()
     .child(head)
     .when(open && failed, el => el.child(h_flex().ml(30).gap(8).items_center().text_size(uiSize(c, 12))
-      .child(div().text_color(severe ? t.ansi1 : t.muted).child(severe ? "Check usage limits or account access" : "Tool failed"))
+      .child(div().text_color(severe ? t.ansi1 : t.muted).child(limited ? "Usage limit reached" : auth ? "Check account access" : "Tool failed"))
       .child(div().id("copy-failure-" + it.id).cursor_pointer().text_color(t.accent)
         .on_click((_, cx) => c.copy("failure-" + it.id, String(it.output || it.result || label), cx))
         .child(c.copied?.("failure-" + it.id) ? "Copied" : "Copy error"))
@@ -769,13 +790,14 @@ export function workflowRows(members, id, c) {
 
 function notice(it, c) {
   const t = c.t;
+  if (it.delivery) return rowBody({ kind: "failedDelivery", failed: { ...it.delivery, id: it.id, error: it.text, historical: true } }, c);
   if (it.taskResult) {
     const { item, status, exitCode } = it.taskResult;
     return v_flex().gap(4).child(h_flex().id("result-" + it.id).gap(6).items_center().text_size(uiSize(c, 13)).text_color(t.muted)
       .when(!!item, e => e.cursor_pointer().hover(s => s.text_color(t.foreground)).on_click((_, cx) => c.openAgent(item, cx)))
       .child(icon(status === "Failed" ? "alert" : status === "Stopped" ? "square" : status === "Ended" ? "info" : "check", 14))
       .child(div().min_w(0).flex_1().truncate().tooltip(it.text).child(it.text)).child(div().flex_none().text_color(status === "Failed" ? t.ansi1 : t.muted).child(status + (exitCode != null ? " · exit " + exitCode : "")))
-      .child(tabular(div()).flex_none().text_size(uiSize(c, 11)).child(formatDayAwareTimestamp(it.ts, c.now)))).children(workflowRows(it.taskResult.members, it.id, c));
+      .child(tabular(div()).flex_none().text_size(uiSize(c, 11)).child(formatDayAwareTimestamp(it.ts, c.now, c.clock ?? c.appearance?.clock)))).children(workflowRows(it.taskResult.members, it.id, c));
   }
   if (it.source === "compaction") {
     const m = it.compaction;
@@ -791,7 +813,8 @@ function notice(it, c) {
   const color = it.level === "error" ? t.ansi1 : it.level === "warning" ? t.blocked : t.dim;
   return h_flex().gap(8).items_start().text_size(uiSize(c, 12))
     .child(div().pt(2).child(icon(it.source === "plan" ? "list-checks" : it.level === "info" ? "info" : "alert", 12).text_color(color)))
-    .child(div().flex_1().min_w(0).text_color(t.muted).child(rejected ? "Codex blocked a shell command." : it.spans?.length ? spansOrText(it, c, t.muted) : it.text ?? ""));
+    .child(div().flex_1().min_w(0).text_color(it.level === "info" ? t.muted : color).child(rejected ? "Codex blocked a shell command." : it.spans?.length ? spansOrText(it, c, color) : it.text ?? ""))
+    .when(it.level === "error" && Boolean(it.ts), e => e.child(tabular(div()).text_color(t.dim).child(formatDayAwareTimestamp(it.ts, c.now, c.clock ?? c.appearance?.clock))));
 }
 
 function spansOrText(it, c, base) {
@@ -812,13 +835,14 @@ function agentCard(it, d, c) {
   const open = c.expanded.has(`kids:${it.id}`);
   const live = open ? [] : cardLive(it, c.children);
   const foreground = c.foreground?.[it.toolCallId];
-  const task = c.background?.find(x => x.item === it.id && x.kind === "subagent") ?? (foreground ? { id: foreground } : null);
+  const task = c.background?.find(x => x.item === it.id && (x.kind === "subagent" || x.members?.length)) ?? (foreground ? { id: foreground } : null);
+  const stopping = task && (c.stopping?.has(task.id) || c.stopping?.has("*"));
   const running = Boolean(task) || it.status === "running" || it.status === "pending";
   const needsApproval = it.status === "blocked" || Boolean(c.childNeedsApproval?.(it));
   const elapsedMs = running && it.ts ? Math.max(0, c.now - it.ts) : it.durationMs ?? null;
   const title = plainLine(d.description) || it.title || it.name;
   const preview = !open ? subagentPreview(it, c.children) : "";
-  const statusWord = needsApproval ? "Needs approval" : running ? "Running" : it.status === "error" ? "Failed" : it.status === "declined" ? "Stopped" : "Finished";
+  const statusWord = needsApproval ? "Needs approval" : running ? "Running" : it.taskOutcome ?? (it.status === "error" ? "Failed" : it.status === "declined" ? "Stopped" : "Finished");
   const effortLabel = d.reasoningEffort ? levelLabel(d.reasoningEffort) : null;
   const modelDisplay = [d.model ? c.modelName?.(d.model) ?? d.model : null, effortLabel].filter(Boolean).join(" · ");
   const tipParts = [
@@ -844,9 +868,10 @@ function agentCard(it, d, c) {
     .when(Boolean(modelDisplay), (e) => e.child(div().flex_none().text_size(uiSize(c, 11)).text_color(t.dim).child(modelDisplay)))
     .child(h_flex().flex_none().gap(4).items_center().text_size(uiSize(c, 11.5)).text_color(t.dim).child(plural(kids.length, "step")))
     .when(elapsedMs != null && elapsedMs >= 100, (e) => e.child(tabular(div()).flex_none().font_family(c.mono).text_size(uiSize(c, 11)).text_color(t.dim).child(duration(elapsedMs))))
-    .when(!!task, e => e.child(div().id("stop-" + it.id).cursor_pointer().text_size(uiSize(c, 12)).child("Stop")
-      .on_click((event, cx) => { cx.stop_propagation(); c.stopAgent(task.id, cx); })))
-    .child(statusIcon(needsApproval ? "declined" : running ? "running" : it.status, t))
+    .when(!!task, e => e.child(div().id("stop-" + it.id).text_size(uiSize(c, 12)).child(stopping ? "Stopping…" : "Stop")
+      .when(!stopping, x => x.cursor_pointer().on_click((event, cx) => { cx.stop_propagation(); c.stopAgent(task.id, cx); }))))
+    .when(!running && it.taskOutcome === "Ended", e => e.child(icon("info", 12)))
+    .when(running || it.taskOutcome !== "Ended", e => e.child(statusIcon(needsApproval ? "declined" : running ? "running" : it.status, t)))
     .child(workTail(`kids:${it.id}`, it.ts, c, expandable ? open : null));
   let body = null;
   if (open && kids.length) {

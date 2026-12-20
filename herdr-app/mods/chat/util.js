@@ -75,6 +75,10 @@ export function chatGrain(width, height) {
   return div().flex().flex_col().absolute().inset_0().overflow_hidden().children(grid);
 }
 
+export function glassBorder(t, dialog = false) {
+  return dialog && settings()?.dark !== false ? alpha("#ffffff", .08) : alpha(t.foreground, .1);
+}
+
 export function glass(t, color = t.background, dropdown = false) {
   const dark = settings()?.dark !== false;
   return kit.Background?.glass?.(alpha(color, dropdown ? 0.836 : 0.8), dark ? 16 : 12,
@@ -311,17 +315,28 @@ export function pill(id, label, t, { onClick, active = false, title } = {}) {
 
 export const tabular = (el) => typeof el.tabular_nums === "function" ? el.tabular_nums() : el;
 
-const clockTime = (d) => [d.getHours(), d.getMinutes()].map(n => String(n).padStart(2, "0")).join(":");
+function clockTime(d, mode) {
+  const h = d.getHours(), m = String(d.getMinutes()).padStart(2, "0");
+  if (mode === "12" || mode?.hour12) return (h % 12 || 12) + ":" + m + (h < 12 ? " AM" : " PM");
+  if (mode === "locale" && typeof Intl !== "undefined") return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return String(h).padStart(2, "0") + ":" + m;
+}
+const localDate = (d, pattern, months) => pattern.replace(/\{(day|month|year)\}/g, (_, part) =>
+  part === "day" ? d.getDate() : part === "month" ? months?.[d.getMonth()] ?? d.getMonth() + 1 : d.getFullYear());
 const calendarDay = (d) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
 
-export function formatDayAwareTimestamp(ts, now = Date.now()) {
+export function formatDayAwareTimestamp(ts, now = Date.now(), mode) {
   const d = new Date(ts);
   if (ts == null || !Number.isFinite(d.getTime())) return "";
   const today = new Date(now);
   const days = (calendarDay(today) - calendarDay(d)) / 86400000;
-  const time = clockTime(d);
+  const time = clockTime(d, mode);
   if (days <= 0) return time;
   if (days === 1) return `yesterday at ${time}`;
+  if (mode?.short) return localDate(d, today.getFullYear() === d.getFullYear() ? mode.short : mode.full) + " " + time;
+  if (mode === "locale" && typeof Intl !== "undefined") return d.toLocaleDateString(undefined, {
+    month: "numeric", day: "numeric", year: today.getFullYear() !== d.getFullYear() ? "numeric" : undefined,
+  }) + " " + time;
   const date = [d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0"));
   if (today.getFullYear() !== d.getFullYear()) date.push(d.getFullYear());
   return `${date.join("/")} ${time}`;
@@ -329,10 +344,12 @@ export function formatDayAwareTimestamp(ts, now = Date.now()) {
 
 const fullMonths = "January February March April May June July August September October November December".split(" ");
 
-export function formatChatTimestampTooltip(ts) {
+export function formatChatTimestampTooltip(ts, mode) {
   const d = new Date(ts);
   if (ts == null || !Number.isFinite(d.getTime())) return "";
+  if (mode === "locale" && typeof Intl !== "undefined") return clockTime(d, mode) + ", " + d.toLocaleDateString(undefined, { dateStyle: "long" });
+  if (mode?.long) return clockTime(d, mode) + ", " + localDate(d, mode.long, mode.months);
   const day = d.getDate();
   const suffix = day >= 11 && day <= 13 ? "th" : ["th", "st", "nd", "rd"][day % 10] ?? "th";
-  return `${clockTime(d)}, ${day}${suffix} ${fullMonths[d.getMonth()]} ${d.getFullYear()}`;
+  return `${clockTime(d, mode)}, ${day}${suffix} ${fullMonths[d.getMonth()]} ${d.getFullYear()}`;
 }

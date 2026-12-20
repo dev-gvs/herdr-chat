@@ -88,3 +88,20 @@ test("codex: plan mode is a permission mode; the user's own config shows as a cu
     await h.stop();
   }
 });
+
+test("persistent effort stays with the chosen model when switching away and back", async () => {
+  const models = ["a", "b"].map(id => ({ id, model: id, displayName: id, defaultReasoningEffort: "low",
+    supportedReasoningEfforts: ["low", "persistent"].map(reasoningEffort => ({ reasoningEffort })) }));
+  const h = await codexHost({ name: "cx-persistent", scenario: { models, model: "a" } });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10000);
+    await c.req("models");
+    await c.req("set_thinking", { level: "persistent" });
+    for (const modelId of ["b", "a"]) {
+      await c.req("set_model", { provider: "openai", modelId });
+      await c.waitFor(x => x.state.model?.id === modelId, 3000);
+      assert.equal(c.state.thinking, modelId === "a" ? "persistent" : "low");
+    }
+  } finally { await h.stop(); }
+});

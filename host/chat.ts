@@ -76,7 +76,22 @@ const diffLinesOf = (diff: string, path: string) => {
   const r = diffLines(diff, path);
   return { diffLines: r.lines, added: r.added, removed: r.removed };
 };
+// QuickJS has no Intl. Capture the host locale once, but format each date in the viewer's time zone.
+function calendarFormat() {
+  const pattern = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(undefined, options)
+    .formatToParts(new Date(2026, 1, 3)).map(p => p.type === "literal" ? p.value : "{" + p.type + "}").join("");
+  const months = new Intl.DateTimeFormat(undefined, { month: "long", day: "numeric" });
+  return {
+    hour12: !!new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12,
+    short: pattern({ month: "numeric", day: "numeric" }),
+    full: pattern({ month: "numeric", day: "numeric", year: "numeric" }),
+    long: pattern({ month: "long", day: "numeric", year: "numeric" }),
+    months: Array.from({ length: 12 }, (_, m) => months.formatToParts(new Date(2026, m, 1)).find(p => p.type === "month")?.value),
+  };
+}
+
 export type ChatState = {
+  calendar?: ReturnType<typeof calendarFormat>;
   startingPhase?: import("./providers/types.ts").StartingPhase | null;
   phase: Phase;
   error: string | null;
@@ -198,7 +213,7 @@ export type ChatOptions = {
  * item, shown at send time (a queued one shows in the queue until delivered).
  * `text` and `images` (paths) are what was sent, for taking a queued one back.
  */
-type Sent = { steer?: boolean; source: UserSource; from?: string; item?: string; text: string; images: string[] };
+type Sent = { promoted?: boolean; steer?: boolean; source: UserSource; from?: string; item?: string; text: string; images: string[] };
 /** A follow-up the host holds until the run settles. */
 type Held = { freshSession?: boolean; editing?: boolean; id: string; text: string; images: string[]; from?: string };
 const NO_QUEUE: EventOf<"queue_changed"> = { type: "queue_changed", steering: [], followUp: [] };
@@ -300,7 +315,7 @@ export class Chat {
     this.files = new FileIndex(opts.cwd);
     this.catalog = new SessionCatalog(opts.adapter.sessions, opts.cwd, () => this.state.sessionFile);
     this.state = {
-      phase: "starting", error: null, cwd: opts.cwd, sessionFile: opts.session, sessionName: null, agentVersion: null,
+      calendar: calendarFormat(), phase: "starting", error: null, cwd: opts.cwd, sessionFile: opts.session, sessionName: null, agentVersion: null,
       model: null, thinking: null, plan: null, usage: null, queue: { steering: [], followUp: [] }, dialog: null, dialogsPending: 0,
       statuses: [], widgets: [], title: null, editorText: null, commands: [],
       provider: this.adapter.id, providerName: this.adapter.name, capabilities: structuredClone(this.adapter.capabilities), permissionMode: null,
@@ -933,9 +948,15 @@ export class Chat {
         return;
       }
       case "task_finished": {
+        if (ev.callId && this.state.foreground?.[ev.callId] === ev.task) {
+          const foreground = { ...this.state.foreground };
+          delete foreground[ev.callId];
+          this.set({ foreground });
+        }
         const item = ev.callId ? this.timeline.toolsByCall.get(ev.callId) : undefined;
         const target = item && this.timeline.get(item);
         if (target && target.kind === "tool" && target.detail.type === "agent") {
+          target.taskOutcome = ev.status;
           target.status = ev.status === "Failed" ? "error" : ev.status === "Stopped" ? "declined" : "done";
           this.timeline.touch(target.id);
         }
@@ -1160,6 +1181,7 @@ export class Chat {
     else {
       const user = this.timeline.addUser(text, ev.images, p ? p.source : "extension", p?.from, ev.ts ?? Date.now(), ev.imageBlocks ?? [], skills);
       if (p?.steer) user.steer = true;
+      if (p?.steer && p.promoted) user.promoted = true;
     }
     if (p?.from) this.setCause(`Started by a message from ${p.from}.`);
     else if (!p && this.adapter.unsentMessageCause) this.setCause(this.adapter.unsentMessageCause);
@@ -1417,7 +1439,7 @@ export class Chat {
     const source: UserSource = working ? "queued" : args.source ?? "composer";
     // The message is on the timeline at once (the agent may echo it seconds later, when its turn starts); the echo confirms it.
     const id = randomUUID();
-    const sent: Sent = { steer: working && mode !== "followUp" && !args.from, source, text, images: imagePaths, ...(args.from ? { from: args.from } : {}) };
+    const sent: Sent = { promoted: mode === "steer" && args.front, steer: working && mode !== "followUp" && !args.from, source, text, images: imagePaths, ...(args.from ? { from: args.from } : {}) };
     // One split: the pills shown and the skills the agent gets.
     const lead = this.skillLead(message);
     if (!working) {
@@ -1504,7 +1526,10 @@ export class Chat {
       opts.onRejected?.(answeredPending || exited(e));
       if (!exited(e)) {
         this.toast("error", errText(e));
-        this.notice("error", `${this.agent} rejected the message: ${errText(e)}`);
+        const failure = this.timeline.addNotice("error", "host", `${this.agent} rejected the message: ${errText(e)}`);
+        if (answeredPending || sent.promoted) failure.delivery = { text: text.slice(0, 4096), steer: !!sent.steer };
+        this.urgent();
+        this.schedule();
       }
     });
     // The agent exiting before it replies is reported by the exit notice, not as a failed send.

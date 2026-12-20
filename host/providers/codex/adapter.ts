@@ -199,6 +199,7 @@ export class CodexAdapter implements ProviderAdapter {
   private fresh = true;
   private serverVersion: string | null = null;
   private threadConfig: Rec = THREAD_CONFIG;
+  private persistentModels = new Set<string>();
   private settings: Settings = { model: null, modelProvider: "openai", effort: null, summary: null, approvalPolicy: null, approvalsReviewer: "user", sandboxPolicy: null, collaborationMode: "default" };
   /** Last-seen sandbox policy objects by type, so switching presets keeps the user's roots and network setting. */
   private sandboxSeen = new Map<string, Rec>();
@@ -411,6 +412,7 @@ export class CodexAdapter implements ProviderAdapter {
   private applyThread(r: Rec, resumed: boolean): void {
     const t: Rec = r?.thread ?? {};
     const old = this.thread;
+    if (this.thread !== str(t.id)) this.persistentModels.clear();
     this.thread = str(t.id) ?? null;
     this.mapper.reset(this.thread);
     this.fresh = !resumed;
@@ -431,6 +433,10 @@ export class CodexAdapter implements ProviderAdapter {
 
   private applySettings(patch: Partial<Settings>): void {
     const s = (this.settings = { ...this.settings, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) } as Settings);
+    if (s.model && patch.effort) {
+      if (patch.effort === "persistent") this.persistentModels.add(s.model);
+      else this.persistentModels.delete(s.model);
+    }
     if (s.sandboxPolicy?.type) this.sandboxSeen.set(s.sandboxPolicy.type, s.sandboxPolicy);
     this.emitModel();
     const mode = presetOf(s);
@@ -1514,7 +1520,10 @@ export class CodexAdapter implements ProviderAdapter {
     const m = this.modelInfo(id);
     if (this.models.length && !m) throw new Error(`Codex has no model "${id}"`);
     const efforts: string[] = Array.isArray(m?.supportedReasoningEfforts) ? m!.supportedReasoningEfforts.map((e: Rec) => String(e.reasoningEffort)) : [];
-    const effort = this.settings.effort && (!efforts.length || efforts.includes(this.settings.effort)) ? this.settings.effort : str(m?.defaultReasoningEffort) ?? null;
+    const previous = this.settings.effort;
+    const effort = this.persistentModels.has(id) && efforts.includes("persistent") ? "persistent"
+      : previous && previous !== "persistent" && (!efforts.length || efforts.includes(previous)) ? previous
+      : str(m?.defaultReasoningEffort) ?? null;
     const patch: Rec = { model: id, ...(effort ? { effort } : {}) };
     if (this.settings.collaborationMode === "plan") patch.collaborationMode = this.collaboration("plan", id, effort);
     await this.updateSettings(patch, patch);

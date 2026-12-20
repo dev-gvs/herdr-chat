@@ -38,7 +38,7 @@ type Nested = { parent?: string };
 /** `skills`: the skills the message invokes, in order, drawn as pills; `text` is then what the person wrote after them. */
 export type UserItem = Nested & {
   id: string; kind: "user"; ts: number; text: string; images: number; imageFiles?: ImageFile[];
-  source: UserSource; steer?: true; from?: string; skills?: SkillRef[]; files?: AttachedFile[];
+  source: UserSource; steer?: true; promoted?: true; from?: string; skills?: SkillRef[]; files?: AttachedFile[];
   /** The model or effort changed since the last run (modelswitch.ts): a divider above it. */
   modelSwitch?: ModelSwitch;
   /** The person stopped the run this message started (rows.js folds it as "You stopped after …"). */
@@ -65,7 +65,7 @@ export type WireImage = MdImage & MediaFile & { file?: string; url?: string; tar
 export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number | null };
 export type AssistantItem = Nested & {
   id: string; kind: "assistant"; ts: number; text: string; streaming: boolean; stopReason?: StopReason; error?: string; autonomous?: true;
-  blocks?: Block[]; model?: string; durationMs?: number; usage?: Usage;
+  completedAt?: number; blocks?: Block[]; model?: string; durationMs?: number; usage?: Usage;
 };
 export type ThinkingItem = Nested & {
   id: string; kind: "thinking"; ts: number; text: string; streaming: boolean; durationMs?: number;
@@ -76,12 +76,13 @@ export type ToolItem = Nested & {
   art?: import("./tool-art.ts").ToolArt;
   iconPath?: string;
   id: string; kind: "tool"; ts: number; toolCallId: string; name: string; title: string;
+  taskOutcome?: "Finished" | "Failed" | "Stopped" | "Ended";
   status: "pending" | "running" | "done" | "error" | "declined"; args: string; output: string; outputTruncated: boolean;
   durationMs?: number; imageFiles?: ImageFile[]; outputLines?: Span[][]; detail: ToolDetail;
   /** A `!command` the person ran (protocol v3.8). */
   shell?: true;
 };
-export type NoticeItem = Nested & { id: string; kind: "notice"; ts: number; taskResult?: { members?: import("./providers/types.ts").WorkflowMember[]; item?: string; status: string; exitCode?: number }; compaction?: { outcome: string; before?: number; after?: number; error?: string }; level: "info" | "warning" | "error"; source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan" | "session"; text: string; spans?: Span[] };
+export type NoticeItem = Nested & { id: string; kind: "notice"; ts: number; delivery?: { text: string; steer: boolean }; taskResult?: { members?: import("./providers/types.ts").WorkflowMember[]; item?: string; status: string; exitCode?: number }; compaction?: { outcome: string; before?: number; after?: number; error?: string }; level: "info" | "warning" | "error"; source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan" | "session"; text: string; spans?: Span[] };
 export type CustomItem = Nested & { id: string; kind: "custom"; ts: number; customType: string; text: string };
 export type PlanStep = { text: string; status: "pending" | "in_progress" | "completed" };
 /** A list of steps: the agent's plan (chat state, shown above the composer), or a subagent's card. */
@@ -692,6 +693,7 @@ export class Timeline {
     const durationMs = own === undefined ? this.carry.durationMs : own + (this.carry.durationMs ?? 0);
     const target = lastText as AssistantItem | null;
     if (target) {
+      if (now >= target.ts) target.completedAt = now;
       if (m.model) target.model = m.model;
       if (durationMs !== undefined) target.durationMs = durationMs;
       if (usage) target.usage = usage;

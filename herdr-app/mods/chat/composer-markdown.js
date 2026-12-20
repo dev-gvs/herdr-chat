@@ -316,6 +316,7 @@ export function codeIndentEdit(value, start, end, dir) {
 
 const INLINE = [
   { kind: "code", re: /(?<!`)`(?!`)([^`\n]+)`(?!`)/g },
+  { kind: "boldItalic", re: /(?<![*\\])\*{3}(?![\s*])([^*\n]+?)(?<![\s\\])\*{3}(?!\*)/g },
   { kind: "bold", re: /(?<![*\\])\*\*(?![\s*])([^*\n]+?)(?<![\s\\])\*\*(?!\*)/g },
   { kind: "bold", re: /(?<![\w_\\])__(?![\s_])([^_\n]+?)(?<!\s)__(?![\w_])/g },
   { kind: "italic", re: /(?<![*\w\\])\*(?![\s*])([^*\n]+?)(?<![\s*\\])\*(?![*\w])/g },
@@ -397,7 +398,7 @@ export function innerRange(kind, start, text) {
   if (kind === "quote") return { start: start + (/^ {0,3}>[ \t]+/.exec(text)?.[0].length ?? 0), end: start + text.length };
   if (kind === "link") return { start: start + 1, end: start + text.indexOf("](") };
   if (/^h\d$/.test(kind)) return { start: start + (/^#{1,6}[ \t]+/.exec(text)?.[0].length ?? 0), end: start + text.length };
-  const mark = { code: 1, italic: 1, bold: 2, strike: 2 }[kind] ?? 0;
+  const mark = { code: 1, italic: 1, bold: 2, boldItalic: 3, strike: 2 }[kind] ?? 0;
   return { start: start + mark, end: start + text.length - mark };
 }
 

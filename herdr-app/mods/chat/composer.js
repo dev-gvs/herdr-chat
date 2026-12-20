@@ -1,4 +1,4 @@
-import { font } from "./appearance.js";
+import { font, uiSize } from "./appearance.js";
 import { settings } from "herdr";
 import { pasteMarkdown } from "./pastelinks.js";
 // The composer: a growing Textarea, its key bindings, the slash and @file
@@ -489,6 +489,11 @@ export class Composer {
     const slash = /^(\s*)\/([^\s]*)$/.exec(v);
     if (slash && !inPill(slash[1].length)) return { kind: "slash", query: slash[2], start: slash[1].length };
     const head = v.slice(0, this.cursor);
+    const skill = /(^|\s)\$([\w-]*)$/.exec(head);
+    if (skill && !inCodeBlock(v, this.cursor, this.tokenRanges())) {
+      const start = head.length - skill[2].length - 1;
+      if (!inPill(start)) return { kind: "slash", query: skill[2], start, skillsOnly: true, dollar: true };
+    }
     const mid = /(^|\s)\/([^\s/]*)$/.exec(head);
     if (mid) {
       const start = head.length - mid[2].length - 1;
@@ -579,7 +584,7 @@ export class Composer {
         : thumbnail(`chip-${i}`, ch, THUMB, THUMB, c);
       if (thumb) {
         return div().relative().flex_none().child(thumb.size(THUMB).rounded(8).border_color(alpha(t.border, 0.8)).tooltip(ch.label))
-          .when(ch.pending, e => e.child(div().absolute().bottom(0).left(0).right(0).text_center().bg(alpha(t.background, 0.85)).text_size(10).child("Preparing")))
+          .when(ch.pending, e => e.child(div().absolute().bottom(0).left(0).right(0).text_center().px(4).bg(alpha(t.background, .85)).text_color(t.foreground).text_size(uiSize(c, 10)).child("Preparing")))
           .when(Boolean(ch.error), e => e.child(div().absolute().left(4).top(4).text_color(t.blocked)
             .tooltip("Draft attachment could not be saved locally and may be lost on navigation.").child(icon("alert", 12)))
             .child(retryButton(ch, i, t, c.retryAttachment).absolute().left(4).bottom(4)))
@@ -613,7 +618,7 @@ export class Composer {
     if (onlyCode) wrap = wrap.mx(10).w_auto().border_b_1().border_color(t.border).rounded_b(8).bg(t.background);
     const style = onlyCode ? { family: c.mono, size: c.appearance?.code?.size ?? 12.5 } : c.appearance?.composer;
     wrap = wrap.child(font(Textarea.new(this.ta).w_full().max_h(208).px(onlyCode ? 8 : 16).pt(onlyCode ? 4 : 14).pb(4), style, 14).text_color(t.foreground).bg(alpha(t.background, 0))
-      .token((tok, _cx) => mdTokenEl(tok, t, c.mono, c.appearance) ?? skillPillEl(tok, t) ?? modelPillEl(tok, t) ?? quoteChip(tok, t))
+      .token((tok, _cx) => mdTokenEl(tok, t, c.mono, c.appearance) ?? skillPillEl(tok, t, c) ?? modelPillEl(tok, t, c) ?? quoteChip(tok, t))
       .on_token_click((e, cx) => { if (this.tokenClick(e)) cx.notify(); else c.tokenClick?.(e, cx); }));
     if (edit) wrap = div().mx(10).mb(6).rounded_b(8).bg(t.background)
       .child(Textarea.new(edit.field).w_full().px(10).py(8).max_h(208).font_family(c.mono)
@@ -694,7 +699,7 @@ export class Composer {
       .child(wrap)
       .when(Boolean(edit && this.value.slice(block.closing.end).trim()), el => el.child(font(div().px(16).pb(6).truncate().text_color(t.muted)
         .child(this.value.slice(block.closing.end).trim()), c.appearance?.composer, 14)))
-      .when(files.length > 0, (e) => e.child(composerFileRows(files, t, { retry: c.retryAttachment, open: (p, cx) => c.openAttachment?.(p, cx), remove: (i, cx) => { this.removeChip(i); cx.notify(); } })))
+      .when(files.length > 0, (e) => e.child(composerFileRows(files, t, { appearance: c.appearance, retry: c.retryAttachment, open: (p, cx) => c.openAttachment?.(p, cx), remove: (i, cx) => { this.removeChip(i); cx.notify(); } })))
       .when(chips.length > 0, (e) => e.child(h_flex().px(12).mb(12).gap(8).flex_wrap().children(chips)))
       .when(Boolean(c.promptLengthError), (e) => e.child(div().id("prompt-length-warning").w_full().px(12).pb(8).text_size(12).text_color(t.blocked).child(c.promptLengthError)))
       .child(h_flex().pt(c.question ? 8 : 4).px(8).pb(8).gap(8).items_center()
@@ -722,20 +727,20 @@ export function stopButton(t, abort, size, phase) {
 }
 
 // The pill a skill token draws in the text (cards.js draws the same in a sent message).
-function skillPillEl(tok, t) {
+function skillPillEl(tok, t, c) {
   if (!tok.token.id.startsWith("skill:")) return null;
   const h = Math.max(18, Math.min(22, Math.round(tok.line_height) - 2));
-  return h_flex().h(h).px(6).gap(4).items_center().rounded(5).text_size(12.5).font_medium()
+  return h_flex().h(h).px(6).gap(4).items_center().rounded(5).text_size(uiSize(c, 12.5)).font_medium()
     .bg(alpha(t.accent, tok.selected ? 0.3 : 0.14)).text_color(t.accent)
     .child(icon("book", 11.5)).child(tok.token.label ?? tok.token.text);
 }
 
 // A `@model` mention pill in the composer (T3 Code's ModelMentionChip).
-function modelPillEl(tok, t) {
+function modelPillEl(tok, t, c) {
   if (!tok.token.id.startsWith("model:")) return null;
   const h = Math.max(18, Math.min(22, Math.round(tok.line_height) - 2));
   const agent = tok.token.agent ?? tok.token.id.split(":")[1] ?? "";
-  return h_flex().h(h).px(6).gap(4).items_center().rounded(5).text_size(12.5).font_medium()
+  return h_flex().h(h).px(6).gap(4).items_center().rounded(5).text_size(uiSize(c, 12.5)).font_medium()
     .bg(alpha(t.foreground, tok.selected ? 0.18 : 0.08)).border_1().border_color(alpha(t.border, 0.7)).text_color(t.foreground)
     .child(providerIcon(agent, 12)).child(tok.token.label ?? tok.token.text);
 }
@@ -755,7 +760,8 @@ function mdTokenEl(tok, t, mono, appearance) {
   }
   let el = div().flex_none().max_w(Math.max(40, tok.available_width)).truncate().text_size(size).text_color(t.foreground)
     .child(tok.token.label || tok.token.text);
-  if (kind === "bold") el = el.font_bold();
+  if (kind === "boldItalic") el = el.font_bold().italic();
+  else if (kind === "bold") el = el.font_bold();
   else if (kind === "italic") el = el.italic();
   else if (kind === "strike") el = el.line_through().text_color(t.muted);
   else if (kind === "code") el = el.font_family(mono).text_size(appearance?.code?.size ?? size * .89).px(4).rounded(4).bg(alpha(t.foreground, 0.08));

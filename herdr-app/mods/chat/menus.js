@@ -8,7 +8,7 @@
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { glass, icon, plural, providerIcon, uiScale } from "./util.js";
+import { glassBorder, glass, icon, plural, providerIcon, uiScale } from "./util.js";
 import { rank } from "./composer.js";
 import { PLATFORM } from "./platform.js";
 
@@ -53,7 +53,7 @@ const SOURCE = { builtin: "", extension: "ext", prompt: "prompt", skill: "skill"
 
 // The card every menu and picker sits in. `o`: {id, onWheel(dy, cx), onOutside(cx)}; dy in layout px.
 function card(t, o) {
-  let el = v_flex().id(o.id).p(4).rounded(10).border_1().border_color(t.border).bg(glass(t, t.popover, true)).shadow_md();
+  let el = v_flex().id(o.id).p(4).rounded(10).border_1().border_color(glassBorder(t)).bg(glass(t, t.popover, true)).shadow_md();
   if (o.onWheel) el = el.on_scroll_wheel((e, cx) => { cx.stop_propagation(); o.onWheel(e.delta.y / uiScale(), cx); }); // window pt → layout px
   if (o.onOutside) el = el.on_mouse_down_out((_e, cx) => o.onOutside(cx));
   return el;

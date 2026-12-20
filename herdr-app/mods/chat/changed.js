@@ -1,3 +1,4 @@
+import { uiSize } from "./appearance.js";
 // The changed-files card under a finished run's answer (T3 Code's
 // ChangedFilesCard): "3 changed files +42 -17", a button that opens or shuts
 // every folder, "Open diff", then the tree. Folders start shut. A click on a
@@ -13,10 +14,16 @@ import { buildTree, compactCount, folderPaths, grouped, treeRows } from "./chang
 
 const ROW_H = 28;
 
-function stat(s, t, size, mono) {
-  return h_flex().flex_none().gap(size === 10 ? 8 : 4).font_family(mono).text_size(size)
-    .child(tabular(div()).when(size === 10, e => e.w(30).text_right()).text_color(t.diffAdd ?? t.ansi2).child(`+${compactCount(s.additions)}`))
-    .child(tabular(div()).when(size === 10, e => e.w(30).text_right()).text_color(t.diffDelete ?? t.ansi1).child(`-${compactCount(s.deletions)}`));
+export function diffStat(s, c, size) {
+  const { t, mono } = c;
+  const font = uiSize(c, size);
+  const aligned = size === 10;
+  const cell = (sign, n, color) => tabular(div()).flex_none()
+    .when(aligned, e => e.min_w(Math.ceil(4 * font * .6)).text_right())
+    .text_color(color).child(sign + compactCount(n));
+  return h_flex().flex_none().gap(aligned ? 8 : 4).font_family(mono).text_size(font)
+    .child(cell("+", s.additions, t.diffAdd ?? t.ansi2))
+    .child(cell("-", s.deletions, t.diffDelete ?? t.ansi1));
 }
 
 const nonZero = (s) => Boolean(s && (s.additions > 0 || s.deletions > 0));
@@ -33,12 +40,12 @@ export function changedCard(ch, c) {
   const mono = c.mono;
   const count = ch.totals.count;
   const ghost = (id, tip) => h_flex().id(id).flex_none().h(22).px(6).gap(4).items_center().rounded(6).cursor_pointer()
-    .text_size(11.5).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip);
+    .text_size(uiSize(c, 11.5)).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip);
 
   const header = h_flex().h(36).px(12).gap(8).items_center().justify_between().border_b_1().border_color(alpha(t.border, 0.5))
-    .child(h_flex().min_w(0).gap(12).items_center().text_size(12).font_medium().text_color(t.foreground)
+    .child(h_flex().min_w(0).gap(12).items_center().text_size(uiSize(c, 12)).font_medium().text_color(t.foreground)
       .child(div().child(`${grouped(count)} changed file${count === 1 ? "" : "s"}`))
-      .when(nonZero(ch.totals), (e) => e.child(stat(ch.totals, t, 12, mono))))
+      .when(nonZero(ch.totals), (e) => e.child(diffStat(ch.totals, c, 12))))
     .child(h_flex().flex_none().gap(4).items_center()
       .when(hasDirs, (e) => e.child(ghost(`cf-all-${ch.id}`, all ? "Collapse all folders" : "Expand all folders").w(22).px(0).justify_center()
         .on_click((_e, cx) => {
@@ -58,8 +65,8 @@ export function changedCard(ch, c) {
       return base.on_click((_e, cx) => c.toggle(dirKey(node.path), cx))
         .child(div().flex_none().text_color(alpha(t.muted, 0.7)).child(icon(open ? "chevron-down" : "chevron-right", 13)))
         .child(div().flex_none().text_color(alpha(t.muted, 0.75)).child(icon(open ? "folder" : "folder-closed", 13)))
-        .child(div().min_w(0).truncate().font_family(mono).text_size(11).text_color(alpha(t.muted, 0.9)).child(node.name))
-        .when(nonZero(node.stat), (e) => e.child(div().flex_1()).child(stat(node.stat, t, 10, mono)));
+        .child(div().min_w(0).truncate().font_family(mono).text_size(uiSize(c, 11)).text_color(alpha(t.muted, 0.9)).child(node.name))
+        .when(nonZero(node.stat), (e) => e.child(div().flex_1()).child(diffStat(node.stat, c, 10)));
     }
     return base.tooltip(node.path).on_click((_e, cx) => c.openTurnDiff(ch, node.abs, cx))
       .when(Boolean(c.openFileMenu), (e) => e.on_mouse_down("right", (ev, cx) => c.openFileMenu(`cf-${ch.id}-${node.path}`, ev, {
@@ -67,8 +74,8 @@ export function changedCard(ch, c) {
       }, cx)))
       .when(hasDirs || depth > 0, (e) => e.child(div().flex_none().w(13)))
       .child(div().flex_none().text_color(alpha(t.muted, 0.7)).child(icon("file", 13)))
-      .child(div().min_w(0).truncate().font_family(mono).text_size(12).text_color(alpha(t.foreground, 0.85)).child(node.name))
-      .when(Boolean(node.stat), (e) => e.child(div().flex_1()).child(stat(node.stat, t, 10, mono)));
+      .child(div().min_w(0).truncate().font_family(mono).text_size(uiSize(c, 12)).text_color(alpha(t.foreground, 0.85)).child(node.name))
+      .when(Boolean(node.stat), (e) => e.child(div().flex_1()).child(diffStat(node.stat, c, 10)));
   }));
 
   return div().pt(12).child(v_flex().id(`changed-${ch.id}`).w_full().rounded(8).bg(t.surface).border_1().border_color(alpha(t.border, 0.5))

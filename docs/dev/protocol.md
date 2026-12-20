@@ -140,6 +140,7 @@ images, the agent), `serve` claims the chat (`host/claim.ts`):
 
 ```ts
 type ChatState = {
+  calendar?: { hour12: boolean; short: string; full: string; long: string; months: string[] }; // localized numeric and long date patterns
   startingPhase?: "connecting" | "plugins" | "mcp" | "hooks" | "skills" | "resume" | null;
   phase: "starting" | "idle" | "working" | "compacting" | "handoff" | "exited" | "error";
   error: string | null;          // last fatal or startup error, plain text
@@ -196,7 +197,7 @@ Each item has `id` (stable for its lifetime), `kind` and `ts` (epoch ms).
 type Item =
   | { id; kind: "user"; ts; text: string; images: number; imagePaths?: string[];
       imageSizes?: ({ w: number; h: number } | null)[];   // v3.7: pixel size of each of imagePaths
-      source: "composer" | "external" | "queued" | "extension"; steer?: true; from?: string;
+      source: "composer" | "external" | "queued" | "extension"; steer?: true; promoted?: true; from?: string;
       skills?: { name: string; command: string; path?: string; body?: string }[];   // v3.8
       skill?: { name: string; command: string; path?: string; body?: string };      // the first of skills, for mods before v3.8
       files?: { path: string; name: string; bytes: number | null }[];   // v3.8 (fork): attached PDFs (bytes null: the file is gone)
@@ -205,11 +206,13 @@ type Item =
       stopReason?: "stop" | "length" | "toolUse" | "error" | "aborted"; error?: string; autonomous?: true;
       blocks?: Block[];           // v2: `text` split for rendering; absent = one markdown block
       model?: string;             // v2: "provider/id" that produced it
+      completedAt?: number;       // wall clock at assistant completion, in milliseconds
       durationMs?: number;        // v2: message_start → message_end
       usage?: { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number | null } }
   | { id; kind: "thinking"; ts; text: string; streaming: boolean; durationMs?: number;
       interrupted?: true }   // a stop cut it off while it streamed
   | { id; kind: "tool"; ts; toolCallId: string; name: string;
+      taskOutcome?: "Finished" | "Failed" | "Stopped" | "Ended";
       art?: { app?: string; kind?: "browser" | "computer" };
       iconPath?: string;         // a cached logo or favicon for the current theme
       title: string;              // one line: "$ ls -la", "Read src/x.ts:10-40", "Edit src/x.ts", "mcp figma · get_file"
@@ -227,6 +230,7 @@ type Item =
       taskResult?: { item?: string; status: string; exitCode?: number; members?: WorkflowMember[] };
       compaction?: { outcome: string; before?: number; after?: number; error?: string };
       source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan" | "session";
+      delivery?: { text: string; steer: boolean }; // rejected after pending or queue promotion
       text: string; spans?: Span[] }
   | { id; kind: "custom"; ts; customType: string; text: string };   // display:true custom messages
 

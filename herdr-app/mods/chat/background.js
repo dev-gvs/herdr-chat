@@ -82,7 +82,8 @@ export class BackgroundWork {
   // Every second while something runs: the elapsed time, and the Details' output.
   tick(cx) {
     const tasks = this.tasks();
-    if (!tasks.length) {
+    const foreground = Object.values(this.v.store.state.foreground ?? {});
+    if (!tasks.length && !foreground.length) {
       const was = this.open || this.outputs.size || this.stopping.size || this.showDetails;
       if (this.open) this.close(cx);
       this.outputs.clear();
@@ -91,7 +92,7 @@ export class BackgroundWork {
       if (was) cx.notify();
       return;
     }
-    const ids = new Set(tasks.map((x) => x.id));
+    const ids = new Set([...foreground, ...tasks.map((x) => x.id)]);
     for (const id of [...this.stopping]) if (id !== "*" && !ids.has(id)) this.stopping.delete(id);
     for (const id of [...this.outputs.keys()]) if (!ids.has(id)) this.outputs.delete(id);
     if (this.open) this.poll(tasks.filter((x) => x.output), cx);

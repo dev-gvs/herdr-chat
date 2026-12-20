@@ -162,3 +162,20 @@ test("chatGrain packs tiles in a flex grid without absolute tile offsets", async
     }
   }
 });
+
+test("rich paste keeps nested paragraphs, list numbering, nested emphasis and code delimiters", async () => {
+  const { pasteMarkdown } = await import("../../herdr-app/mods/chat/pastelinks.js");
+  assert.equal(pasteMarkdown("a b c d", "<ol><li value='12'><p>a</p><p>b</p><ul><li>c</li></ul>d</li></ol>"), "12. a\n\n    b\n    - c\n    d");
+  assert.equal(pasteMarkdown("text", "<b><em>text</em></b>"), "***text***");
+  assert.equal(pasteMarkdown("```", "<pre>```</pre>"), "````\n```\n````");
+  assert.equal(pasteMarkdown("a b", "<b>a </b>b"), "**a** b");
+});
+
+test("skill hints resolve at the cursor outside fenced code only", async () => {
+  const { Composer } = await import("../../herdr-app/mods/chat/composer.js");
+  const wanted = (value: string) => Composer.prototype.wanted.call({
+    value, cursor: value.length, tokens: () => [], tokenRanges: () => [],
+  });
+  assert.deepEqual(wanted("use $her"), { kind: "slash", query: "her", start: 4, skillsOnly: true, dollar: true });
+  assert.equal(wanted("```sh\necho $HOME")?.dollar, undefined);
+});

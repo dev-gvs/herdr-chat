@@ -1,3 +1,4 @@
+import { diffStat } from "./changed.js";
 // A run's per-turn diff in a dialog over the window (T3 Code's DiffPanel, opened
 // from the changed-files card, changed.js): collapsible file-tree sidebar,
 // unified/split toggle, intra-line word highlights, wrap & ignore-whitespace
@@ -10,8 +11,8 @@ import { closeOverlay, nextCommand, props, theme, settings } from "herdr";
 import { Debug } from "./debug.js";
 import { diffView, textDiff } from "./rich.js";
 import { openFile } from "./files.js";
-import { tabular, alpha, icon, monoFont, plural, uiScale } from "./util.js";
-import { buildTree, compactCount, treeRows } from "./changedtree.js";
+import { alpha, icon, monoFont, plural, uiScale } from "./util.js";
+import { buildTree, treeRows } from "./changedtree.js";
 
 const CAP = 2000; // lines drawn per edit
 const SIDEBAR_W = 240;
@@ -137,10 +138,7 @@ export class TurnDiff {
     const t = diffTheme(theme(), this.appearance, settings()?.dark !== false);
     const c = { t, appearance: this.appearance, mono: this.appearance?.code?.family ?? monoFont(), codeBg: t.background, line: alpha(t.border, 0.7) };
     const totals = this.files.reduce((a, f) => ({ additions: a.additions + (f.stat?.additions ?? 0), deletions: a.deletions + (f.stat?.deletions ?? 0) }), { additions: 0, deletions: 0 });
-    const stat = (s, size) => h_flex().flex_none().gap(size === 10 ? 8 : 4).font_family(c.mono).text_size(size)
-      .child(tabular(div()).when(size === 10, e => e.w(30).text_right()).text_color(t.diffAdd ?? t.ansi2).child(`+${compactCount(s.additions)}`))
-      .child(tabular(div()).when(size === 10, e => e.w(30).text_right()).text_color(t.diffDelete ?? t.ansi1).child(`-${compactCount(s.deletions)}`));
-
+    const stat = (s, size) => diffStat(s, c, size);
     const paneW = Math.max(480, (this.widthPt ? this.widthPt / uiScale() : 1000) - (this.sidebar ? SIDEBAR_W + 44 : 32));
     const cols = Math.max(40, Math.floor((paneW - 96) / 7.5));
     const diffOpts = { cap: CAP, mode: this.mode, wrap: this.wrap, ignoreWs: this.ignoreWs, intra: true, cols };

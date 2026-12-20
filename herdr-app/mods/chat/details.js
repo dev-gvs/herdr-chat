@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Popover } from "gpui-base";
-import { alpha, glass, baseName, icon, plural } from "./util.js";
+import { glassBorder, alpha, glass, baseName, icon, plural } from "./util.js";
 import { planProgress } from "./cards.js";
 import { presentBackground } from "./background.js";
 import { remaining, resetsIn, usageMode, usageToggle } from "./limits.js";
@@ -207,7 +207,7 @@ export function detailsCard(v, t) {
       .child(icon(d < 0 ? "arrow-up" : "arrow-down", 12)))));
   return v_flex().id("details-panel").w(Math.min(340, v.width || 340)).p(4)
     .when(v.dockDetails, e => e.h_full().flex_none())
-    .when(!v.dockDetails, e => e.max_h(Math.max(160, (v.heightPt || 600) - 70))).overflow_y_scroll().gap(0).rounded(10).border_1().border_color(t.border).bg(glass(t, t.popover, true))
+    .when(!v.dockDetails, e => e.max_h(Math.max(160, (v.heightPt || 600) - 70))).overflow_y_scroll().gap(0).rounded(10).border_1().border_color(glassBorder(t)).bg(glass(t, t.popover, true))
     .child(div().px(8).pt(4).pb(4).text_size(12.5).font_medium().text_color(t.foreground).child("Thread details")
       .when(v.dockDetails, e => e.flex().justify_between().child(div().id("details-close").cursor_pointer()
         .tooltip("Close details").on_click((_, cx) => v.setDetailsOpen(false, cx)).child(icon("x", 14)))))

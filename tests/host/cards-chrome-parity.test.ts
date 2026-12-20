@@ -142,3 +142,14 @@ test("full-color icons show failure separately and keep semantic fallbacks", () 
   assert.ok(failed.includes("icon.png") && failed.includes("mods/chat/icons/x.svg"));
   assert.ok(paths({ iconPath: "/elsewhere/icon.png" }).includes("mods/chat/icons/browser.svg"));
 });
+
+test("timestamp preferences and completion boundaries", async () => {
+  assert.equal(stamp(ts(15), now, "12"), "2:32 PM");
+  assert.match(tip(ts(15), "12"), /^2:32 PM,/);
+  const { buildRows } = await import("../../herdr-app/mods/chat/rows.js");
+  const items = [{ ...user, ts: 1000 }, { id: "a", kind: "assistant", ts: 1800, text: "ok", completedAt: 6200, durationMs: 300 },
+    { id: "n", kind: "notice", ts: 9000, taskResult: { status: "Finished" } }];
+  const rows = buildRows(items, { phase: "idle" });
+  assert.equal(rows.at(-1).footer.ms, 5200);
+  assert.equal(rows.at(-1).answer.id, "a");
+});

@@ -1,6 +1,7 @@
+import { settings } from "herdr";
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { alpha, glass, icon, plural, spinner } from "./util.js";
+import { glassBorder, alpha, glass, icon, plural, spinner } from "./util.js";
 import { SPACE } from "./space.js";
 
 // Files listed by name before "and N more".
@@ -56,7 +57,8 @@ export function rewindCard(ask, t, c, act, height) {
 
   const filesTip = !f.restorable ? `No checkpoints here${f.reason ? `: ${f.reason}` : ""}` : !f.count ? "Nothing to put back" : null;
   return v_flex().id("rewind-card").w_full().max_w(530).max_h(Math.max(100, height - 32))
-    .gap(SPACE.block).p(20).rounded(14).border_1().border_color(t.border).bg(glass(t)).shadow_md()
+    .gap(SPACE.block).p(20).rounded(14).border_1().border_color(glassBorder(t, true)).bg(glass(t)).shadow_2xl().relative()
+    .when(settings()?.dark !== false, e => e.child(div().absolute().inset_0().rounded(13).border_t_1().border_color(alpha("#ffffff", .04))))
     .child(div().flex_none().text_size(16).font_semibold().text_color(t.foreground).child("Edit from here?"))
     .child(v_flex().id("rewind-content").min_h(0).overflow_y_scroll().gap(8).children(lines))
     .child(h_flex().gap(8).justify_end().items_center().flex_none().flex_wrap()
