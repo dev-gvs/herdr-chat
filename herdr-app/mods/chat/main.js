@@ -1153,6 +1153,11 @@ export default class HerdrChat extends View {
           this.timeline.anchorTurn(sent.id);
         }
       }
+      const pinned = this.timeline.turnAnchor;
+      if (pinned && this.store.working() && rec.upsert?.some(it => !it.parent && (it.kind === "thinking" || it.kind === "tool")
+          && this.store.index.get(it.id) > this.store.index.get(pinned.id))) {
+        this.timeline.toBottom();
+      }
       if (rec.state) this.afterState(cx);
       if (rec.upsert?.some((it) => it.kind === "secret_request") || rec.remove?.length) this.secretCards.sync(this.store.items, cx);
       if (rec.upsert?.some((it) => it.kind === "assistant" && it.blocks)) this.syncCode(cx);

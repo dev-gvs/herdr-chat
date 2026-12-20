@@ -37,6 +37,7 @@ export class Timeline {
     this.top = 0;
     this.total = 0;
     this.contentTotal = 0; // real height without new-turn spacer
+    this.spaceFor = null;
     this.extraPad = 0;
     this.shown = [];
     this.viewPt = 0; // the viewport's height as reported (window pt)
@@ -50,8 +51,12 @@ export class Timeline {
     return this.viewPt / this.scale();
   }
 
+  get scrollHeight() {
+    return this.contentTotal + this.extraPad;
+  }
+
   get atEnd() {
-    return this.sticky || this.top >= Math.max(0, this.contentTotal - this.viewH) - 2;
+    return this.sticky || this.top >= Math.max(0, this.scrollHeight - this.viewH) - 2;
   }
 
   h(r) {
@@ -67,21 +72,23 @@ export class Timeline {
 
   scrub(y, height, cx) {
     this.motion = null;
-    const max = Math.max(0, this.contentTotal - this.viewH);
-    this.turnAnchor = this.want = null;
+    const max = Math.max(0, this.scrollHeight - this.viewH);
+    const wasAtEnd = this.turnAnchor && this.atEnd;
     this.top = max * Math.max(0, Math.min(1, y / Math.max(1, this.viewH - height)));
+    if (wasAtEnd && this.top >= max) return;
+    this.turnAnchor = this.want = null;
     this.sticky = this.top >= max;
+    if (this.sticky) this.toBottom();
     cx.notify();
   }
 
   scrollBy(dy) {
     this.motion = null;
     this.want = null;
+    if (!dy) return;
     if (this.turnAnchor) {
+      if (dy < 0 && this.atEnd) return;
       this.turnAnchor = null;
-      this.extraPad = 0;
-      this.total = this.contentTotal;
-      this.top = Math.min(this.top, Math.max(0, this.total - this.viewH));
     }
     if (this.total <= this.viewH) {
       this.sticky = true;
@@ -95,7 +102,7 @@ export class Timeline {
     if (this.sticky) return;
     this.top -= dy;
     if (this.top < 0) this.top = 0;
-    if (dy < 0 && this.top >= this.total - this.viewH - 2) this.sticky = true;
+    if (dy < 0 && this.top >= this.total - this.viewH - 2) this.toBottom();
   }
 
   // Debug: the rows built, in order, each with its y in the viewport (layout px).
@@ -116,6 +123,7 @@ export class Timeline {
     const to = Math.max(0, Math.min(target, this.contentTotal - this.viewH));
     const motion = this.motion = {};
     this.want = this.turnAnchor = this.anchor = null;
+    this.spaceFor = null;
     this.extraPad = 0;
     this.sticky = false;
     if (this.reducedMotion) {
@@ -146,6 +154,7 @@ export class Timeline {
     this.sticky = true;
     this.want = null;
     this.turnAnchor = null;
+    this.spaceFor = null;
     this.extraPad = 0;
   }
 
@@ -154,6 +163,8 @@ export class Timeline {
     this.motion = null;
     if (!id) return;
     this.turnAnchor = { id };
+    // Manual navigation stops positioning but still needs the same scroll range.
+    this.spaceFor = id;
     this.sticky = false;
     this.want = null;
   }
@@ -176,6 +187,7 @@ export class Timeline {
     if (!pos || pos.atEnd) return this.toBottom();
     this.sticky = false;
     this.turnAnchor = null;
+    this.spaceFor = null;
     this.extraPad = 0;
     if (pos.rowId) {
       this.want = { id: pos.rowId, frac: 0, at: -(pos.offsetWithinRow ?? 0), frames: 0, fallbackTop: pos.scrollOffset ?? 0 };
@@ -189,6 +201,8 @@ export class Timeline {
   // are measured.
   reveal(id, frac = 0, at = null) {
     this.motion = null;
+    this.turnAnchor = this.spaceFor = null;
+    this.extraPad = 0;
     this.want = { id, frac, at, frames: 0 };
   }
 
@@ -238,21 +252,22 @@ export class Timeline {
     total += pad;
     this.contentTotal = total;
     let extraPad = 0;
-    if (this.turnAnchor) {
-      const ai = items.findIndex((r) => r.id === this.turnAnchor.id);
+    if (this.spaceFor) {
+      const ai = items.findIndex((r) => r.id === this.spaceFor);
       if (ai >= 0) {
         const anchorOff = offs[ai];
         const afterH = total - anchorOff;
         if (anchorOff > TURN_ANCHOR_OFFSET) {
           extraPad = Math.max(0, (this.viewH - TURN_ANCHOR_OFFSET) - afterH);
         }
-        const effectiveTotal = total + extraPad;
-        const target = Math.max(0, anchorOff - TURN_ANCHOR_OFFSET);
-        this.top = Math.min(target, Math.max(0, effectiveTotal - this.viewH));
-        this.sticky = false;
+        if (this.turnAnchor) {
+          this.top = Math.max(0, anchorOff - TURN_ANCHOR_OFFSET);
+          this.sticky = false;
+        }
       } else {
         this.turnAnchor = null;
       }
+      if (!this.turnAnchor && !extraPad) this.spaceFor = null;
     }
     this.extraPad = extraPad;
     total += extraPad;
@@ -348,9 +363,9 @@ export class Timeline {
       })
       .on_scroll_wheel((e, cx) => this.wheel(e, cx))
       .child(place(v_flex().absolute().left(0).right(0)).children(children))
-      .when(this.contentTotal > this.viewH && this.viewH > 28 && Boolean(thumb), (e) => {
-        const h = Math.max(28, this.viewH ** 2 / this.contentTotal);
-        const y = (this.viewH - h) * Math.min(1, this.top / (this.contentTotal - this.viewH));
+      .when(this.scrollHeight > this.viewH && this.viewH > 28 && Boolean(thumb), (e) => {
+        const h = Math.max(28, this.viewH ** 2 / this.scrollHeight);
+        const y = (this.viewH - h) * Math.min(1, this.top / (this.scrollHeight - this.viewH));
         const track = div().id("timeline-track").absolute().right(0).top(0).bottom(0).w(10).cursor_pointer()
           .on_mouse_down("left", (ev, cx) => {
             cx.stop_propagation();

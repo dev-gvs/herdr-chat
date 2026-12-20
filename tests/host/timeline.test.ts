@@ -210,3 +210,32 @@ test("timeline: snapshotPosition and restorePosition round-trip reading position
   tl2.view(items, () => ({}), { pad: 100 });
   assert.equal(Math.round(tl2.top), Math.round(tl.top));
 });
+
+test("one wheel step moves a short new turn only by its delta, even as the reply grows", () => {
+  const tl = new Timeline("tl", () => 2);
+  tl.viewPt = 1600;
+  const items = [{ id: "previous", kind: "assistant" }, { id: "sent", kind: "user" }];
+  tl.heights.set("previous", 1200);
+  tl.heights.set("sent", 80);
+  const layout = () => tl.view(items, () => ({}), { pad: 150 });
+  tl.anchorTurn("sent");
+  layout();
+  const from = tl.top;
+  tl.scrollBy(-5);
+  assert.equal(tl.top, from);
+  tl.wheel({ delta: { y: 100 } }, { notify() {} });
+  layout();
+  assert.equal(tl.atEnd, false);
+  assert.equal(tl.top, from - 50);
+  items.push({ id: "reply", kind: "assistant" });
+  for (const h of [120, 600, 900]) {
+    tl.heights.set("reply", h);
+    layout();
+    assert.equal(tl.top, from - 50);
+  }
+  assert.equal(tl.extraPad, 0);
+  tl.scrollBy(-1000);
+  layout();
+  assert.equal(tl.sticky, true);
+  assert.equal(tl.top, tl.contentTotal - tl.viewH);
+});

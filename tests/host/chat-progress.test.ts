@@ -145,3 +145,28 @@ test("only explicit weekly account readings appear as members", async () => {
   ] } });
   assert.deepEqual(window?.members?.map(m => m.label), ["One", "Two"]);
 });
+
+test("live work follows the bottom unless the reader left the new turn", async () => {
+  const { Store } = await import("../../herdr-app/mods/chat/store.js");
+  for (const kind of ["tool", "thinking"]) for (const scrolled of [true, false]) {
+    const timeline = new Timeline("chat", () => 1);
+    const store = new Store();
+    store.state.phase = "working";
+    const chat = Object.assign(Object.create(Chat.prototype), {
+      timeline, store, pendingAnchor: true, syncIcons() {}, sessionKey() {}, providerName() {},
+      activity() {}, announcer: { observe() {} },
+    });
+    const patch = (id: string, kind: string) => chat.onRecord({ t: "patch", upsert: [{ id, kind }] }, {});
+    patch("old", "tool");
+    patch("sent", "user");
+    patch("old", "tool");
+    assert.equal(timeline.turnAnchor?.id, "sent");
+    timeline.total = timeline.contentTotal = 1000;
+    timeline.viewPt = 400;
+    timeline.top = 600;
+    if (scrolled) timeline.scrollBy(30);
+    patch("work", kind);
+    assert.equal(timeline.sticky, !scrolled);
+    if (scrolled) assert.equal(timeline.top, 570);
+  }
+});
