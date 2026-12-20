@@ -328,6 +328,7 @@ export class CodexAdapter implements ProviderAdapter {
       });
     };
 
+    host.starting?.("connecting");
     const init = await proc.request("initialize", { clientInfo: { name: CLIENT_NAME, title: "Herdr chat", version: CLIENT_VERSION }, capabilities: { experimentalApi: true } }, 30_000);
     const version = /^[^/\s]+\/(\d+\.\d+\.\d+[\w.-]*)/.exec(str(init?.userAgent) ?? "")?.[1] ?? null;
     this.serverVersion = version;
@@ -344,6 +345,7 @@ export class CodexAdapter implements ProviderAdapter {
       })
       .catch((e) => host.log(`model/list failed: ${errText(e)}`));
     this.refreshLimits().catch((e) => host.log(`account/rateLimits/read failed: ${errText(e)}`));
+    if (session) host.starting?.("resume");
     const resumed = await this.openThread(session);
     this.emitModel(); // the model list's reply emits it again
     this.startWatchdog();
@@ -605,10 +607,14 @@ export class CodexAdapter implements ProviderAdapter {
         this.emit({ type: "notice", level: "warning", source: "notify", text: "Codex is refreshing its sign-in…" });
         return;
       case "mcpServer/startupStatus/updated":
+        if (p.status === "starting") this.host?.starting?.("mcp");
         this.mcpSignIn.onStatus(p);
         return;
       case "mcpServer/oauthLogin/completed":
         this.mcpSignIn.onLoginCompleted(p);
+        return;
+      case "hook/started":
+        if (mine) this.host?.starting?.("hooks");
         return;
       case "hook/completed": {
         const run = p.run ?? {};

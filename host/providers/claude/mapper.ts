@@ -1,6 +1,7 @@
 // Claude Code stream-json records → normalized events. No I/O: the adapter
 // feeds it records (and tells it what it sent) and forwards what comes out.
 // Control requests and responses are the adapter's.
+import { toolArt } from "../../tool-art.ts";
 import type { NormalizedEvent, EventOf, AssistantBlock, ImageBlock, StopReason, Usage } from "../types.ts";
 import { ClaudePlans } from "./plans.ts";
 import { rateLimitEvents, assistantLimit } from "./limits.ts";
@@ -75,9 +76,14 @@ export function toolEnded(b: Rec, name: string, tur: unknown, declined: boolean,
   else if ((name === "Agent" || name === "Task") && Array.isArray(t?.content)) output = textOf(t!.content) || output;
   const images = imagesOf(b.content);
   return {
-    type: "tool_ended", callId: String(b.tool_use_id), name, isError: b.is_error === true, ...(declined ? { declined: true } : {}),
+    type: "tool_ended", ...toolArt(t ?? b), callId: String(b.tool_use_id), name, isError: b.is_error === true, ...(declined ? { declined: true } : {}),
     output, ...(images.length ? { images } : {}), ...(t ? { result: t } : {}), ...(parent ? { parent } : {}),
   };
+}
+
+export function claudeToolArt(rec: Rec, block: Rec) {
+  const meta = Array.isArray(rec.tool_use_meta) && rec.tool_use_meta.find((x: Rec) => x?.id === block.id);
+  return meta ? toolArt({ iconUrl: meta.icon_url, iconUrlDark: meta.icon_url_dark }) : toolArt(block);
 }
 
 export class ClaudeMapper {
@@ -310,14 +316,14 @@ export class ClaudeMapper {
 
   // ---------------------------------------------------------------- assistant records
 
-  private toolCall(index: number | undefined, b: Rec, parent?: string): NormalizedEvent[] {
+  private toolCall(rec: Rec, index: number | undefined, b: Rec, parent?: string): NormalizedEvent[] {
     const callId = String(b.id);
     const name = String(b.name ?? "tool");
     this.toolNames.set(callId, name);
     const p = parent ? { parent } : {};
     return [
       { type: "tool_call", ...(index !== undefined ? { index } : {}), callId, name, args: b.input, ...p },
-      { type: "tool_started", callId, name, args: b.input, ...p },
+      { type: "tool_started", ...claudeToolArt(rec, b), callId, name, args: b.input, ...p },
     ];
   }
 
@@ -332,7 +338,7 @@ export class ClaudeMapper {
         b.type === "text" && b.text ? { type: "text", text: b.text } : b.type === "thinking" && b.thinking ? { type: "thinking", text: b.thinking } : null,
       );
       if (content.some(Boolean)) out.push({ type: "assistant_end", content, parent });
-      for (const b of blocks) if (b.type === "tool_use") out.push(...this.toolCall(undefined, b, parent));
+      for (const b of blocks) if (b.type === "tool_use") out.push(...this.toolCall(rec, undefined, b, parent));
       return out;
     }
     if (m.model === "<synthetic>" || !this.msg || (this.msg.id && m.id && this.msg.id !== m.id)) {
@@ -354,7 +360,7 @@ export class ClaudeMapper {
         this.turnText = true;
         if (isError) this.turnError = true;
       }
-      for (const b of blocks) if (b.type === "tool_use") out.push(...this.toolCall(undefined, b));
+      for (const b of blocks) if (b.type === "tool_use") out.push(...this.toolCall(rec, undefined, b));
       return out;
     }
     // Streaming: one record per finished block, for the block that's open.
@@ -366,7 +372,7 @@ export class ClaudeMapper {
         for (const [i, x] of msg.blocks) if (x.kind === "tool" && x.callId === b.id) index = i;
         const x = index !== undefined ? msg.blocks.get(index) : undefined;
         if (x) x.args = b.input;
-        out.push(...this.toolCall(index, b));
+        out.push(...this.toolCall(rec, index, b));
       } else if (b.type === "text" || b.type === "thinking") {
         const kind = b.type as "text" | "thinking";
         const text = String(kind === "text" ? b.text ?? "" : b.thinking ?? "");

@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
 import { Workflows } from "./workflow.ts";
 import { readTranscript, promptText } from "./sessions.ts";
-import { imagesOf, stopHookNotice, textOf, toolEnded, usageOf } from "./mapper.ts";
+import { claudeToolArt, imagesOf, stopHookNotice, textOf, toolEnded, usageOf } from "./mapper.ts";
 import { shellEvents, shellOutput, splitShellBlocks } from "./shell.ts";
 import type { NormalizedEvent, AssistantBlock, StopReason } from "../types.ts";
 
@@ -102,7 +102,7 @@ function emitAssistant(group: Rec[], ctx: Ctx, parent?: string): void {
       for (const b of c) {
         if (b.type !== "tool_use") continue;
         ctx.names.set(String(b.id), String(b.name ?? "tool"));
-        ctx.out.push({ type: "tool_call", callId: String(b.id), name: String(b.name ?? "tool"), args: b.input, ...p, ...(ts ? { ts } : {}) });
+        ctx.out.push({ type: "tool_call", ...claudeToolArt(r, b), callId: String(b.id), name: String(b.name ?? "tool"), args: b.input, ...p, ...(ts ? { ts } : {}) });
       }
     }
     return;
@@ -115,7 +115,13 @@ function emitAssistant(group: Rec[], ctx: Ctx, parent?: string): void {
     type: "assistant_end", content, stopReason: isError ? "error" : stop, ...(isError ? { error: textOf(blocks) || String(first.error) } : {}),
     ...(usage ? { usage } : {}), ...(!synthetic && typeof m.model === "string" ? { model: m.model } : {}), ...(ts ? { ts } : {}),
   });
-  for (const b of blocks) if (b.type === "tool_use") ctx.out.push({ type: "tool_call", callId: String(b.id), name: String(b.name ?? "tool"), args: b.input, ...(ts ? { ts } : {}) });
+  for (const r of group) {
+    if (!Array.isArray(r.message?.content)) continue;
+    for (const b of r.message.content) {
+      if (b.type !== "tool_use") continue;
+      ctx.out.push({ type: "tool_call", ...claudeToolArt(r, b), callId: String(b.id), name: String(b.name ?? "tool"), args: b.input, ...(ts ? { ts } : {}) });
+    }
+  }
 }
 
 function emitRecords(records: Rec[], ctx: Ctx, parent?: string): void {

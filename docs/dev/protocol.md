@@ -140,6 +140,7 @@ images, the agent), `serve` claims the chat (`host/claim.ts`):
 
 ```ts
 type ChatState = {
+  startingPhase?: "connecting" | "plugins" | "mcp" | "hooks" | "skills" | "resume" | null;
   phase: "starting" | "idle" | "working" | "compacting" | "handoff" | "exited" | "error";
   error: string | null;          // last fatal or startup error, plain text
   cwd: string;
@@ -209,6 +210,8 @@ type Item =
   | { id; kind: "thinking"; ts; text: string; streaming: boolean; durationMs?: number;
       interrupted?: true }   // a stop cut it off while it streamed
   | { id; kind: "tool"; ts; toolCallId: string; name: string;
+      art?: { app?: string; kind?: "browser" | "computer" };
+      iconPath?: string;         // a cached logo or favicon for the current theme
       title: string;              // one line: "$ ls -la", "Read src/x.ts:10-40", "Edit src/x.ts", "mcp figma · get_file"
       status: "pending" | "running" | "done" | "error";
       args: string;               // pretty JSON, bounded
@@ -327,7 +330,7 @@ type ToolDetail =
 | `attach_image` | `path` | `{path, size}` | a copy of an image file (a drop) as an attachment, `<ms>-<hex>-<name>` (a name over 200 bytes is shortened, its extension kept). It checks the file as `send` does and fails with the same messages (type, unreadable or over 64 MiB, not a valid PNG/JPEG/GIF/WebP). `size` (v3.7): its pixel size `{w, h}`, or null |
 | `stage_file` | `path` | `{path, name, bytes}` or `{directory:true}` | Copy a regular file up to 256 MiB into the chat. The host sends non-image files as local references. Directories stay in the prompt as mentions. |
 | `stash_files` | `entry, action, paths?` | `{paths}` or `{}` | Save copies outside per-chat cleanup, restore to the receiving chat or delete by stash ID. A null restored path means an unreadable file. |
-| `desktop_icons` | `names` | `{paths}` | Resolve up to 48 installed application names into cached PNG paths when available. |
+| `desktop_icons` | `names` | `{paths}` | Resolve up to 48 installed application names into cached PNG or SVG paths when available. |
 | `toggle_read` | — | `{unread}` | Change attention status for an idle terminal without changing pending approvals. |
 | `attach_file` | `path` | `{path, name, bytes, pages}` | v3.8: a copy of a PDF (a drop or the paperclip) as an attachment, named as `attach_image` names one. It fails with "Could not read file (or larger than 64 MiB)", "File is empty" or "Not a valid PDF file". `pages`: the page count when the page tree can be read without decoding streams, else null |
 | `detach_image` | `path` | `{}` | the chip's ✕: removes an attachment, unless a held or queued message lists it. Any path outside the chat's attachments is left alone |
@@ -464,7 +467,7 @@ marks it with a "(Recommended)" suffix, which stays in the label because the ans
 // tool items: status may be "declined" (a permission was denied or the tool was blocked by a rule)
 ToolDetail +=
   | { type: "web"; tool: "fetch" | "search"; url?: string; query?: string }
-  | { type: "agent"; description: string; agentType?: string }                        // subagent (Claude Agent/Task, Codex collab)
+  | { type: "agent"; description: string; agentType?: string; count?: number }                        // subagent (Claude Agent/Task, Codex collab)
 ```
 
 ### Ops

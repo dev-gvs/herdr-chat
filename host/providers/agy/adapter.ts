@@ -348,6 +348,7 @@ export class AgyAdapter implements ProviderAdapter {
       });
     };
 
+    host.starting?.("connecting");
     const init = await p.request("initialize", {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
@@ -359,6 +360,7 @@ export class AgyAdapter implements ProviderAdapter {
     this.limitsSupported = supportsUsage(version);
 
     if (session) {
+      host.starting?.("resume");
       const hasHistory = await this.openExistingSession(p, session);
       return { streaming: false, hasHistory };
     }

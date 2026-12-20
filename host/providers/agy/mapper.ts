@@ -1,5 +1,6 @@
 // Pure translation of Antigravity ACP `session/update` notifications into
 // herdr-chat NormalizedEvents, used for both live runs and `session/load` replay.
+import { toolArt } from "../../tool-art.ts";
 import type {
   AssistantBlock,
   ImageBlock,
@@ -83,7 +84,7 @@ export function mapUsage(raw: unknown): Usage | undefined {
 function toolEnded(u: Rec, status: string, callId: string, name: string, args: unknown, out: { output: string; images: ImageBlock[] }): NormalizedEvent {
   const exitCode = typeof u.rawOutput?.exit_code === "number" ? u.rawOutput.exit_code : undefined;
   return {
-    type: "tool_ended",
+    type: "tool_ended", ...toolArt(u),
     callId,
     name,
     args,
@@ -247,7 +248,7 @@ export class AgyMapper {
         this.blocks[index] = { type: "toolCall", callId, name, args };
         this.toolsSeen.set(callId, { name, args, ended: false });
         out.push({ type: "tool_call", index, callId, name, args });
-        out.push({ type: "tool_started", callId, name, args });
+        out.push({ type: "tool_started", callId, name, args, ...toolArt(u) });
         const status = str(u.status);
         if (status === "completed" || status === "failed" || status === "cancelled") {
           this.toolsSeen.get(callId)!.ended = true;
@@ -269,7 +270,7 @@ export class AgyMapper {
           this.blocks[index] = { type: "toolCall", callId, name, args: args ?? {} };
           this.toolsSeen.set(callId, { name, args: args ?? {}, ended: false });
           out.push({ type: "tool_call", index, callId, name, args: args ?? {} });
-          out.push({ type: "tool_started", callId, name, args: args ?? {} });
+          out.push({ type: "tool_started", ...toolArt(u), callId, name, args: args ?? {} });
         }
         const status = str(u.status);
         const { output, images } = extractToolOutput(u);

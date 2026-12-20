@@ -8,6 +8,7 @@
 // (a tool, a user message) closes the segment. Tools are their own cards.
 // A subagent's thread (collabAgentToolCall spawnAgent → receiverThreadIds)
 // maps every event to `parent: <the spawn call id>`.
+import { toolArt } from "../../tool-art.ts";
 import type { NormalizedEvent, AssistantBlock, ImageBlock, Usage, PlanStep, SkillRef } from "../types.ts";
 
 type Rec = Record<string, any>;
@@ -386,7 +387,7 @@ export class CodexMapper {
     const open = this.tools.get(id);
     if (phase === "started") {
       if (!open) this.tools.set(id, { thread, name: type, args, output: "", startedAt: Date.now() });
-      out.push({ type: "tool_started", callId: id, name: type, args, ...shell });
+      out.push({ type: "tool_started", callId: id, name: type, args, ...shell, ...toolArt(item) });
       return this.stamp(thread, out);
     }
     if (type === "collabAgentToolCall" && item.tool === "spawnAgent") {
@@ -395,13 +396,13 @@ export class CodexMapper {
     if (str(item.status) === "inProgress") {
       // A completed-looking record of a tool still running (history of an interrupted turn): leave it open.
       if (!open) this.tools.set(id, { thread, name: type, args, output: str(item.aggregatedOutput) ?? "", startedAt: Date.now() });
-      out.push({ type: "tool_started", callId: id, name: type, args, ...shell });
+      out.push({ type: "tool_started", callId: id, name: type, args, ...shell, ...toolArt(item) });
       return this.stamp(thread, out);
     }
     this.tools.delete(id);
     const r = toolResult(item, open?.output ?? "", this.opts.readImage);
     const durationMs = num(item.durationMs);
-    out.push({ type: "tool_started", callId: id, name: type, args, ...shell });
+    out.push({ type: "tool_started", callId: id, name: type, args, ...shell, ...toolArt(item) });
     out.push({
       type: "tool_ended", callId: id, name: type, args, isError: r.isError, ...(r.declined ? { declined: true } : {}), ...shell,
       output: r.output, ...(r.images.length ? { images: r.images } : {}), result: item, ...(durationMs !== undefined ? { durationMs } : {}),

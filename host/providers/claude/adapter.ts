@@ -213,6 +213,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       this.bindProcess(p, host);
       return p;
     };
+    host.starting?.("connecting");
     let p = spawn(args);
     let init: Rec;
     for (let attempt = 0; ; attempt++) {
@@ -231,6 +232,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         p = spawn(attempt ? [...args, "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}'] : args);
       }
     }
+    if (session) host.starting?.("resume");
     this.models = Array.isArray(init.models) ? init.models : [];
     this.commandList = Array.isArray(init.commands) ? init.commands : [];
     // A transcript names the full model id; the picker shows the entry it resolves from.
@@ -501,6 +503,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   private onSystem(rec: Rec): void {
+    if (rec.subtype === "hook_started") this.host?.starting?.("hooks");
+    if (rec.subtype === "status" && ["plugins", "mcp", "hooks", "skills"].includes(rec.status)) this.host?.starting?.(rec.status);
     const id = rec.task_id;
     if (rec.subtype === "task_started" && typeof id === "string" && typeof rec.tool_use_id === "string") {
       const call = rec.tool_use_id;

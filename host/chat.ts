@@ -3,7 +3,7 @@
 // only through host/providers/types.ts.
 import { mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { desktopIconCandidates } from "./platform.ts";
+import { desktopIcons } from "./desktop-icons.ts";
 import { commandLines, execFileResolved, unwrapEnv } from "./process.ts";
 import { programName } from "./providers/tui.ts";
 import { createHash, randomUUID } from "node:crypto";
@@ -77,6 +77,7 @@ const diffLinesOf = (diff: string, path: string) => {
   return { diffLines: r.lines, added: r.added, removed: r.removed };
 };
 export type ChatState = {
+  startingPhase?: import("./providers/types.ts").StartingPhase | null;
   phase: Phase;
   error: string | null;
   cwd: string;
@@ -359,6 +360,7 @@ export class Chat {
   // ---------------------------------------------------------------- publishing
 
   private set(patch: Partial<ChatState>): void {
+    if (patch.phase && patch.phase !== "starting" && this.state.startingPhase) patch.startingPhase = null;
     for (const k of Object.keys(patch) as (keyof ChatState)[]) {
       const v = patch[k];
       if (JSON.stringify(this.state[k]) === JSON.stringify(v)) continue;
@@ -461,6 +463,9 @@ export class Chat {
   private hostFor(gen: number): AdapterHost {
     const chat = this;
     return {
+      starting: (startingPhase) => {
+        if (gen === chat.generation && chat.state.phase === "starting") chat.set({ startingPhase });
+      },
       emit: (ev) => {
         if (gen === chat.generation) chat.onEvent(ev);
       },
@@ -496,7 +501,7 @@ export class Chat {
       this.enterConflict(sessionFile!, conflict);
       return;
     }
-    this.set({ phase: "starting", error: null, sessionFile, conflict: null, historyPending: sessionFile !== null });
+    this.set({ phase: "starting", startingPhase: sessionFile ? "resume" : null, error: null, sessionFile, conflict: null, historyPending: sessionFile !== null });
     this.warm = warmRender().catch((e) => this.opts.log(`render warm-up failed: ${errText(e)}`)); // while the agent starts
     void this.boot(gen, sessionFile);
   }
@@ -2460,7 +2465,7 @@ export class Chat {
   setTheme(colors: unknown, dark: unknown): void {
     if (!colors || typeof colors !== "object") throw new Error("set_theme needs `colors`");
     if (!this.render.setTheme(colors as Rec, dark !== false)) return;
-    for (const it of this.timeline.items) if (this.render.hasMermaid(it)) this.timeline.touch(it.id);
+    for (const it of this.timeline.items) if (this.render.hasMermaid(it) || (it.kind === "tool" && (it.art?.dark || it.art?.page || it.detail.type === "web" || (it.detail.type === "generic" && it.detail.server === "github")))) this.timeline.touch(it.id);
     this.schedule();
   }
 
@@ -2610,22 +2615,8 @@ export class Chat {
         return this.clipboardImage();
       case "attach_image":
         return this.opts.attachments.fromFile(String(a.path ?? ""));
-      case "desktop_icons": {
-        const paths: Record<string, string> = {};
-        if (!this.opts.imageDir || !Array.isArray(a.names)) return { paths };
-        for (const name of a.names.slice(0, 48)) {
-          if (typeof name !== "string") continue;
-          const source = desktopIconCandidates(name).find(path => existsSync(path));
-          if (!source) continue;
-          try {
-            mkdirSync(this.opts.imageDir, { recursive: true });
-            const dest = join(this.opts.imageDir, "icon-" + name + ".png");
-            writeFileSync(dest, readFileSync(source), { mode: 0o600 });
-            paths[name] = dest;
-          } catch { /* A removed application can disappear during lookup. */ }
-        }
-        return { paths };
-      }
+      case "desktop_icons":
+        return { paths: this.opts.imageDir && Array.isArray(a.names) ? await desktopIcons(this.opts.imageDir, a.names) : {} };
       case "stage_file":
         return this.opts.attachments.stage(String(a.path ?? ""));
       case "stash_files":

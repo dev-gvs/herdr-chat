@@ -2,6 +2,7 @@
 // events and `get_messages` history into normalized events, and carries out
 // the core's commands. The settle fallback (a `get_state` probe after a quiet
 // spell) lives here because it is Pi's.
+import { toolArt } from "../../tool-art.ts";
 import { modelDetails } from "../types.ts";
 import { basename, dirname, join } from "node:path";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -117,7 +118,7 @@ export function historyEvents(messages: Rec[]): NormalizedEvent[] {
         const result = { content: m.content, details: m.details };
         const durationMs = num(m.durationMs);
         out.push({
-          type: "tool_ended", callId: String(m.toolCallId), name: str(m.toolName) ?? "tool", isError: m.isError === true,
+          type: "tool_ended", ...toolArt(m), callId: String(m.toolCallId), name: str(m.toolName) ?? "tool", isError: m.isError === true,
           output: resultText(result), images: resultImages(result), result, ...(durationMs !== undefined ? { durationMs } : {}), ts,
         });
         break;
@@ -218,6 +219,7 @@ export class PiAdapter implements ProviderAdapter {
       });
     };
     this.probeVersion(host);
+    host.starting?.(session ? "resume" : "connecting");
     const st = (await pi.request("get_state", {}, 0)) as Rec;
     this.applyState(st);
     return { streaming: st.isStreaming === true, hasHistory: (st.messageCount ?? 0) > 0 };
@@ -317,7 +319,7 @@ export class PiAdapter implements ProviderAdapter {
         if (ev.message?.role === "assistant") this.emit(assistantEnd(ev.message));
         return;
       case "tool_execution_start":
-        this.emit({ type: "tool_started", callId: String(ev.toolCallId), name: str(ev.toolName) ?? "tool", args: ev.args });
+        this.emit({ type: "tool_started", ...toolArt(ev), callId: String(ev.toolCallId), name: str(ev.toolName) ?? "tool", args: ev.args });
         return;
       case "tool_execution_update":
         this.emit({
@@ -328,7 +330,7 @@ export class PiAdapter implements ProviderAdapter {
       case "tool_execution_end": {
         const durationMs = num(ev.durationMs);
         this.emit({
-          type: "tool_ended", callId: String(ev.toolCallId), name: str(ev.toolName) ?? "tool", args: ev.args, isError: ev.isError === true,
+          type: "tool_ended", ...toolArt(ev), callId: String(ev.toolCallId), name: str(ev.toolName) ?? "tool", args: ev.args, isError: ev.isError === true,
           output: resultText(ev.result), images: resultImages(ev.result), result: ev.result, ...(durationMs !== undefined ? { durationMs } : {}),
         });
         return;

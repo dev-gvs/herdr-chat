@@ -411,7 +411,10 @@ export class FindBar {
           try {
             const page = await v.req("history_window", { target: id, gaps: v.store.gaps() }, cx);
             if (snapshot !== v.store.snapshots) return;
-            if (v.store.insertWindow(page) && !page.after) v.timeline.prepended(page.items);
+            if (v.store.insertWindow(page)) {
+              v.syncIcons?.(page.items, cx);
+              if (!page.after) v.timeline.prepended(page.items);
+            }
           } catch (e) {
             if (!/unknown|unsupported/i.test(message(e))) throw e;
           }
@@ -422,6 +425,7 @@ export class FindBar {
           const older = d?.items ?? [];
           v.timeline.prepended(older);
           v.store.prepend(older, d?.hasOlder);
+          v.syncIcons?.(older, cx);
           if (!older.length) break;
         }
       } catch (e) {

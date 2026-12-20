@@ -50,7 +50,8 @@ export const CODEX_TOOLS: ToolMap = {
     if (name === "commandExecution") return commandAction(a.commandActions, rel);
     if (name === "collabAgentToolCall" && str(a.tool) && a.tool !== "spawnAgent") {
       const description = str(a.prompt) ?? "";
-      return { title: `${AGENT_VERBS[a.tool] ?? a.tool}${description ? ` ${firstLine(description, 80)}` : ""}`, detail: { type: "agent", description, agentType: a.tool } };
+      const count = a.tool === "wait" && Array.isArray(a.receiverThreadIds) ? a.receiverThreadIds.length : 1;
+      return { title: `${AGENT_VERBS[a.tool] ?? a.tool}${description ? ` ${firstLine(description, 80)}` : ""}`, detail: { type: "agent", description, agentType: a.tool, ...(count > 1 ? { count } : {}) } };
     }
     if (name === "dynamicToolCall" && str(a.tool)) {
       const ns = str(a.namespace);

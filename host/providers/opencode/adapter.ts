@@ -299,6 +299,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       });
     };
 
+    host.starting?.("connecting");
     const init = await p.request("initialize", {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
@@ -309,6 +310,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
     this.emit({ type: "version", version });
 
     if (session) {
+      host.starting?.("resume");
       const hasHistory = await this.openExistingSession(p, session);
       return { streaming: false, hasHistory };
     }

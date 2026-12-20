@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { iconSources } from "./tool-art.ts";
 import { splitBlocks } from "./blocks.ts";
 import { linkDefs, mapTree, splitImages, type Defs, type MdImage } from "./mdimages.ts";
 import type { MediaCache } from "./media.ts";
@@ -196,7 +197,7 @@ export function diffLines(diff: string, path: string): { lines: DiffLine[]; adde
   return { lines, added, removed };
 }
 
-type Seen = { warm: boolean; text?: string; streaming?: boolean; theme?: string; output?: string; status?: string; detail?: object; diff?: string | null };
+type Seen = { art?: object; warm: boolean; text?: string; streaming?: boolean; theme?: string; output?: string; status?: string; detail?: object; diff?: string | null };
 
 /** A link to an image by its extension (T3 Code's mediaKindFromPath "image"). */
 function isImageLink(href: string): boolean {
@@ -347,7 +348,7 @@ export class Renderer {
     return out;
   }
 
-  private file(item: AssistantItem, src: string, srcs: Set<string>): MediaFile {
+  private file(item: AssistantItem | ToolItem, src: string, srcs: Set<string>): MediaFile {
     srcs.add(src);
     const s = this.media!.lookup(src, () => {
       this.seen.delete(item);
@@ -407,8 +408,21 @@ export class Renderer {
     const d = item.detail;
     const diff = d.type === "edit" || d.type === "write" ? (d.diff ?? null) : null;
     const s = this.seen.get(item);
-    if (s && s.warm === warm && s.output === item.output && s.status === item.status && s.detail === d && s.diff === diff) return;
-    this.seen.set(item, { warm, output: item.output, status: item.status, detail: d, diff });
+    if (s && !this.redo.has(item.id) && s.art === item.art && s.theme === this.themeKey && s.warm === warm && s.output === item.output && s.status === item.status && s.detail === d && s.diff === diff) return;
+    this.seen.set(item, { warm, art: item.art, theme: this.themeKey, output: item.output, status: item.status, detail: d, diff });
+    this.redo.delete(item.id);
+    delete item.iconPath;
+    if (this.media) {
+      const sources = new Set<string>();
+      for (const url of iconSources(item.art, d, this.theme.dark)) {
+        if (!url || sources.has(url)) continue;
+        const file = this.file(item, url, sources);
+        if (file.status === "ready") item.iconPath = file.path;
+        if (file.status !== "error") break;
+      }
+      if (sources.size) this.sources.set(item.id, sources);
+      else this.sources.delete(item.id);
+    }
     if (d.type === "bash") {
       if (!item.output) delete item.outputLines;
       else {

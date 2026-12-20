@@ -27,6 +27,7 @@
 //   status:toggle-hidden, statuses (the +N popover), plan (opens or closes the plan strip's steps),
 //   handoff:return|show|close|cancel (the hand-off banner), conflict:go|take
 
+import { appName } from "./workicons.js";
 import { View, div } from "gpui-kit";
 import { fps_monitor } from "gpui-fps";
 import { v_flex, h_flex, Popup, TextView } from "gpui-base";
@@ -44,6 +45,7 @@ import { readTimelinePosition, rememberTimelinePosition } from "./scrollmem.js";
 import { WorkGroupScroller } from "./workscroll.js";
 import { ThreadAnnouncer, withA11y } from "./announcer.js";
 import { lineOf, planProgress, row, samePlan } from "./cards.js";
+import { liveActivity, startingLabel } from "./activity.js";
 import { buildRows, cardLive, groupCards } from "./rows.js";
 import { isAgentSwitch, switchLabel } from "./switchrow.js";
 import { space } from "./space.js";
@@ -1008,17 +1010,19 @@ export default class HerdrChat extends View {
   syncIcons(items, cx) {
     const names = new Set();
     for (const it of items) {
-      const name = it.detail?.server || it.detail?.app || it.detail?.command?.trim().split(/\s+/)[0]?.split("/").pop();
-      if (name && /^[a-z0-9][a-z0-9_.-]{0,79}$/i.test(name) && !this.desktopIcons.has(name)) names.add(name);
-      if (names.size === 48) break;
+      const name = appName(it);
+      if (name && /^[a-z0-9][a-z0-9_. -]{0,79}$/i.test(name) && !this.desktopIcons.has(name)) names.add(name);
     }
     if (!names.size) return;
     for (const name of names) this.desktopIcons.set(name, null);
     cx.spawn(async cx => {
       try {
-        const { paths } = await this.req("desktop_icons", { names: [...names] }, cx);
-        for (const [name, path] of Object.entries(paths)) this.desktopIcons.set(name, path);
-        if (Object.keys(paths).length) cx.notify();
+        const pending = [...names];
+        while (pending.length) {
+          const { paths } = await this.req("desktop_icons", { names: pending.splice(0, 48) }, cx);
+          for (const [name, path] of Object.entries(paths)) this.desktopIcons.set(name, path);
+          if (Object.keys(paths).length) cx.notify();
+        }
       } catch { /* Older hosts have semantic icons only. */ }
     });
   }
@@ -1026,7 +1030,7 @@ export default class HerdrChat extends View {
   syncCode(cx) {
     const seen = new Set();
     const items = this.store.items;
-    this.syncIcons(items.slice(-400), cx);
+    this.syncIcons(items.slice(-400).reverse(), cx);
     this.siteIcons = new Map();
     for (let i = Math.max(0, items.length - 400); i < items.length; i++) {
       const it = items[i];
@@ -3947,14 +3951,14 @@ export default class HerdrChat extends View {
     if (c.status === "undecided") return null;
     if (c.status === "stopped") return row(t.blocked, icon("alert", 13), "The chat's host stopped. The session is kept.", restart("Restart"));
     if (c.status === "failed") return row(t.ansi1, icon("alert", 13), c.error ?? "Couldn't start the host", restart("Retry"));
-    if (c.status === "starting") return row(t.muted, spinner(12), `Starting ${this.providerName()}…`);
+    if (c.status === "starting") return row(t.muted, providerIcon(this.providerId(), 16), startingLabel(this.providerName()));
     if (c.status === "connecting" && !this.store.loaded) return row(t.muted, spinner(12), c.error ? `Connecting… (${c.error})` : "Connecting…");
     if (c.status === "reconnecting" || c.status === "connecting") return row(t.blocked, spinner(12), "Reconnecting…");
     if (s.phase === "exited" || s.phase === "error") return row(t.ansi1, icon("alert", 13), s.error ?? `${this.providerName()} exited`, restart(`Restart ${this.providerName()}`));
     const backendSt = (s.statuses ?? []).find((x) => x.key === "local-backend");
     const backendText = backendSt ? spansText(backendSt.spans).trim() : "";
     if (backendText) return row(t.muted, spinner(12), backendText);
-    if (s.phase === "starting" && !this.store.items.some(it => it.kind === "user")) return row(t.muted, spinner(12), `Starting ${this.displayModel()?.name ?? this.providerName()}…`);
+    if (s.phase === "starting" && !this.store.items.some(it => it.kind === "user")) return row(t.muted, providerIcon(this.providerId(), 16), startingLabel(this.providerName(), s.startingPhase));
     if (s.phase === "handoff") {
       if (this.confirmClose) return row(t.blocked, icon("terminal", 13), `Close ${this.providerName()}'s terminal UI? What it's doing there stops.`,
         [["handoff-close", "Close it", "handoff:close"], ["handoff-cancel", "Cancel", "handoff:cancel"]]);
@@ -3986,26 +3990,8 @@ export default class HerdrChat extends View {
     return !this.store.hasOlder && !this.store.items.some((it) => it.kind !== "notice") && !this.store.working();
   }
 
-  // What the activity line says while Pi works or waits.
   activity() {
-    const s = this.store.state;
-    if (this.visibleDialog()) return { text: "Waiting for you", waiting: true, since: null };
-    if (s.phase === "starting") return { text: "Starting " + this.providerName() + "…", starting: true };
-    if (s.phase === "compacting") return null;
-    if (s.phase !== "working") return null;
-    // As t3code: one live line at the tail, only while nothing above shows the
-    // work (a running tool or a thought shimmers on its own row, streaming text is visible).
-    const items = this.store.items;
-    let since = null;
-    for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === "user") { since = items[i].ts ?? null; break; }
-    for (let i = items.length - 1; i >= 0 && i >= items.length - 40; i--) {
-      const it = items[i];
-      if (it.kind === "tool" && (it.status === "running" || it.status === "pending")) return null;
-      if (it.kind === "thinking" && it.streaming) return null;
-      if (it.kind === "assistant" && it.streaming) return it.text ? null : { text: "Thinking", since };
-      if (it.kind === "user") break;
-    }
-    return { text: "Thinking", since };
+    return liveActivity(this.store.state, this.store.items, this.providerName(), this.find?.visibility ?? this.visibility, this.visibleDialog());
   }
 
   get maxWidth() {
@@ -4125,6 +4111,7 @@ export default class HerdrChat extends View {
           const snapshot = this.store.snapshots;
           const page = await this.req("history_window", { target: gap.before, gaps: [gap] }, cx);
           if (snapshot === this.store.snapshots && this.store.insertWindow(page)) {
+            this.syncIcons(page.items, cx);
             this.timeline.prepended();
             this.debug.mark();
           }
@@ -4188,7 +4175,7 @@ export default class HerdrChat extends View {
       setSvgHover: (key, on, cx) => this.setSvgHover(key, on, cx), groupOpen: (id) => this.groups.get(id),
       groupAnim: (id) => this.groupAnims.get(id) ?? null, groupMeasured: (id, h, cx) => this.groupMeasured(id, h, cx),
       modelName: (m) => this.modelName(m), showCost: this.caps()?.cost !== false, planCards: this.planCards,
-      mcpCards: this.mcpCards, mcpSignIn: this.caps()?.mcpSignIn === true, agentName: this.providerName(), provider: this.store.state.provider ?? this.provider ?? null,
+      mcpCards: this.mcpCards, mcpSignIn: this.caps()?.mcpSignIn === true, agentName: this.providerName(), provider: this.providerId(),
       childNeedsApproval: (it) => approvals.some((p) => p.title && it.title?.includes(p.title)),
       children: this.children, color: (fg) => (fg?.startsWith("#") ? fg : theme()[fg] ?? null),
       openSource: (id, cx) => this.focusChat(id, cx),
@@ -4615,6 +4602,7 @@ export default class HerdrChat extends View {
         if (this.store.items[0]?.id !== before || snapshot !== this.store.snapshots) return;
         this.timeline.prepended();
         this.store.prepend(older, d?.hasOlder);
+        this.syncIcons(older, cx);
       } catch (e) {
         if (snapshot === this.store.snapshots) this.historyFailure = message(e);
       } finally {

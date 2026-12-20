@@ -115,3 +115,30 @@ test("rejected commands in saved notices do not expose the shell invocation", ()
   assert.ok(rendered.includes("Codex blocked a shell command."));
   assert.ok(!rendered.includes(text));
 });
+
+test("live activity prioritizes startup, subagent waits, Zen previews and Thinking", async () => {
+  const { liveActivity } = await import("../../herdr-app/mods/chat/activity.js");
+  const items = [{ kind: "user" }, { kind: "thinking", text: "**Read files**\nDetails" },
+    { kind: "tool", status: "running", detail: { agentType: "wait", count: 2 } }];
+  const render = (state: object) => row({ kind: "activity" }, { ...ctx(), provider: "codex", activity: liveActivity(state, items, "Codex", "zen", false) });
+  const start = render({ phase: "starting", startingPhase: "mcp" });
+  assert.ok(texts(start).includes("Starting Codex MCP servers"));
+  assert.ok(nodes(start).some(n => n._path === "mods/chat/icons/providers/codex.svg"));
+  const working = { phase: "working" };
+  const wait = render(working);
+  assert.ok(texts(wait).includes("Waiting on 2 subagents"));
+  assert.ok(nodes(wait).some(n => n._path === "mods/chat/icons/bot.svg"));
+  items.pop();
+  assert.ok(texts(render(working)).includes("Read files"));
+  items.pop();
+  assert.ok(texts(render(working)).includes("Thinking"));
+});
+
+test("full-color icons show failure separately and keep semantic fallbacks", () => {
+  const item = { id: "m", name: "browser", detail: { type: "generic", tool: "browser" }, status: "error" };
+  const paths = (x: object) => nodes(tool({ ...item, ...x }, ctx())).map(n => n._path);
+  assert.ok(paths({}).includes("mods/chat/icons/browser.svg"));
+  const failed = paths({ iconPath: "/tmp/icon.png" });
+  assert.ok(failed.includes("icon.png") && failed.includes("mods/chat/icons/x.svg"));
+  assert.ok(paths({ iconPath: "/elsewhere/icon.png" }).includes("mods/chat/icons/browser.svg"));
+});

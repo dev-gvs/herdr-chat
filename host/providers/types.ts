@@ -208,9 +208,9 @@ export type NormalizedEvent = Common &
     | { type: "tool_call_start"; index: number; callId: string; name: string }
     | { type: "tool_call_delta"; index: number; delta: string }
     /** The call is complete; not running yet. */
-    | { type: "tool_call"; index?: number; callId: string; name: string; args: unknown }
+    | { type: "tool_call"; art?: import("../tool-art.ts").ToolArt; index?: number; callId: string; name: string; args: unknown }
     /** `shell`: a `!command` the person ran, not the agent's call. */
-    | { type: "tool_started"; callId: string; name: string; args?: unknown; shell?: true }
+    | { type: "tool_started"; art?: import("../tool-art.ts").ToolArt; callId: string; name: string; args?: unknown; shell?: true }
     /** `output` is the whole output so far, not a delta. */
     | { type: "tool_progress"; callId: string; name: string; args?: unknown; output?: string }
     /**
@@ -219,7 +219,7 @@ export type NormalizedEvent = Common &
      * by a rule. `lostBytes`: the result was too large to receive.
      */
     | {
-        type: "tool_ended"; callId: string; name: string; args?: unknown; isError: boolean; declined?: boolean; shell?: true;
+        type: "tool_ended"; art?: import("../tool-art.ts").ToolArt; callId: string; name: string; args?: unknown; isError: boolean; declined?: boolean; shell?: true;
         output: string; images?: ImageBlock[]; result?: unknown; durationMs?: number; lostBytes?: number;
       }
     /** The agent's plan: it replaces the chat's plan. No steps: the plan is gone. */
@@ -349,7 +349,9 @@ export class AgentError extends Error {
 }
 
 /** What the core lets an adapter see. Bound to one `start`: events from an older process are dropped. */
+export type StartingPhase = "plugins" | "mcp" | "hooks" | "skills" | "resume" | "connecting";
 export interface AdapterHost {
+  starting?(phase: StartingPhase): void;
   readonly canCompactCopy?: boolean;
   emit(ev: NormalizedEvent): void;
   log(msg: string): void;

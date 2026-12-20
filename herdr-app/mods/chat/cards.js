@@ -9,6 +9,7 @@
 // hover, setHover, svgHover, setSvgHover, groupOpen, modelName, now), and
 // traceThumb, debug only: the box each thumbnail is drawn at (the dump's thumbsSeen).
 
+import { program, artwork } from "./workicons.js";
 import { font, uiSize } from "./appearance.js";
 import { clampLines, userWhitespace } from "./textstyle.js";
 import { div, image } from "gpui-kit";
@@ -598,9 +599,18 @@ export function toolIcon(d, name) {
   if (Object.hasOwn(TOOL_ICON, d?.type)) return TOOL_ICON[d.type];
   const key = String(d?.tool || name || d?.type || "").toLowerCase().replace(/[-_ ]/g, "");
   if (/pullrequest|gitreview|reviewpr|^pr$/.test(key)) return "git-pull-request";
-  if (/screenshot|computeruse|desktop|openapp/.test(key)) return "panel";
+  if (/screenshot|computeruse|desktop|openapp|browser|playwright/.test(key)) return "browser";
+  if (/android|iossimulator|device|smartphone|mobile/.test(key)) return "smartphone";
+  if (/jsrepl|javascriptrepl|runcode|evaluatecode/.test(key)) return "code";
+  if (/createthread|threadcreate|^t3code/.test(key)) return "t3-code";
+  if (/^check$|^success$|^completed$/.test(key)) return "check";
+  if (/^error$|^failed$/.test(key)) return "alert";
+  if (/^cancel|^stop$|^decline/.test(key)) return "x";
+  if (/backgroundtask|notification|^trigger/.test(key)) return "zap";
+  if (/build|compile|dynamictool|^update$/.test(key)) return "hammer";
+  if (/thinking|reasoning/.test(key)) return "brain";
   if (/database|sql|server/.test(key)) return "cpu";
-  if (/browser|web|fetch/.test(key)) return "globe";
+  if (/web|fetch/.test(key)) return "globe";
   if (/todo|plan/.test(key)) return "list-todo";
   if (/^ask|message/.test(key)) return "message-circle";
   if (/agent|task/.test(key)) return "bot";
@@ -625,7 +635,6 @@ export function tool(it, c) {
   const details = running || Boolean(oneLine(it.output) || it.outputTruncated || it.result || it.images?.length ||
     d.diffLines?.length || d.diff || d.command || d.bytes != null || !/^(?:\{\s*\}|\[\s*\]|null)?$/.test(oneLine(it.args)));
   const failed = it.status === "error";
-  const program = (cmd) => (oneLine(cmd).split(" ").find((w) => w && !/^\w+=/.test(w)) ?? "").split("/").pop();
   const isFileTool = Boolean(VERB[d.type] && d.path);
   const fileShown = isFileTool ? shortPath(d.path, c.cwd) : "";
   const fileRest = isFileTool ? fileToolRest(it, d, c.cwd) : "";
@@ -661,17 +670,20 @@ export function tool(it, c) {
     : div().min_w(0).truncate().text_color(severe ? t.ansi1 : t.muted).tooltip(d.command || label).child(label)
       .when(!details && !!c.toolWidths, e => e.flex_1().relative().on_size_change(measure("room"))
         .child(div().absolute().left(0).top(0).opacity(0).whitespace_nowrap().on_size_change(measure("natural")).child(label)));
-  const app = d.server || d.app || program(d.command);
-  const site = /https?:\/\/([\w.-]+)/i.exec(d.url || label)?.[1];
-  const domain = site?.toLowerCase() || (d.server && (d.server.includes(".") ? d.server : d.server + ".com"));
-  const logo = c.desktopIcons?.get(app) || c.siteIcons?.get(domain);
-  const favicon = logo && homeRel(logo, appHome());
+  const art = artwork(it, c);
+  const logo = art && homeRel(art.path, appHome());
+  const glyph = it.art?.kind ? "browser" : toolIcon(d, it.name);
+  const marker = severe ? workIcon("alert", c, t.ansi1)
+    : logo ? h_flex().size(24).flex_none().items_center().justify_center()
+      .child(image(logo).size(uiSize(c, art.size)).rounded(2).opacity(running ? 1 : 0.7))
+    : workIcon(glyph, c, failed ? alpha(t.ansi1, 0.4) : it.status === "declined" ? alpha(t.blocked, 0.7) : null);
   const head = h_flex().id(`tool-${it.id}`).min_h(ROW_H).gap(6).items_center().text_size(uiSize(c, 14))
     .when(expandable, e => workButton(e.cursor_pointer(), it.id, c))
     .when(!expandable, e => e.on_hover((h, cx) => c.setHover(`w:${it.id}`, h, cx)))
     .when(Boolean(d.path && c.openFileMenu), (e) => e.on_mouse_down("right", (ev, cx) => c.openFileMenu(`tool-${it.id}`, ev, { path: d.path, line: lineOf(d) }, cx)))
-    .child(severe ? workIcon("alert", c, t.ansi1) : favicon ? h_flex().size(24).flex_none().items_center().justify_center().child(image(favicon).size(uiSize(c, 16)).rounded(2)).when(failed, e => e.child(icon("x", 9).text_color(t.ansi1))) : workIcon(toolIcon(d, it.name), c, failed ? alpha(t.ansi1, 0.4) : it.status === "declined" ? alpha(t.blocked, 0.7) : null))
+    .child(marker)
     .child(shine(titleEl, running && !isFileTool, c, it.id, label))
+    .when(Boolean(logo && failed && !severe), e => e.child(icon("x", 12).flex_none().text_color(alpha(t.ansi1, 0.4))))
     .when(Boolean(qaPreview), (e) => e.child(div().min_w(0).truncate().text_size(uiSize(c, 12.5)).text_color(t.foreground).child(`· ${qaPreview}`)))
     .when((open || !details) && d.type === "edit" && (added != null || removed != null), (e) => e.child(h_flex().flex_none().gap(6).font_family(c.mono).text_size(uiSize(c, 12))
       .child(tabular(div()).text_color(t.diffAdd ?? t.ansi2).child(`+${compactCount(added ?? 0)}`)).child(tabular(div()).text_color(t.diffDelete ?? t.ansi1).child(`-${compactCount(removed ?? 0)}`))))
@@ -709,8 +721,8 @@ function group(r, c) {
   const members = open || !c.foreground ? cards : r.items.filter(it => cards.includes(it) || c.foreground[it.toolCallId]);
   // As t3code's group header: the kind's icon and the summary, no chevron; the
   // step at work (shown while closed) shimmers on its own row.
-  const kinds = new Set(r.items.map(x => x.kind === "thinking" ? "brain" : toolIcon(x.detail, x.name)));
-  const kindIcon = kinds.size === 1 ? [...kinds][0] : "wrench";
+  const kinds = new Set(r.items.map(x => x.kind === "thinking" ? "brain" : x.art?.kind ? "browser" : toolIcon(x.detail, x.name)));
+  const kindIcon = kinds.size === 1 ? [...kinds][0] : "hammer";
   const head = workButton(h_flex().id(`grp-${r.id}`).h(ROW_H).gap(6).items_center().cursor_pointer()
     .text_size(uiSize(c, 14)).text_color(t.muted).hover((x) => x.text_color(t.foreground)), r.id, c)
     .child(workIcon(kindIcon, c, s.failed ? alpha(t.ansi1, 0.6) : null))
@@ -734,8 +746,10 @@ function activity(c) {
   const a = c.activity;
   if (!a) return div();
   return h_flex().h(ROW_H).gap(6).items_center().text_size(uiSize(c, 14)).text_color(t.muted)
-    .child(a.waiting ? workIcon("alert", c, t.blocked) : workIcon(a.starting ? "loader-2" : "brain", c))
-    .child(shine(div().flex_none().child(a.text), !a.waiting, c, "activity", a.text));
+    .child(a.waiting ? workIcon("alert", c, t.blocked) : a.starting
+      ? h_flex().size(24).flex_none().items_center().justify_center().child(providerIcon(c.provider, uiSize(c, 16)))
+      : workIcon(a.bot ? "bot" : "brain", c))
+    .child(shine(div().min_w(0).truncate().child(a.text), !a.waiting, c, "activity", a.text));
 }
 
 export function workflowRows(members, id, c) {

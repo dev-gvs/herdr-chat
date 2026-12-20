@@ -30,7 +30,7 @@ export type ToolDetail =
   | { type: "write"; path: string; bytes?: number; diff?: string | null; added?: number; removed?: number; diffLines?: DiffLine[] }
   | { type: "search"; tool: string; query?: string; path?: string }
   | { type: "web"; tool: "fetch" | "search"; url?: string; query?: string }
-  | { type: "agent"; description: string; agentType?: string; model?: string; reasoningEffort?: string }
+  | { type: "agent"; description: string; agentType?: string; count?: number; model?: string; reasoningEffort?: string }
   | { type: "generic"; server?: string; tool: string };
 
 /** Every item may carry `parent`: the id of the tool item (a subagent) whose run produced it. */
@@ -73,6 +73,8 @@ export type ThinkingItem = Nested & {
   interrupted?: true;
 };
 export type ToolItem = Nested & {
+  art?: import("./tool-art.ts").ToolArt;
+  iconPath?: string;
   id: string; kind: "tool"; ts: number; toolCallId: string; name: string; title: string;
   status: "pending" | "running" | "done" | "error" | "declined"; args: string; output: string; outputTruncated: boolean;
   durationMs?: number; imageFiles?: ImageFile[]; outputLines?: Span[][]; detail: ToolDetail;
@@ -114,6 +116,7 @@ export function toWire(item: Item): WireItem {
   }
   if (it.kind === "tool") {
     const { imageFiles, ...rest } = it;
+    if (rest.art) rest.art = { app: rest.art.app, kind: rest.art.kind };
     return imageFiles ? { ...rest, images: imageFiles.map((f) => f.path), imageSizes: imageFiles.map((f) => f.size) } : rest;
   }
   return it;
@@ -576,6 +579,7 @@ export class Timeline {
         this.partialArgs.delete(t.id);
         if (ev.index !== undefined) this.ctx().blocks.set(ev.index, t.id);
         this.setToolArgs(t, ev.args);
+        if (ev.art) t.art = ev.art;
         return true;
       }
       case "assistant_end":
@@ -585,8 +589,9 @@ export class Timeline {
         const known = this.toolsByCall.has(ev.callId);
         const t = this.toolItem(ev.callId, ev.name, ev.args, now);
         if (Timeline.finished(t)) return true; // late or duplicate
-        if (known && t.status === "running" && ev.args === undefined) return true; // nothing new
+        if (known && t.status === "running" && ev.args === undefined && !ev.art) return true; // nothing new
         if (ev.args !== undefined) this.setToolArgs(t, ev.args);
+        if (ev.art) t.art = { ...t.art, ...ev.art };
         if (ev.shell) t.shell = true;
         t.status = "running";
         this.dirty.add(t.id);
@@ -602,6 +607,7 @@ export class Timeline {
       }
       case "tool_ended": {
         const t = this.toolItem(ev.callId, ev.name, ev.args, now);
+        if (ev.art) t.art = { ...t.art, ...ev.art };
         if (ev.shell) t.shell = true;
         this.endTool(t, ev);
         return true;
