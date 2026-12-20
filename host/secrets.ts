@@ -354,6 +354,8 @@ export class SecretBroker {
     const r = await this.runBw(vault, ["unlock", "--passwordenv", "BW_HOST_PW", "--raw"], { extraEnv: { BW_HOST_PW: password } });
     const tok = r.stdout.trim();
     if (r.code !== 0 || !tok) throw new Error((r.stderr || r.stdout).trim() || "Failed to unlock vault");
+    // Refresh the local cache on every unlock; ignore sync failures so an offline vault still unlocks.
+    await this.runBw(vault, ["sync"], { session: tok, timeoutMs: 20_000 }).catch(() => {});
     const list = await this.runBw(vault, ["list", "items"], { session: tok, timeoutMs: 30_000 });
     if (list.code !== 0) throw new Error((list.stderr || list.stdout).trim() || "Failed to list vault items");
     const items = summarizeBwItems(JSON.parse(list.stdout));
