@@ -5,6 +5,7 @@
 // Read back, an agent that echoes skills its own way is named by its adapter
 // (`user_message.skills`: Pi's expanded blocks, Codex's skill inputs);
 // otherwise the message is as typed, and this split runs again.
+import { open } from "node:fs/promises";
 import type { SkillLead, SkillRef } from "./providers/types.ts";
 
 export type { SkillLead, SkillRef };
@@ -33,4 +34,24 @@ export function splitSkills(text: string, skills: Iterable<string>): SkillLead |
 export function typedText(text: string, skills: readonly SkillRef[] | undefined): string {
   const lead = (skills ?? []).map((s) => `/${s.command}`).join(" ");
   return lead ? `${lead}${text ? ` ${text}` : ""}` : text;
+}
+
+export async function editableSkill(path: string): Promise<string> {
+  const file = await open(path, "r");
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.size > 256 * 1024) throw new Error("Skill is unavailable or too large");
+    const data = await file.readFile();
+    if (data.length !== stat.size) throw new Error("Skill changed while reading");
+    let text = new TextDecoder("utf-8", { fatal: true }).decode(data).replace(/\r\n?/g, "\n");
+    if (/^---[ \t]*(\n|$)/.test(text)) {
+      const header = /^---[ \t]*\n(?:.*\n)*?---[ \t]*(?:\n|$)/.exec(text);
+      if (!header) throw new Error("Incomplete skill frontmatter");
+      text = text.slice(header[0].length);
+    }
+    if (!text.trim() || text.includes("\0")) throw new Error("No editable skill text");
+    return text.trim();
+  } finally {
+    await file.close();
+  }
 }

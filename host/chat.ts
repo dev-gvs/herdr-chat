@@ -1,6 +1,7 @@
 // One chat: supervises the agent through its provider adapter, turns normalized
 // events into ChatState + Items, runs ops. Provider-neutral: it sees the agent
 // only through host/providers/types.ts.
+import { editableSkill } from "./skill.ts";
 import { mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { desktopIcons } from "./desktop-icons.ts";
@@ -84,6 +85,7 @@ function calendarFormat() {
     .formatToParts(new Date(2026, 1, 3)).map(p => p.type === "literal" ? p.value : "{" + p.type + "}").join("");
   const months = new Intl.DateTimeFormat(undefined, { month: "long", day: "numeric" });
   return {
+    decimal: new Intl.NumberFormat().formatToParts(1.2).find(part => part.type === "decimal")?.value ?? ".",
     hour12: !!new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12,
     short: pattern({ month: "numeric", day: "numeric" }),
     full: pattern({ month: "numeric", day: "numeric", year: "numeric" }),
@@ -102,6 +104,8 @@ export type ChatState = {
   sessionName: string | null;
   agentVersion: string | null;
   model: ModelInfo | null;
+  tier?: string | null;
+  suggestion?: string;
   thinking: string | null;
   /** The agent's current plan (Timeline.plan), shown above the composer; null: none. */
   plan: Plan | null;
@@ -868,7 +872,14 @@ export class Chat {
       case "heartbeat":
         this.activity++;
         return;
+      case "tier":
+        this.set({ tier: ev.tier });
+        return;
+      case "suggestion":
+        this.set({ suggestion: ev.text.trim().slice(0, 4000) });
+        return;
       case "run_started":
+        if (this.state.suggestion) this.set({ suggestion: "" });
         this.onRunStart();
         return;
       case "run_settled":
@@ -2660,6 +2671,12 @@ export class Chat {
         await this.setModel(provider, modelId);
         return {};
       }
+      case "set_tier": {
+        const agent = this.requireAgent();
+        if (!agent.setTier) throw new Error("Service tiers unavailable");
+        await agent.setTier(String(a.model ?? ""), a.tier === null ? null : String(a.tier));
+        return {};
+      }
       case "set_thinking":
         await this.setThinking(String(a.level ?? ""));
         return {};
@@ -2691,6 +2708,13 @@ export class Chat {
         if (!html.trim()) throw new Error("html_preview: no HTML");
         if (!this.opts.imageDir) throw new Error("html_preview: this host has no image folder");
         return htmlPreview(html, join(this.opts.imageDir, "pages"), this.opts.cwd);
+      }
+      case "expand_skill": {
+        const command = String(a.command ?? "");
+        if (!this.menu().some(c => c.source === "skill" && c.name === command)) throw new Error("Unknown skill");
+        const path = await this.requireAgent().skillPath?.(command);
+        if (!path) throw new Error("This agent did not provide a local skill file");
+        return { text: await editableSkill(path) };
       }
       case "side_chat":
         return this.sideChat(a.after ? String(a.after) : undefined);

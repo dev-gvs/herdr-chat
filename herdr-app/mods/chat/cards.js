@@ -720,6 +720,8 @@ export function tool(it, c) {
       .child(div().id("copy-failure-" + it.id).cursor_pointer().text_color(t.accent)
         .on_click((_, cx) => c.copy("failure-" + it.id, String(it.output || it.result || label), cx))
         .child(c.copied?.("failure-" + it.id) ? "Copied" : "Copy error"))
+      .when(Boolean(severe && c.recoverAccount), e => e.child(div().id("account-settings-" + it.id).cursor_pointer()
+        .text_color(t.accent).child("Provider settings").on_click((_, cx) => c.recoverAccount(cx))))
       .when(Boolean(d.command && c.canRetry && !severe), e => e.child(div().id("retry-command-" + it.id).cursor_pointer().text_color(t.accent)
         .tooltip("Review before running again").on_click((_, cx) => c.retryCommand(d.command, cx)).child("Retry…")))
       .when(Boolean(d.command), e => e.child(div().id("revise-command-" + it.id).cursor_pointer().text_color(t.accent)

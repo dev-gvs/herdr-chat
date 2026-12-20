@@ -91,6 +91,7 @@ export function bindComposerKeys(cx) {
     b.push({ keystroke: "down", action: "herdrchat_down", context: `${ctx} > Input` });
   }
   b.push({ keystroke: "tab", action: "herdrchat_tab", context: "HerdrChatMenu" });
+  b.push({ keystroke: "tab", action: "herdrchat_tab", context: "HerdrChatSuggestion > Input" });
   for (const ctx of ["HerdrChatComposer", "HerdrChatMenu"]) b.push({ keystroke: "shift-enter", action: "herdrchat_md_newline", context: `${ctx} > Input` });
   for (const ctx of ["HerdrChatMdList", "HerdrChatMdCode"]) {
     b.push({ keystroke: "tab", action: "herdrchat_md_indent", context: `${ctx} > Input` });
@@ -214,7 +215,7 @@ export class Composer {
   // The text, with its skill commands as pills.
   set(text) {
     if (this.fenceEdit) {
-      this.fenceEdit.field.release();
+      for (const f of this.fenceEdit.fields) f.release();
       this.fenceEdit = null;
     }
     const skills = this.skillSpans(text);
@@ -480,7 +481,7 @@ export class Composer {
   // Up/Down through the prompts sent before (newest first).
   recall(list, dir, quotes) {
     if (!this.history && (!list.length || dir > 0)) return false;
-    const history = this.history ?? { list, i: -1, draft: { text: quotes.wrap(this.value, this), attachments: this.chips } };
+    const history = this.history ?? { list, i: -1, draft: { text: quotes.wrap(this.value, this), attachments: this.chips, selection: this.selection(), tokens: this.ta ? this.tokens() : [], value: this.value } };
     const i = history.i - dir;
     if (i >= history.list.length) return false;
     const entry = i < 0 ? history.draft : history.list[i];
@@ -488,8 +489,17 @@ export class Composer {
     if (/<(?:herdr_context|assistant_citations)\b/.test(entry.text)) quotes.restore(this, entry.text);
     else this.set(entry.text);
     this.chips = [];
-    if (i < 0) this.chips = history.draft.attachments;
-    else for (const file of entry.attachments) this.addChip(file.path, file);
+    if (i < 0) {
+      this.chips = history.draft.attachments;
+      const draft = history.draft;
+      if (this.ta && draft.value === this.value) {
+        const spans = draft.tokens.filter(t => /^(skill|md|model):/.test(t.token.id));
+        const restored = this.tokens().filter(t => !spans.some(s => s.range.start < t.range.end && s.range.end > t.range.start));
+        if (spans.length) this.ta.set_value({ text: this.value, tokens: [...restored, ...spans].sort((a, b) => a.range.start - b.range.start) });
+        this.ta.set_selected_range(draft.selection);
+        this.cursor = draft.selection.end;
+      }
+    } else for (const file of entry.attachments) this.addChip(file.path, file);
     history.i = i;
     history.text = this.value;
     this.history = i < 0 ? null : history;
@@ -502,10 +512,10 @@ export class Composer {
     const slash = /^(\s*)\/([^\s]*)$/.exec(v);
     if (slash && !inPill(slash[1].length)) return { kind: "slash", query: slash[2], start: slash[1].length };
     const head = v.slice(0, this.cursor);
-    const skill = /(^|\s)\$([\w-]*)$/.exec(head);
+    const skill = /(^|\s)[$:]([\w-]*)$/.exec(head);
     if (skill && !inCodeBlock(v, this.cursor, this.tokenRanges())) {
       const start = head.length - skill[2].length - 1;
-      if (!inPill(start)) return { kind: "slash", query: skill[2], start, skillsOnly: true, dollar: true };
+      if (!inPill(start)) return { kind: "slash", query: skill[2], start, skillsOnly: true, dollar: true, ...(head[start] === ":" ? { expand: true } : {}) };
     }
     const mid = /(^|\s)\/([^\s/]*)$/.exec(head);
     if (mid) {
@@ -558,7 +568,35 @@ export class Composer {
     const body = this.value.slice(block.end + 1, block.caret);
     field.set_value(body);
     field.set_selected_range({ start: body.length, end: body.length });
-    const edit = this.fenceEdit = { block, field, source: this.value, language: block.info };
+    const edit = this.fenceEdit = { block, field, fields: [field], source: this.value, language: block.info };
+    const prose = (first, last, before) => {
+      if (last <= first || this.tokenRanges().some(r => r.start < last && r.end > first)) return null;
+      const part = TextareaState.new();
+      part.set_auto_grow(1, 4);
+      part.set_value(this.value.slice(first, last));
+      part.on("focus", (_, cx) => { this.focused = true; cx.notify(); });
+      part.on("blur", (_, cx) => { this.focused = false; cx.notify(); });
+      part.on("change", (_, cx) => {
+        if (edit !== this.fenceEdit || edit.source !== this.value) return;
+        const b = edit.block;
+        const start = before ? 0 : b.closing.end + 1;
+        const end = before ? b.from - 1 : this.value.length;
+        const replacement = part.value();
+        const delta = before ? replacement.length - end : 0;
+        this.applyEdit({ start, end, replacement, cursorAfter: b.caret + delta });
+        edit.source = this.value;
+        if (delta) {
+          const shift = line => ({ ...line, start: line.start + delta, end: line.end + delta });
+          edit.block = { ...shift(b), from: b.from + delta, caret: b.caret + delta, closing: shift(b.closing) };
+        }
+        this.draftChanged?.(cx);
+        cx.notify();
+      });
+      edit.fields.push(part);
+      return part;
+    };
+    edit.before = prose(0, block.from - 1, true);
+    edit.after = prose(block.closing.end + 1, this.value.length, false);
     field.on("focus", (_, cx) => { this.focused = true; cx.notify(); });
     field.on("blur", (_, cx) => { this.focused = false; cx.notify(); });
     field.on("change", (_, cx) => this.updateFence(edit, cx));
@@ -580,7 +618,12 @@ export class Composer {
     const caret = start + marker.length + language.length + 1 + body.length;
     this.applyEdit({ start, end: block.closing.end, replacement, cursorAfter: caret });
     edit.source = this.value;
-    edit.block = activeFence(this.value, caret, this.tokenRanges());
+    const next = activeFence(this.value, caret, this.tokenRanges());
+    if (next?.closing && next.from === block.from) edit.block = next;
+    else {
+      this.fenceEdit = null;
+      cx.timer.after(0, () => { for (const f of edit.fields) f.release(); this.focus(); });
+    }
     this.draftChanged?.(cx);
     cx.notify();
   }
@@ -608,14 +651,23 @@ export class Composer {
     if (this.fenceEdit && this.fenceEdit.source !== this.value) {
       const stale = this.fenceEdit;
       this.fenceEdit = null;
-      c.discardField?.(stale.field);
+      for (const f of stale.fields) c.discardField?.(f);
     }
     const edit = this.fenceEdit;
     const block = edit?.block ?? (this.focused && this.value.includes("\n") ? activeFence(this.value, this.selection().start, this.tokenRanges()) : null);
     const nav = c.nav?.() ?? [];
     let wrap = div().id("composer-box").w_full().min_w(0).key_context([this.context(), ...this.mdContext(), ...nav.map(k => `HerdrChatNav${k}`)].join(" "));
     for (const key of nav) wrap = wrap.on_action(`herdrchat_nav_${key}`, (_e, cx) => c.navigate(key, cx));
-    for (const a of ACTIONS) wrap = wrap.on_action(a, (_e, cx) => c.action(a, cx));
+    const suggestion = !this.value && !this.chips.length && !this.pastedSecrets.count && !edit && !this.menu && c.suggestion;
+    const accept = cx => {
+      if (this.ta.value() || this.chips.length || this.pastedSecrets.count || !c.acceptSuggestion(suggestion)) return;
+      this.ta.replace(suggestion);
+      this.focus();
+      cx.notify();
+    };
+    if (suggestion) wrap = wrap.key_context("HerdrChatEmpty HerdrChatSuggestion");
+    for (const a of ACTIONS) wrap = wrap.on_action(a, (_e, cx) =>
+      a === "herdrchat_tab" && suggestion ? accept(cx) : c.action(a, cx));
     for (const a of MD_ACTIONS) wrap = wrap.on_action(a, (_e, cx) => this.mdAction(a, cx));
     if (PLATFORM.pasteChords.length) wrap = wrap.on_action("herdrchat_paste", (_e, cx) => this.pasteKey(cx));
     // A digit still held once its card has closed isn't bound any more: its repeats would type it.
@@ -625,7 +677,11 @@ export class Composer {
       if (e.key === this.held?.digit) this.held = null;
       if (CARET_KEYS.has(e.key)) cx.notify();
     }).on_mouse_up("left", (_e, cx) => cx.notify());
-    if (!this.value) wrap = wrap.relative().child(font(div().absolute().left(16).right(16).top(14).truncate()
+    const hint = suggestion && h_flex().absolute().left(16).right(16).top(14).gap(6).items_center().text_color(t.dim)
+      .child(font(div().min_w(0).truncate().child(suggestion), c.appearance?.composer, 14))
+      .child(div().id("accept-suggestion").flex_none().px(4).rounded(4).border_1().border_color(t.border).text_size(11)
+        .cursor_pointer().on_click((_e, cx) => accept(cx)).child("Tab"));
+    if (!suggestion && !this.value) wrap = wrap.relative().child(font(div().absolute().left(16).right(16).top(14).truncate()
       .text_color(t.dim).child(c.placeholder || this.placeholder), c.appearance?.composer, 14));
     const onlyCode = block && block.start <= 6 && !this.value.slice(block.caret).trim().replace(/^[~`]+$/, "");
     if (onlyCode) wrap = wrap.mx(10).w_auto().border_b_1().border_color(t.border).rounded_b(8).bg(t.background);
@@ -633,6 +689,7 @@ export class Composer {
     wrap = wrap.child(font(Textarea.new(this.ta).w_full().max_h(208).px(onlyCode ? 8 : 16).pt(onlyCode ? 4 : 14).pb(4), style, 14).text_color(t.foreground).bg(alpha(t.background, 0))
       .token((tok, _cx) => mdTokenEl(tok, t, c.mono, c.appearance) ?? skillPillEl(tok, t, c) ?? modelPillEl(tok, t, c) ?? quoteChip(tok, t))
       .on_token_click((e, cx) => { if (this.tokenClick(e)) cx.notify(); else c.tokenClick?.(e, cx); }));
+    if (hint) wrap = wrap.relative().child(hint);
     if (edit) wrap = div().mx(10).mb(6).rounded_b(8).bg(t.background)
       .child(Textarea.new(edit.field).w_full().px(10).py(8).max_h(208).font_family(c.mono)
         .text_color(t.foreground).text_size(c.appearance?.code?.size ?? 12.5).bg(alpha(t.background, 0)));
@@ -646,14 +703,16 @@ export class Composer {
     const size = Math.round((c.width < 640 ? 36 : 32) * (c.appearance?.ui?.size ?? 13) / 13);
     const name = sendIcon({ ...c, busy, resume });
     const hover = enabled && this.sendHover && c.appearance?.motion !== false;
-    const extent = size * (hover ? 1.05 : 1);
+    const extent = size * (enabled && this.sendPressed && c.appearance?.motion !== false ? .97 : hover ? 1.05 : 1);
     const glyph = icon(name, Math.round((name === "arrow-up" ? 14 : 16) * (c.appearance?.ui?.size ?? 13) / 13));
     const alternate = working && c.canSteer && !c.editing && !shell && !c.question;
     const label = busy ? "Please wait" : resume ? "Resume thread" : c.updating ? "Update queued message" : shell ? "Run (Enter)"
       : c.followUp ? "Queue follow-up" : working ? "Steer (Enter)" + (alternate ? "\n" + (PLATFORM.mac ? "Cmd" : "Ctrl") + "-click to queue instead" : "")
       : tokens && !c.keepHistory ? `Compact and send\nSummarize ${tokens} tokens of history, then send` : "Send (Enter)";
     const send = h_flex().id("send").flex_none().size(extent).rounded_full()
-      .on_hover((over, cx) => { if (over !== this.sendHover) { this.sendHover = over; cx.notify(); } })
+      .when(enabled, el => el.on_mouse_down("left", (_, cx) => { this.sendPressed = true; cx.notify(); })
+        .on_window_mouse_up("left", (_, cx) => { if (this.sendPressed) { this.sendPressed = false; cx.notify(); } }))
+      .on_hover((over, cx) => { if (!over) this.sendPressed = false; if (over !== this.sendHover) { this.sendHover = over; cx.notify(); } })
       .transition("width", { duration: 150, easing: "ease-out" }).transition("height", { duration: 150, easing: "ease-out" }).items_center().justify_center()
       .bg(enabled ? shell ? t.ansi2 : t.accent : alpha(t.foreground, 0.12))
       .text_color(enabled ? t.background : t.muted).tooltip(label)
@@ -679,8 +738,9 @@ export class Composer {
       .when(dark, e => e.child(div().absolute().inset_0().rounded(15).border_t_1()
         .border_color(branded ? alpha("#432d48", 0.12) : alpha("#ffffff", 0.03))))
       .on_mouse_down("left", (_e, cx) => { if (!edit) { this.ta.focus(); cx.timer.after(0, () => this.ta.focus()); } })
-      .when(Boolean(edit && this.value.slice(0, block.from).trim()), el => el.child(font(div().px(16).pt(10).truncate().text_color(t.muted)
-        .child(this.value.slice(0, block.from).trim()), c.appearance?.composer, 14)))
+      .when(Boolean(edit?.before || (edit && this.value.slice(0, block.from).trim())), el => el.child(font(edit.before
+        ? Textarea.new(edit.before).w_full().max_h(96).px(16).pt(10).text_color(t.foreground).bg(alpha(t.background, 0))
+        : div().px(16).pt(10).truncate().text_color(t.muted).child(this.value.slice(0, block.from).trim()), c.appearance?.composer, 14)))
       .when(Boolean(block), el => el.child(h_flex().id("fence-language").mx(10).mt(8).px(8).py(4).gap(6).items_center().rounded(6)
         .bg(t.background).text_color(t.muted).text_size(12).cursor_pointer().tooltip("Change code language")
         .on_click((_, cx) => {
@@ -705,13 +765,14 @@ export class Composer {
             cx.stop_propagation();
             if (!edit) return this.editFence(block, cx);
             this.fenceEdit = null;
-            edit.field.release();
+            for (const f of edit.fields) f.release();
             cx.timer.after(0, () => this.focus());
             cx.notify();
           }).child(edit ? "Done" : "Edit code")))))
       .child(wrap)
-      .when(Boolean(edit && this.value.slice(block.closing.end).trim()), el => el.child(font(div().px(16).pb(6).truncate().text_color(t.muted)
-        .child(this.value.slice(block.closing.end).trim()), c.appearance?.composer, 14)))
+      .when(Boolean(edit?.after || (edit && this.value.slice(block.closing.end).trim())), el => el.child(font(edit.after
+        ? Textarea.new(edit.after).w_full().max_h(96).px(16).pb(6).text_color(t.foreground).bg(alpha(t.background, 0))
+        : div().px(16).pb(6).truncate().text_color(t.muted).child(this.value.slice(block.closing.end).trim()), c.appearance?.composer, 14)))
       .when(files.length > 0, (e) => e.child(composerFileRows(files, t, { appearance: c.appearance, retry: c.retryAttachment, open: (p, cx) => c.openAttachment?.(p, cx), remove: (i, cx) => { this.removeChip(i); cx.notify(); } })))
       .when(chips.length > 0, (e) => e.child(h_flex().px(12).mb(12).gap(8).flex_wrap().children(chips)))
       .when(this.pastedSecrets.count > 0, (e) => e.child(this.pastedSecrets.view(t, c.mono, {

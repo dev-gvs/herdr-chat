@@ -207,7 +207,7 @@ export class CodexAdapter implements ProviderAdapter {
   private turnOverrides: Rec = {};
   private models: Rec[] = [];
   private modelsLoaded: Promise<void> = Promise.resolve();
-  private skills: { name: string; path: string; description: string }[] = [];
+  private skills: { name: string; path: string; description: string; scope?: string; displayName?: string; fullDescription?: string }[] = [];
   private emittedModel = "";
 
   // ---- run state
@@ -420,6 +420,7 @@ export class CodexAdapter implements ProviderAdapter {
     // A new thread's rollout is written at its first turn; until then there is nothing to resume.
     this.emit({ type: "session", id: this.thread, file: resumed ? this.threadFile ?? this.thread : null, name: str(t.name) || null });
     if (old && old !== this.thread) this.proc?.request("thread/unsubscribe", { threadId: old }, 10_000).catch(() => {});
+    this.emit({ type: "tier", tier: str(r.serviceTier) ?? str(t.serviceTier) ?? null });
     this.applySettings({
       model: str(r.model) ?? str(t.model) ?? null,
       modelProvider: str(r.modelProvider) ?? str(t.modelProvider) ?? "openai",
@@ -566,6 +567,7 @@ export class CodexAdapter implements ProviderAdapter {
       case "thread/settings/updated":
         if (mine && p.threadSettings) {
           const s = p.threadSettings;
+          if ("serviceTier" in s) this.emit({ type: "tier", tier: str(s.serviceTier) ?? null });
           this.applySettings({
             model: str(s.model), modelProvider: str(s.modelProvider), effort: str(s.effort) ?? undefined, summary: s.summary ?? null,
             approvalPolicy: s.approvalPolicy, approvalsReviewer: str(s.approvalsReviewer), sandboxPolicy: s.sandboxPolicy ?? undefined,
@@ -1435,8 +1437,10 @@ export class CodexAdapter implements ProviderAdapter {
       .map((m) => {
         const efforts = Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts.map((e: Rec) => String(e.reasoningEffort)) : [];
         const defaultEffort = str(m.defaultReasoningEffort);
+        const tiers = serviceTiers(m);
         return {
           ...modelDetails(m),
+          ...(tiers.length ? { tiers } : {}),
           ...(efforts.length && m.supportedReasoningEfforts.some((e: Rec) => e.description) ? {
             effortDescriptions: Object.fromEntries(m.supportedReasoningEfforts.filter((e: Rec) => typeof e.description === "string").map((e: Rec) => [e.reasoningEffort, e.description])),
           } : {}),
@@ -1447,6 +1451,10 @@ export class CodexAdapter implements ProviderAdapter {
       });
   }
 
+  async skillPath(command: string) {
+    return this.skills.find(s => s.name === command)?.path;
+  }
+
   async commands(): Promise<AgentCommand[]> {
     const out: AgentCommand[] = [];
     try {
@@ -1454,8 +1462,10 @@ export class CodexAdapter implements ProviderAdapter {
       const skills: Rec[] = (Array.isArray(r?.data) ? r.data : []).flatMap((d: Rec) => (Array.isArray(d?.skills) ? d.skills : []));
       this.skills = skills
         .filter((s) => typeof s?.name === "string" && s.enabled !== false)
-        .map((s) => ({ name: s.name, path: String(s.path ?? ""), description: str(s.interface?.shortDescription) ?? str(s.shortDescription) ?? str(s.description) ?? "" }));
-      for (const s of this.skills) out.push({ name: s.name, description: s.description.length > 200 ? s.description.slice(0, 199) + "…" : s.description, source: "skill" });
+        .map((s) => ({ name: s.name, path: String(s.path ?? ""), displayName: str(s.interface?.displayName),
+          scope: str(s.scope), fullDescription: str(s.description), description: str(s.interface?.shortDescription) ?? str(s.shortDescription) ?? str(s.description) ?? "" }));
+      for (const s of this.skills) out.push({ name: s.name, displayName: s.displayName, scope: s.scope,
+        fullDescription: s.fullDescription, description: s.description.length > 200 ? s.description.slice(0, 199) + "…" : s.description, source: "skill" });
     } catch (e) {
       this.host?.log(`skills/list failed: ${errText(e)}`);
     }
@@ -1528,6 +1538,16 @@ export class CodexAdapter implements ProviderAdapter {
     if (this.settings.collaborationMode === "plan") patch.collaborationMode = this.collaboration("plan", id, effort);
     await this.updateSettings(patch, patch);
     this.applySettings({ model: id, effort });
+  }
+
+  async setTier(model: string, tier: string | null): Promise<void> {
+    const options = serviceTiers(this.models.find(m => m.id === model));
+    if (model !== this.settings.model || !options.length || (tier !== null && !options.some(t => t.id === tier))) {
+      throw new Error("Service tier unavailable for the active model");
+    }
+    const patch = { serviceTier: tier };
+    await this.updateSettings(patch, patch);
+    this.emit({ type: "tier", tier });
   }
 
   async setThinking(level: string): Promise<void> {
@@ -1682,4 +1702,16 @@ export class CodexAdapter implements ProviderAdapter {
     this.resetRun();
     return { text: turns[i]!.text };
   }
+}
+
+function serviceTiers(model?: Rec) {
+  const list: unknown[] = Array.isArray(model?.serviceTiers) && model.serviceTiers.length ? model.serviceTiers
+    : Array.isArray(model?.additionalSpeedTiers) ? model.additionalSpeedTiers : [];
+  return list.flatMap(value => {
+    const item = typeof value === "object" && value ? value as Rec : { id: value };
+    const id = str(item.id);
+    if (!id || id === "standard" || id === "default") return [];
+    return [{ id, label: str(item.name) || (id === "priority" || id === "fast" ? "Fast" : id === "ultrafast" ? "Ultrafast" : id),
+      description: str(item.description) ?? "" }];
+  });
 }

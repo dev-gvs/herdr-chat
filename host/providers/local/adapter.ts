@@ -256,6 +256,10 @@ export class LocalAdapter implements ProviderAdapter {
     }));
   }
 
+  async skillPath(command: string) {
+    return this.inner.skillPath?.(command);
+  }
+
   commands(): Promise<AgentCommand[]> {
     return this.inner.commands();
   }

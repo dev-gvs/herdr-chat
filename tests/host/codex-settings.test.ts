@@ -105,3 +105,25 @@ test("persistent effort stays with the chosen model when switching away and back
     }
   } finally { await h.stop(); }
 });
+
+test("codex speed choices follow the active model and Standard clears the tier", async () => {
+  const id = "gpt-5.6-luna";
+  const h = await codexHost({ name: "cx-tier", scenario: { model: id, models: [
+    { id, model: id, displayName: "Luna", additionalSpeedTiers: ["fast", "ultrafast"] },
+  ] } });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    const { models } = await c.req("models");
+    assert.deepEqual(models[0].tiers.map((t: { label: string }) => t.label), ["Fast", "Ultrafast"]);
+    await assert.rejects(c.req("set_tier", { model: id, tier: "missing" }), /unavailable/);
+    await assert.rejects(c.req("set_tier", { model: "other", tier: "fast" }), /unavailable/);
+    for (const tier of ["fast", null]) {
+      await c.req("set_tier", { model: id, tier });
+      await c.waitFor(x => x.state.tier === tier, 3000);
+      assert.equal(h.requests("thread/settings/update").at(-1)?.params.serviceTier, tier);
+    }
+  } finally {
+    await h.stop();
+  }
+});

@@ -4,6 +4,7 @@
 // in the chat's folder); the markdown,
 // folded to its first 10 lines when long, with Expand plan / Collapse plan.
 
+import { uiSize } from "./appearance.js";
 import { fade } from "./overlay.js";
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Popover, InputState, Input } from "gpui-base";
@@ -129,7 +130,7 @@ export class PlanCards {
     const collapsed = canCollapse && !expanded;
     const body = collapsed ? collapsedPreview(text) : displayedPlan(text);
     const copied = c.copied(`plan:${it.id}`);
-    const item = (id, label, fn, disabled = false) => h_flex().id(id).h(28).px(8).items_center().rounded(6).text_size(12.5)
+    const item = (id, label, fn, disabled = false) => h_flex().id(id).h(28).px(8).items_center().rounded(6).text_size(uiSize(c, 12.5))
       .text_color(disabled ? t.dim : t.foreground)
       .when(!disabled, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click(fn)).child(label);
     const menu = Popover.new(`plan-menu-${it.id}`).anchor("top_right").open(this.menu === it.id)
@@ -142,15 +143,15 @@ export class PlanCards {
         .child(item(`plan-save-${it.id}`, "Save to workspace", (_e, cx) => this.pick("save", it, cx), !c.cwd || Boolean(this.save?.saving))));
     const head = h_flex().flex_wrap().gap(12).items_center()
       .child(h_flex().flex_1().min_w(0).gap(8).items_center()
-        .child(div().flex_none().px(8).py(1).rounded(6).bg(t.raised).text_size(11.5).font_medium().text_color(t.foreground).child("Plan"))
-        .child(div().flex_1().min_w(0).truncate().text_size(14).font_medium().text_color(t.foreground).child(title)))
+        .child(div().flex_none().px(8).py(1).rounded(6).bg(t.raised).text_size(uiSize(c, 11.5)).font_medium().text_color(t.foreground).child("Plan"))
+        .child(div().flex_1().min_w(0).truncate().text_size(uiSize(c, 14)).font_medium().text_color(t.foreground).tooltip(title).child(title)))
       .when(!it.streaming, (e) => e.child(menu));
     const marks = c.find?.(it.id);
     const id = `pp-${it.id}${collapsed ? "-c" : ""}`;
     const hiddenHeading = expanded && marks && text.slice(0, text.trimEnd().length - body.length)
       .toLowerCase().includes(marks.query.toLowerCase());
     const content = hiddenHeading ? text : body;
-    const md = div().relative().mt(16).text_size(14).line_height("22px")
+    const md = div().relative().mt(16).text_size(uiSize(c, 14)).line_height(uiSize(c, 22) + "px")
       .when(collapsed, (e) => e.max_h(416).overflow_hidden())
       .child(markdown(c.selId?.(it.id, id) ?? id, content || " ", c.selected?.(it), { marks,
         appearance: c.appearance, tasks: c.tasks, chunk: `plan:${it.id}`, owner: c.owner, t, onLink: c.openLink, onLinkMenu: c.openLinkMenu, headingOffset: 3,
@@ -160,7 +161,7 @@ export class PlanCards {
         .child(fade(t.surface, 0.8, 0.95, 48))));
     const toggle = canCollapse ? h_flex().mt(16).justify_center()
       .child(h_flex().id(`plan-toggle-${it.id}`).h(28).px(12).items_center().rounded(7).border_1().border_color(t.input).cursor_pointer()
-        .text_size(12.5).text_color(t.foreground).hover((s) => s.bg(t.hover)).on_click((_e, cx) => c.toggle(`plan:${it.id}`, cx))
+        .text_size(uiSize(c, 12.5)).text_color(t.foreground).hover((s) => s.bg(t.hover)).on_click((_e, cx) => c.toggle(`plan:${it.id}`, cx))
         .child(expanded ? "Collapse plan" : "Expand plan")) : null;
     return v_flex().id(`plan-${it.id}`).rounded(16).border_1().border_color(alpha(t.border, 0.8)).bg(alpha(t.surface, 0.7)).py(c.colW >= 640 ? 20 : 16).px(c.colW >= 640 ? 20 : 16)
       .child(head).child(md).children(toggle ? [toggle] : []);
@@ -171,17 +172,17 @@ export class PlanCards {
     const s = this.save;
     const btn = (id, label, primary, fn) => h_flex().id(id).h(28).px(12).items_center().rounded(7).cursor_pointer()
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
-      .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium()
+      .text_color(primary ? t.solid_foreground : t.foreground).text_size(uiSize(c, 12.5)).font_medium()
       .hover((x) => x.opacity(0.88)).on_click(fn).child(label);
     return v_flex().id("plan-save-panel").w_full().max_w(576).max_h(Math.max(140, c.viewH - 32)).overflow_y_scroll().p(20).gap(12).rounded(10).border_1().border_color(t.border).bg(t.popover)
-      .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Save plan to workspace"))
-      .child(h_flex().gap(4).flex_wrap().text_size(12).text_color(t.muted).child("Enter a path relative to")
+      .child(div().text_size(uiSize(c, 13)).font_semibold().text_color(t.foreground).child("Save plan to workspace"))
+      .child(h_flex().gap(4).flex_wrap().text_size(uiSize(c, 12)).text_color(t.muted).child("Enter a path relative to")
         .child(div().font_family(c.mono).text_color(t.foreground).child(c.cwd ?? "the workspace")).child("."))
-      .child(div().text_size(12).font_medium().text_color(t.foreground).child("Workspace path"))
+      .child(div().text_size(uiSize(c, 12)).font_medium().text_color(t.foreground).child("Workspace path"))
       .child(div().id(`plan-path-${it.id}`).key_context("HerdrChatDialog")
         .on_action("herdrchat_dialog_enter", (_e, cx) => this.submitSave(it, cx))
         .on_action("herdrchat_dialog_escape", (_e, cx) => this.cancelSave(cx))
-        .child(Input.new(s.field).h(30).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.5)))
+        .child(Input.new(s.field).h(30).px(8).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(uiSize(c, 12.5))))
       .child(h_flex().gap(8).justify_end()
         .child(btn(`plan-save-cancel-${it.id}`, "Cancel", false, (_e, cx) => this.cancelSave(cx)))
         .child(btn(`plan-save-ok-${it.id}`, s.saving ? "Saving..." : "Save", true, (_e, cx) => this.submitSave(it, cx))));

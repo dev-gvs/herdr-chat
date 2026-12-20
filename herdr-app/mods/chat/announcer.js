@@ -91,6 +91,7 @@ export class ThreadAnnouncer {
         this.seenAssistants.add(it.id);
       }
     }
+    this.order = [...(state?.queue?.steeringIds ?? []), ...(state?.queue?.followUpIds ?? [])];
     this.queueSize = (state?.queue?.steering?.length ?? 0) + (state?.queue?.followUp?.length ?? 0);
     this.lastPhase = state?.phase ?? "idle";
     this.lastDialog = state?.dialog?.id ?? state?.dialog?.method ?? null;
@@ -130,6 +131,13 @@ export class ThreadAnnouncer {
     }
     const queued = (state?.queue?.steering?.length ?? 0) + (state?.queue?.followUp?.length ?? 0);
     if (queued > this.queueSize) statusMsg = [statusMsg, "Queued " + queued + " of " + queued + ". Not sent."].filter(Boolean).join(" ");
+    const order = [...(state?.queue?.steeringIds ?? []), ...(state?.queue?.followUpIds ?? [])];
+    if (queued === this.queueSize && order.length === queued && order.every(id => id && this.order?.includes(id))) {
+      const moved = order.findIndex((id, i) => id !== this.order[i]);
+      if (moved >= 0) statusMsg = [statusMsg, "Queue reordered. Item " + (this.order.indexOf(order[moved]) + 1) +
+        " is now " + (moved + 1) + " of " + queued + ". Not sent."].filter(Boolean).join(" ");
+    }
+    this.order = order;
     this.queueSize = queued;
     this.lastPhase = phase;
     this.lastDialog = dialogKey;

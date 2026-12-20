@@ -2,6 +2,7 @@
 // protocol (docs/dev/research/provider-claude.md §1, §7). The user's own CLI and
 // login; no API keys, no SDK runtime.
 import { modelDetails } from "../types.ts";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync, statSync, writeFileSync } from "node:fs";
@@ -443,7 +444,11 @@ export class ClaudeAdapter implements ProviderAdapter {
         if (block.type !== "tool_use") continue;
         const to = block.input?.to ?? block.input?.recipient;
         if (block.name === "SendMessage" && typeof to === "string") this.recipients.set(block.id, to);
-        if (["Agent", "Task"].includes(block.name) && block.input?.name) {
+        if (["Agent", "Task"].includes(block.name) && typeof block.input?.resume === "string") {
+          const original = this.launches.get(block.input.resume);
+          if (original) this.resumedCalls.set(block.id, original);
+        }
+        if (["Agent", "Task"].includes(block.name) && block.input?.name && !this.resumedCalls.has(block.id)) {
           const alias = "name:" + block.input.name;
           if (this.launches.get(alias) !== block.id) this.launches.set(alias, this.launches.has(alias) ? "" : block.id);
         }
@@ -510,10 +515,15 @@ export class ClaudeAdapter implements ProviderAdapter {
       const call = rec.tool_use_id;
       const tool = this.mapper.toolNames.get(call);
       if (tool === "Agent" || tool === "Task") {
-        this.launches.set(id, call);
-        if (typeof rec.agent_id === "string") this.launches.set(rec.agent_id, call);
-        this.foreground.set(id, call);
-        this.emit({ type: "foreground", callId: call, task: id });
+        const original = this.resumedCalls.get(call) || this.launches.get(rec.agent_id) || call;
+        if (original !== call) {
+          this.resumedCalls.set(call, original);
+          rec = { ...rec, tool_use_id: original };
+        }
+        this.launches.set(id, original);
+        if (typeof rec.agent_id === "string") this.launches.set(rec.agent_id, original);
+        this.foreground.set(id, original);
+        this.emit({ type: "foreground", callId: original, task: id });
       }
       const recipient = this.recipients.get(call);
       const launch = this.launches.get(id) || this.launches.get(rec.agent_id) ||
@@ -849,6 +859,15 @@ export class ClaudeAdapter implements ProviderAdapter {
     });
   }
 
+  async skillPath(command: string) {
+    if (!/^[\w.-]+$/.test(command) || command === "." || command === "..") return;
+    const entry = this.commandList.find(c => c.name === command);
+    const scope = /\((user|project)\)\s*$/.exec(entry?.description ?? "")?.[1];
+    if (!scope) return;
+    const root = scope === "project" ? resolve(this.opts.cwd, ".claude") : process.env.CLAUDE_CONFIG_DIR || resolve(homedir(), ".claude");
+    return [resolve(root, "skills", command, "SKILL.md"), resolve(root, "commands", command + ".md")].find(path => existsSync(path));
+  }
+
   async commands(): Promise<AgentCommand[]> {
     const hidden = new Set([...TUI_ONLY, ...this.mapper.terminalCommands]);
     return this.commandList
@@ -987,7 +1006,8 @@ export class ClaudeAdapter implements ProviderAdapter {
   }
 
   async setThinking(level: string): Promise<void> {
-    if (!EFFORT_LEVELS.includes(level)) throw new Error(`Claude Code's effort levels are ${EFFORT_LEVELS.join(", ")}`);
+    const supported = this.models.find(m => m.value === this.currentModel().id)?.supportedEffortLevels;
+    if (!EFFORT_LEVELS.includes(level) && !(level === "ultracode" && Array.isArray(supported) && supported.includes(level))) throw new Error(`Claude Code's effort levels are ${EFFORT_LEVELS.join(", ")}`);
     await this.require().control({ subtype: "apply_flag_settings", settings: { effortLevel: level } }, 15_000);
     this.effort = level;
     this.emit({ type: "thinking", level });

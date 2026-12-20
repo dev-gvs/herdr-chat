@@ -177,5 +177,19 @@ test("skill hints resolve at the cursor outside fenced code only", async () => {
     value, cursor: value.length, tokens: () => [], tokenRanges: () => [],
   });
   assert.deepEqual(wanted("use $her"), { kind: "slash", query: "her", start: 4, skillsOnly: true, dollar: true });
-  assert.equal(wanted("```sh\necho $HOME")?.dollar, undefined);
+  assert.deepEqual(wanted("use :her"), { kind: "slash", query: "her", start: 4, skillsOnly: true, dollar: true, expand: true });
+  assert.notEqual(wanted("```sh\necho $HOME")?.kind, "slash");
+});
+
+test("skill search orders exact, boundary, description and fuzzy matches", async () => {
+  const { slashItems } = await import("../../herdr-app/mods/chat/menus.js");
+  const items = ["deploy", "pré-test", "t-e-s-t", "skill:test"].map(name => ({
+    name, source: "skill", description: name === "deploy" ? "test" : "",
+  }));
+  assert.deepEqual(slashItems(items, "test").map((x: any) => x.name), ["skill:test", "pré-test", "deploy", "t-e-s-t"]);
+});
+
+test("diagram labels render basic notation without losing unsupported expressions", async () => {
+  const { diagramLabels } = await import("../../host/mermaid.ts");
+  assert.equal(diagramLabels("A[$$x_1^2 + \\pi$$] --> B[$$\\frac{a}{b}$$]"), "A[x₁² + π] --> B[$$\\frac{a}{b}$$]");
 });

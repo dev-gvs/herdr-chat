@@ -163,7 +163,9 @@ function table(key, n, it, c, defs, marks) {
   }).child(content);
   const x = handle.offset().x;
   const remaining = handle.content_size().width - handle.viewport_size().width - x;
-  scroll.track_scroll(handle).child(content).on_scroll_wheel((_e, cx) => cx.timer.after(16, ctx => ctx.notify()))
+  scroll.track_scroll(handle).child(content)
+    .on_mouse_move((e, cx) => { if (e.pressed_button) cx.notify(); })
+    .on_mouse_up("left", (_, cx) => cx.notify()).on_scroll_wheel((_e, cx) => cx.timer.after(16, ctx => ctx.notify()))
     .on_size_change((_s, cx) => cx.notify());
   const edge = angle => div().absolute().top(0).bottom(6).w(20).bg(gradient(angle, alpha(t.background, 0), t.background));
   return div().relative().min_w(0).child(scroll)

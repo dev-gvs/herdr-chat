@@ -260,6 +260,8 @@ export type NormalizedEvent = Common &
     /** Omitted fields are unchanged. `file` is what the session lock and hand-off use. */
     | { type: "session"; id?: string | null; file?: string | null; name?: string | null }
     | { type: "model"; model: ModelInfo }
+    | { type: "tier"; tier: string | null }
+    | { type: "suggestion"; text: string }
     | { type: "thinking"; level: string }
     | { type: "permission_mode"; mode: string | null }
     | { type: "capabilities"; capabilities: Partial<Capabilities> }
@@ -302,10 +304,11 @@ export type Prompt = { id: string; text: string; lead?: SkillLead; images: Image
  */
 export type Disposition = "started" | "handled" | "queued" | (string & {});
 
-export type AgentCommand = { name: string; description: string; source: "extension" | "prompt" | "skill" };
+export type AgentCommand = { displayName?: string; scope?: string; fullDescription?: string; name: string; description: string; source: "extension" | "prompt" | "skill" };
 export type AgentModel = {
   provider: string; id: string; name: string; reasoning: boolean; enabled: boolean;
   description?: string; isNew?: boolean; unavailableReason?: string; contextWindow?: number;
+  tiers?: { id: string; label: string; description: string }[];
   icon?: string; efforts?: string[]; defaultEffort?: string; effortDescriptions?: Record<string, string>;
 };
 
@@ -447,6 +450,7 @@ export interface ProviderAdapter {
   listModels(): Promise<AgentModel[]>;
   /** Optional: asks the agent for the account's usage limits now; they arrive as a `usage_limits` event. */
   refreshLimits?(): Promise<void>;
+  skillPath?(command: string): Promise<string | undefined>;
   commands(): Promise<AgentCommand[]>;
   usage(): Promise<UsageInfo>;
   /**
@@ -488,6 +492,7 @@ export interface ProviderAdapter {
 
   // ---- settings and sessions (each emits the events for what changed)
   setModel(provider: string, id: string): Promise<void>;
+  setTier?(model: string, tier: string | null): Promise<void>;
   setThinking(level: string): Promise<void>;
   setPermissionMode(mode: string): Promise<void>;
   /** Resolves when compaction is done; rejects when it fails. */

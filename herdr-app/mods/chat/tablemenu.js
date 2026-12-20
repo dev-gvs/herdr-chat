@@ -34,6 +34,10 @@ export function copyTable(owner, id, table, format, cx) {
   const fmt = FORMATS.find((f) => f.id === format);
   if (fmt) {
     const text = fmt.text(table);
+    const plain = () => {
+      try { return cx.write_to_clipboard(text) !== false; } catch { return false; }
+    };
+    let ok;
     if (format === "html" || format === "chat") {
       const html = '<meta charset="utf-8">' + toHtml(table);
       // Some hosts coerce every clipboard argument with String().
@@ -44,8 +48,14 @@ export function copyTable(owner, id, table, format, cx) {
       } catch {
         written = false;
       }
-      if (written === false) cx.write_to_clipboard(text);
-    } else cx.write_to_clipboard(text);
+      ok = written !== false || plain();
+      if (written === false && ok) chat?.flash?.("Copied plain text only. Rich clipboard unavailable.", cx);
+    } else ok = plain();
+    if (!ok) {
+      chat?.flash?.("Could not copy table", cx);
+      cx.notify();
+      return;
+    }
     if (chat) chat.lastCopy = { id: `table:${id}`, format, len: text.length };
     return done(k, cx);
   }

@@ -174,14 +174,19 @@ export class ChipPopover {
     const r = root ?? { x: 0, y: 0, width: 0, height: 0 };
     const width = Math.max(120, Math.min(o.kind === "comment" ? W_COMMENT : W_DETAILS, (r.width || 640) / k - 2 * MARGIN));
     const maxLeft = (r.width || 640) / k - width - MARGIN;
-    const rawLeft = o.align === "left" && o.bounds
+    if (!o.anchor) o.anchor = { x: r.x, y: r.y, height: r.height, overlay, scale: k };
+    const anchor = o.anchor;
+    const chipX = !o.source && o.bounds ? (o.bounds.x + o.bounds.width - anchor.x) / anchor.scale : null;
+    const rawLeft = chipX != null ? chipX - width : o.align === "left" && o.bounds
       ? (o.bounds.x - r.x) / k
       : (o.bounds ? (o.bounds.x + o.bounds.width - r.x) / k : (r.width || 640) / k) - width;
     const left = Math.max(MARGIN, Math.min(rawLeft, maxLeft));
     const height = (r.height || 480) / k;
     const y = timeline?.offsets?.get(o.source);
     const offset = Number.isFinite(y) && Number.isFinite(o.rowY) ? y - timeline.top - o.rowY : 0;
-    const top = (o.bounds ? (o.bounds.y - r.y) / k : height - 100) + offset;
+    const top = chipX != null
+      ? (o.bounds.y - anchor.y - anchor.height) / anchor.scale + height + anchor.overlay - overlay
+      : (o.bounds ? (o.bounds.y - r.y) / k : height - 100) + offset;
     const bottom = top + (o.bounds?.height ?? 0) / k;
     const limit = Math.max(96, height - (o.source ? overlay : 0));
     const above = top >= Math.min(240, limit / 2) || top > limit - bottom;

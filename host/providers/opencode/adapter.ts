@@ -305,7 +305,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
     host.starting?.("connecting");
     const init = await p.request("initialize", {
       protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientCapabilities: { session: { promptSuggestions: {} }, fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: CLIENT_NAME, version: CLIENT_VERSION },
     }, 30_000);
 
@@ -395,6 +395,13 @@ export class OpenCodeAdapter implements ProviderAdapter {
     const u = params.update as Rec | undefined;
     if (!u || typeof u !== "object") return;
     const kind = str(u.sessionUpdate);
+    if (kind === "prompt_suggestions_update") {
+      const prompt = u.suggestions?.[0]?.prompt;
+      const text = Array.isArray(prompt) && prompt.every((b: Rec) => b?.type === "text" && typeof b.text === "string")
+        ? prompt.map((b: Rec) => b.text).join("") : "";
+      this.emit({ type: "suggestion", text });
+      return;
+    }
     if (!kind) return;
 
     this.emit({ type: "heartbeat" });

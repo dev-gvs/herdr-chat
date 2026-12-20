@@ -163,7 +163,13 @@ export function detailsCard(v, t) {
       "the original chat", { tip: "Go to that chat", onClick: go("parent") }),
     ...m.agents.map((a) => row(`details-agent-${a.id}`, "bot", "Subagent", a.title, { tip: "Show it in the timeline", onClick: go(`agent:${a.id}`), muted: a.status === "done" })),
   ].filter(Boolean);
-  const sides = m.sideChats.map((x) => row(`details-side-${x.chat}`, "messages-square", "", x.text || "Side chat", { tip: "Go to that chat", onClick: go(`side:${x.chat}`) }));
+  const sides = m.sideChats.map((x) => row(`details-side-${x.chat}`, "messages-square", "", x.text || "Side chat", { tip: "Go to that chat", onClick: go(`side:${x.chat}`) })
+    .child(div().id("forget-side-" + x.chat).p(4).rounded(4).cursor_pointer().tooltip("Remove from Side chats. Keep the session.")
+      .hover(s => s.bg(t.raised)).child(icon("x", 12)).on_click((_, cx) => {
+        cx.stop_propagation();
+        localStorage.setItem(SIDES(v.chat), JSON.stringify(sideChatsOf(v.chat).filter(side => side.chat !== x.chat)));
+        cx.notify();
+      })));
   const tasks = m.plan ? [row("details-plan", "list-checks", "Plan", `${m.plan.done} of ${m.plan.total} done${m.plan.current ? ` · ${m.plan.current}` : ""}`,
     { onClick: go("plan") })] : [];
   const used = usageMode();

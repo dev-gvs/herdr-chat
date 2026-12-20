@@ -155,13 +155,30 @@ export async function warmMermaid(): Promise<void> {
 
 export type MermaidResult = { svg: string } | { ascii: Span[][]; error: string };
 
+const glyphs: Record<string, string> = {
+  alpha: "α", beta: "β", gamma: "γ", delta: "δ", theta: "θ", lambda: "λ", mu: "μ", pi: "π", sigma: "σ", phi: "φ",
+  Delta: "Δ", Omega: "Ω", sum: "∑", prod: "∏", infty: "∞", times: "×", cdot: "·", pm: "±", div: "÷", ne: "≠",
+  approx: "≈", leq: "≤", geq: "≥", to: "→", rightarrow: "→", leftarrow: "←", int: "∫",
+};
+
+export function diagramLabels(source: string): string {
+  return source.replace(/\$\$([^\n$]+)\$\$/g, (raw, body: string) => {
+    const label = body.trim().replace(/\\([a-zA-Z]+)/g, (token, name) => Object.hasOwn(glyphs, name) ? glyphs[name]! : token)
+      .replace(/([_^])(?:\{([+\-0-9]+)\}|([0-9]))/g, (_, op, group, digit) => {
+        const alphabet = op === "^" ? "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻" : "₀₁₂₃₄₅₆₇₈₉₊₋";
+        return Array.from(String(group ?? digit), ch => alphabet["0123456789+-".indexOf(ch)]).join("");
+      });
+    return !label || /[\\{}^_]/.test(label) ? raw : label;
+  });
+}
+
 /** Renders a closed mermaid block: SVG, else ASCII art plus the error. */
 export function renderMermaid(source: string, theme: Theme): MermaidResult {
   let error: string;
   try {
     if (!lib) throw new Error("the diagram renderer is still loading");
     if (source.length > MAX_SOURCE) throw new Error(`diagram too large (${Math.round(source.length / 1024)} KiB)`);
-    const svg = lib.renderMermaidSVG(source, { ...svgColors(theme), font: "sans-serif" });
+    const svg = lib.renderMermaidSVG(diagramLabels(source), { ...svgColors(theme), font: "sans-serif" });
     return { svg: flattenSvg(svg, theme.background) };
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);

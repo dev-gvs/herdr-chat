@@ -131,6 +131,8 @@ test("pi: three skills in one message reach the model as Pi's own blocks, in ord
   try {
     const c = h.client;
     await c.waitFor((x) => idle(x) && x.state.commands.some((m: any) => m.name === "skill:review"), 10_000, "skills listed");
+    assert.deepEqual(await c.req("expand_skill", { command: "skill:tdd" }), { text: "# tdd\n\nDo the tdd steps." });
+    await assert.rejects(c.req("expand_skill", { command: "../private" }), /Unknown skill/);
     await c.req("send", { text: `/skill:tdd /skill:diagnose /skill:review ${REST}` });
     await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "assistant" && i.text === "on it"), 10_000, "answered");
 

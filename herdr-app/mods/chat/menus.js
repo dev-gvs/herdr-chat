@@ -41,12 +41,51 @@ export function wheel(m, dy, n, rows = ROWS) {
   return m.top !== before;
 }
 
-export function slashItems(commands, query) {
-  return (commands ?? [])
-    .map((c, i) => ({ c, r: rank(c.name, query) || rank(c.description ?? "", query) * 0.2, i }))
-    .filter((x) => x.r > 0)
-    .sort((a, b) => b.r - a.r || a.i - b.i)
-    .map((x) => x.c);
+function searchText(value) {
+  return (value ?? "").trim().toLowerCase().normalize("NFC");
+}
+
+function matchScore(value, q, base, fuzzy) {
+  if (value === q) return base;
+  const penalty = Math.min(64, value.length - q.length);
+  const i = value.indexOf(q);
+  if (i === 0) return base + 2 + penalty;
+  if (i > 0 && base === 40) return 44 + i * 2 + penalty;
+  if (i > 0) {
+    for (let at = i; at >= 0; at = value.indexOf(q, at + 1)) {
+      if ((base === 0 ? "-_/" : " -_/").includes(value[at - 1])) return base + 4 + 2 * at + penalty;
+    }
+    return base + 6 + i * 2 + penalty;
+  }
+  if (!fuzzy) return Infinity;
+  let start = -1, end = 0;
+  for (const ch of q) {
+    const at = value.indexOf(ch, end);
+    if (at < 0) return Infinity;
+    if (start < 0) start = at;
+    end = at + ch.length;
+  }
+  return fuzzy + 2 * start + 4 * (end - start - q.length) + penalty;
+}
+
+export function slashItems(commands, query, skillsOnly = false) {
+  const needle = searchText(query);
+  if (!needle) return [...(commands ?? [])];
+  return (commands ?? []).map(c => {
+    const skill = c.source === "skill";
+    const name = searchText(skill ? c.name.replace(/^skill:/, "") : c.name);
+    const q = skill ? needle.replace(/^skill:/, "") : needle;
+    const label = skill ? searchText(c.displayName ?? name) : name;
+    const score = skill && (!q || q === "skill") ? 0 : Math.min(
+      matchScore(name, q, 0, 100), matchScore(searchText(c.description), q, 20),
+      skill ? matchScore(label, q, 1, 110) : Infinity,
+      skill ? matchScore(searchText(c.fullDescription), q, 30) : Infinity,
+      skill ? matchScore(searchText(c.scope), q, 40) : Infinity,
+      skill && "skill".startsWith(needle) ? Number.MAX_SAFE_INTEGER : Infinity);
+    const group = c.source === "builtin" ? 0 : skill ? 2 : 1;
+    return { c, score, label: skillsOnly ? label : group + name };
+  }).filter(x => Number.isFinite(x.score)).sort((a, b) => a.score - b.score ||
+    a.label.localeCompare(b.label) || a.c.name.localeCompare(b.c.name)).map(x => x.c);
 }
 
 const SOURCE = { builtin: "", extension: "ext", prompt: "prompt", skill: "skill" };
@@ -82,7 +121,7 @@ export function menuView(menu, t, o) {
     } else if (menu.kind === "slash") {
       const key = o.keys?.(it.name);
       row = row.child(icon(it.source === "skill" ? "sparkles" : "terminal", 16).text_color(t.muted))
-        .child(div().max_w("45%").truncate().font_medium().text_size(12).text_color(t.foreground).child(`/${it.name}`))
+        .child(div().max_w("45%").truncate().font_medium().text_size(12).text_color(t.foreground).child(menu.dollar ? (menu.expand ? ":" : "$") + it.name.replace(/^skill:/, "") : "/" + it.name))
         .when(Boolean(it.args), (e) => e.child(div().flex_none().text_size(11.5).text_color(t.dim).child(it.args)))
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(it.description ?? ""))
         .when(Boolean(key), (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(key)))
@@ -111,7 +150,7 @@ export function menuView(menu, t, o) {
     : plural(menu.items.length, menu.kind === "code" ? "language" : menu.kind === "files" ? "file" : menu.skillsOnly ? "skill" : "command");
   const footer = h_flex().px(10).pt(4).gap(10).text_size(10.5).text_color(t.dim)
     .child(div().flex_1().child(`${countText}${more}`))
-    .child("↑↓ choose · Enter " + (menu.kind === "slash" && !menu.skillsOnly ? "run" : "insert") + (menu.skillsOnly ? "" : " · Tab complete") + " · Esc close");
+    .child("↑↓ choose · Enter " + (menu.expand ? "expand" : menu.kind === "slash" && !menu.skillsOnly ? "run" : "insert") + (menu.skillsOnly ? "" : " · Tab complete") + " · Esc close");
   return card(t, { id: "menu-card", onWheel: (dy, cx) => o.onWheel(dy, cx), onOutside: o.onOutside }).max_h(288)
     .child(v_flex().gap(1).children(rows)).child(footer);
 }

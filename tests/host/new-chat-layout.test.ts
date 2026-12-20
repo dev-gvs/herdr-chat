@@ -181,6 +181,7 @@ test("effort picked while starting a chosen model updates optimistic UI and fire
       state: { phase: "starting", provider: null, model: null, thinking: null, capabilities: null, dialog: null, dialogsPending: 0, plan: null, editorText: null },
     },
     dialog: { sync() {} },
+    secretCards: { sync() {} },
     composer: { dialogKeys: false, askCard: null, menu: null },
     debug: { mark() {} },
     log() {},

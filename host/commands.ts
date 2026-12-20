@@ -8,6 +8,9 @@ export type Command = {
   description: string;
   source: "builtin" | "extension" | "prompt" | "skill";
   handler: "host" | "client";
+  displayName?: string;
+  scope?: string;
+  fullDescription?: string;
   args?: string;
   /** Terminal utilities (/login, /settings…): the command to run in a terminal, cwd = the chat's. */
   argv?: string[];
@@ -78,7 +81,11 @@ export function mergeCommands(builtin: Command[], agentCommands: unknown): Comma
     if (!c || typeof c !== "object" || typeof c.name !== "string") continue;
     if (ALL_BUILTIN_NAMES.has(c.name) || builtin.some((b) => b.name === c.name)) continue;
     const source = c.source === "prompt" || c.source === "skill" ? c.source : "extension";
-    out.push({ name: c.name, description: typeof c.description === "string" ? c.description : "", source, handler: "host" });
+    const cmd: Command = { name: c.name, description: typeof c.description === "string" ? c.description : "", source, handler: "host" };
+    if (source === "skill") for (const k of ["displayName", "scope", "fullDescription"] as const) {
+      if (typeof c[k] === "string" && c[k]) cmd[k] = c[k].slice(0, 2000);
+    }
+    out.push(cmd);
   }
   return out;
 }

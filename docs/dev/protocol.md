@@ -1224,3 +1224,11 @@ cancels the copy. Manual `/compact` still runs in the active session.
   - `secret_submit { item, entries, lease? }` → resolves Bitwarden items on host or uses manual entries, answers the waiting `request_secret` socket, updates non-secret mappings in `<stateDir>/secret-mappings.json`, and collapses the item to `state: "saved"`
   - `secret_decline { item }` → declines the waiting socket and collapses the item to `state: "declined"`
   - `secret_stage_pasted { secrets: { name, value }[] }` → writes pasted secrets from the composer to RAM-only `0600` files (deleted on chat shutdown) and returns `{ refs: { name, path }[] }`.
+
+### Composer suggestions, local skills and model speed
+
+- Skill commands may include `displayName`, `scope` and `fullDescription` for search.
+- The optional `suggestion` state is plain text for the next prompt. The composer only accepts it into an empty draft. The host clears it when a run starts. ACP adapters use the first text-only suggestion.
+- `expand_skill {command}` returns `{text}` for a listed local skill. The adapter resolves the command. Clients cannot supply a path. The host rejects incomplete frontmatter, empty files and files over 256 KiB. The composer checks the draft and caret before inserting the text.
+- Models may include `tiers` with `id`, `label` and `description`. The optional `tier` state is the active service tier. With a connected Codex thread, `set_tier {model, tier}` accepts an advertised ID or null for Standard.
+- The optional `calendar.decimal` is the host locale’s decimal separator for compact counts.

@@ -75,6 +75,7 @@ export function pasteMarkdown(plain, html) {
     const tag = /^<(\/?)([a-z0-9]+)\b/i.exec(part);
     if (!tag) continue;
     const [, close, name] = tag, k = name.toLowerCase();
+    if (stack.at(-1)?.k === "code" && k !== "code") continue;
     if (pre && k !== "pre") { if (k === "br") line(); continue; }
     if (k === "br") { line(); continue; }
     if (k === "hr") { line(); append("---\n"); continue; }
@@ -82,7 +83,9 @@ export function pasteMarkdown(plain, html) {
     if (close) {
       const frame = stack.pop();
       if (frame?.k !== k) return plain;
-      if (frame.end) {
+      if (frame.end && frame.markStart != null && !out.slice(frame.markStart).trim()) {
+        out = out.slice(0, frame.markStart - frame.end.length) + out.slice(frame.markStart);
+      } else if (frame.end) {
         const spaces = out.match(/[ \t]+$/)?.[0] ?? "";
         out = out.slice(0, out.length - spaces.length) + frame.end + spaces;
       }
@@ -95,6 +98,10 @@ export function pasteMarkdown(plain, html) {
     }
     if (stack.length > 64) return plain;
     let end = marks[k] || "";
+    if (k === "code") {
+      const runs = plain.match(/`+/g) ?? [];
+      end = "`".repeat(1 + runs.reduce((n, s) => Math.max(n, s.length), 0));
+    }
     if (end) {
       if (stack.some(f => f.end === end)) end = null;
       else append(end);
@@ -122,7 +129,7 @@ export function pasteMarkdown(plain, html) {
       if (k === "pre") { pre = true; append(fence + "\n"); }
       if (/^h\d$/.test(k)) append("#".repeat(+k[1]) + " ");
     }
-    stack.push({ k, end });
+    stack.push({ k, end, markStart: marks[k] && end ? out.length : null });
   }
   const compact = s => s.replace(/\s/g, "");
   const bare = plain.replace(/^[ \t]*(?:[•◦▪*+-]|\d+[.)])\s+/gm, "");

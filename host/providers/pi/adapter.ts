@@ -632,6 +632,10 @@ export class PiAdapter implements ProviderAdapter {
     }));
   }
 
+  async skillPath(command: string) {
+    return this.skillFiles.path(command);
+  }
+
   async commands(): Promise<AgentCommand[]> {
     const d = (await this.require().request("get_commands", {}, 15_000)) as Rec;
     const list: Rec[] = (Array.isArray(d?.commands) ? d.commands : []).filter((c: Rec) => c && typeof c === "object" && typeof c.name === "string");

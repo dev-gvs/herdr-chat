@@ -4,6 +4,7 @@
 // lanes, the plan strip, and the empty state's title.
 // Extension-agnostic: statuses and widgets are shown by key, as sent.
 
+import { uiSize } from "./appearance.js";
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, Popup } from "gpui-base";
 import { MOD, alpha, uiScale, icon, modelIcon, providerIcon, spans, spansText, unwrapHc, thumbnail, fileChip } from "./util.js";
@@ -84,14 +85,21 @@ export function footerControls(v, t, { width }) {
   const selected = model && catalog?.find(m => m.provider === model.provider && m.id === model.id);
   const unavailable = selected?.unavailableReason || model?.unavailableReason || (!undecided && s.phase === "error" && !model ? "No provider available" : null);
   if (selected?.isNew && !tiny && !unavailable) trigger = trigger.child(div().font_semibold().text_color(t.accent).text_size(10 * scale).child("NEW"));
-  if (unavailable) trigger = trigger.tooltip(unavailable).child(icon("alert", 14).text_color(t.blocked));
+  if (!undecided && !tiny && s.tier && !unavailable) {
+    const speed = selected?.tiers?.find(option => option.id === s.tier);
+    if (speed) trigger = trigger.child(div().id("speed-indicator").text_color(t.accent).tooltip(speed.label + " mode on").child(icon("zap", 13)));
+  }
+  if (unavailable && v.sub) trigger = trigger.tooltip(unavailable).child(icon("alert", 14).text_color(t.blocked));
+  else if (unavailable) trigger = trigger.tooltip(unavailable).child(div().id("unavailable-provider")
+    .tooltip("Open provider settings").cursor_pointer().p(2).child(icon("alert", 14).text_color(t.blocked))
+    .on_click((_, cx) => { cx.stop_propagation(); v.pickerSource().manage(cx); }));
   if (open) trigger = trigger.bg(t.hover);
   drawn.push("model");
   if (showEffort) drawn.push("thinking");
   // The trigger sits right-aligned next to the send button, so pinning the popup's right edge keeps it
   // horizontally still as the trigger's label or effort chip changes width.
   left.push(open ? Popup.new("model-picker-anchor", trigger).flex_none().anchor("bottom_right")
-    .content(div().pb(4).child(v.picker.view(t, (a, cx) => v.action(a, cx), { appearance: v.appearance, width: v.colW(), height: v.heightPt / uiScale(), onOutside: (cx) => v.outside(cx) }))) : trigger);
+    .content(div().pb(4).child(v.picker.view(t, (a, cx) => v.action(a, cx), { appearance: v.appearance, width: Math.max(120, v.colW() - 58 * scale), height: Math.max(96, v.heightPt / uiScale() - 34), onOutside: (cx) => v.outside(cx) }))) : trigger);
   const u = s.usage;
   const usage = [];
   if (u && (u.percent != null || u.contextTokens != null)) {
@@ -280,7 +288,7 @@ export function queueChips(v, s, t, c) {
       };
       const bubble = v_flex().id(key + "-body").max_w(width).gap(8).rounded(16).border_1()
         .border_color(editing ? alpha(t.accent, 0.6) : alpha(t.muted, 0.4)).px(12).py(8)
-        .text_size(14).line_height("20px").text_color(editing ? t.foreground : t.muted)
+        .text_size(uiSize(v, 14)).line_height(uiSize(v, 20) + "px").text_color(editing ? t.foreground : t.muted)
         .when(can && !editing, e => e.cursor_pointer().tooltip("Edit queued message")
           .on_click((_e, cx) => v.queueRow("edit", id, cx)))
         .when(Boolean(who), e => e.child(h_flex().id(key + "-fold").items_center().gap(6).cursor_pointer()
@@ -360,7 +368,13 @@ export function emptyState(v, t) {
   const s = v.store.state;
   const cwd = (s.cwd || v.cwd || "").replace(/\/+$/, "");
   const name = cwd === v.homeDir || !cwd ? null : cwd.slice(cwd.lastIndexOf("/") + 1);
-  return h_flex().w_full().justify_center().flex_wrap().pb(16).text_size(30).text_color(t.foreground)
+  const short = v.heightPt / uiScale() <= 448;
+  const narrow = v.colW() < (26 + (name?.length ?? 0)) * uiSize(v, 15);
+  if (short && !name) return div();
+  if (short || narrow) return v_flex().w_full().items_center().pb(short ? 6 : 16).text_color(t.foreground)
+    .when(!short, e => e.child(div().text_size(uiSize(v, 22)).child(name ? "What should we build in" : "What should we work on?")))
+    .when(Boolean(name), e => e.child(div().max_w(v.colW()).truncate().font_medium().text_size(uiSize(v, 16)).tooltip(cwd).child(name + "?")));
+  return h_flex().w_full().justify_center().flex_wrap().pb(16).text_size(uiSize(v, 30)).text_color(t.foreground)
     .child(div().child(name ? "What should we build in\u00a0" : "What should we work on?"))
     .when(Boolean(name), (e) => e.child(div().font_medium().child(`${name}?`)));
 }

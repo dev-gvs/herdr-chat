@@ -230,9 +230,11 @@ export function historyEvents(path: string, upTo?: string, launches?: Map<string
     }
     // A launch can have progress records but no tool result after an interrupted turn.
     for (const r of records) {
-      const call = r.parentToolUseID ?? r.parent_tool_use_id;
-      const agent = r.data?.agentId ?? r.agentId;
-      if (calls.has(call) && typeof agent === "string" && agent) launches.set(agent, call);
+      const call = r.parentToolUseID ?? r.parent_tool_use_id ?? r.tool_use_id;
+      if (!calls.has(call)) continue;
+      for (const id of [r.data?.agentId, r.agentId, r.agent_id, r.task_id]) {
+        if (typeof id === "string" && id && !launches.has(id)) launches.set(id, call);
+      }
     }
   }
   emitRecords(branch, ctx);
