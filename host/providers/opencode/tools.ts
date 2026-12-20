@@ -10,6 +10,7 @@ function ocPath(a: Rec): string {
 export const OPENCODE_TOOLS: ToolMap = {
   names: {
     bash: "bash",
+    shell: "bash",
     read: "read",
     edit: "edit",
     write: "write",
@@ -19,13 +20,14 @@ export const OPENCODE_TOOLS: ToolMap = {
     list: "search",
     webfetch: "web_fetch",
     websearch: "web_search",
+    "web-search_web_search": "web_search",
     task: "agent",
   },
   present(name: string, a: Rec, rel: Rel): Presented | null {
     const lower = name.toLowerCase();
-    if (lower === "bash") {
+    if (lower === "bash" || lower === "shell") {
       const command = str(a.command) ?? "";
-      return { title: `$ ${firstLine(command)}`, detail: { type: "bash", command } };
+      return { title: command ? `$ ${firstLine(command)}` : "Shell", detail: { type: "bash", command } };
     }
     if (lower === "read") {
       const path = ocPath(a);
@@ -72,7 +74,7 @@ export const OPENCODE_TOOLS: ToolMap = {
       const url = str(a.url);
       return { title: `Fetch ${url ?? ""}`.trim(), detail: { type: "web", tool: "fetch", ...(url ? { url } : {}) } };
     }
-    if (lower === "websearch") {
+    if (lower === "websearch" || lower === "web-search_web_search" || lower === "web_search") {
       const query = str(a.query);
       return { title: `Search the web${query ? ` for ${firstLine(query, 80)}` : ""}`, detail: { type: "web", tool: "search", ...(query ? { query } : {}) } };
     }
@@ -89,6 +91,13 @@ export const OPENCODE_TOOLS: ToolMap = {
   exitCode(r, isError) {
     if ("exit_code" in r) return num(r.exit_code) ?? null;
     if ("exitCode" in r) return num(r.exitCode) ?? null;
+    if ("exit" in r) return num(r.exit) ?? null;
+    if (r.metadata && typeof r.metadata === "object") {
+      const m = r.metadata as Rec;
+      if ("exit" in m) return num(m.exit) ?? null;
+      if ("exit_code" in m) return num(m.exit_code) ?? null;
+      if ("exitCode" in m) return num(m.exitCode) ?? null;
+    }
     return isError ? null : 0;
   },
 };

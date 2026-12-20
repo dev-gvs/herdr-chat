@@ -82,7 +82,11 @@ export function mapUsage(raw: unknown): Usage | undefined {
 
 /** A finished tool call (`status` completed, failed or cancelled = declined), from a tool_call or its update. */
 function toolEnded(u: Rec, status: string, callId: string, name: string, args: unknown, out: { output: string; images: ImageBlock[] }): NormalizedEvent {
-  const exitCode = typeof u.rawOutput?.exit_code === "number" ? u.rawOutput.exit_code : undefined;
+  const exitCode = typeof u.rawOutput?.exit_code === "number"
+    ? u.rawOutput.exit_code
+    : typeof u.rawOutput?.metadata?.exit === "number"
+      ? u.rawOutput.metadata.exit
+      : undefined;
   return {
     type: "tool_ended", ...toolArt(u),
     callId,
