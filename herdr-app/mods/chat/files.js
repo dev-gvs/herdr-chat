@@ -1,9 +1,3 @@
-// Open a file a tool touched (visual-v2.md §6, "clickable file paths"):
-// 1. herdr-nvim installed (mods/herdr-nvim/bin/herdr-nvim, as gitview's
-//    nvim.js finds it): `herdr-nvim open --tab <tab> --space <space> <file>:<line>`;
-// 2. else $EDITOR (the login shell's; vi without one) in a terminal pane
-//    of the chat's tab (beside it, like the TUI hand-off), in the chat's folder.
-
 import { appHome, exec, hc, readTextFile } from "herdr";
 import { PLATFORM } from "./platform.js";
 
@@ -42,14 +36,18 @@ async function editorArgv() {
     editorCache = argv;
     return editorCache;
   }
-  try {
-    ed = (await exec("/bin/sh", ["-lc", 'printf %s "${VISUAL:-$EDITOR}"'])).stdout.trim();
-  } catch {}
-  editorCache = (ed || "vi").split(/\s+/).filter(Boolean);
+  const result = await exec("/bin/sh", ["-lc", [
+    'if [ -n "${VISUAL:-$EDITOR}" ]; then printf %s "${VISUAL:-$EDITOR}"',
+    'elif command -v kate >/dev/null && command -v kstart >/dev/null && [ "$(xdg-mime query default text/plain)" = org.kde.kate.desktop ]; then printf kate',
+    'else command -v vi || command -v nvim || command -v vim || command -v nano',
+    'fi',
+  ].join("\n")]);
+  ed = result.stdout.trim();
+  if (result.code !== 0 || !ed) throw new Error("No editor found. Set VISUAL or EDITOR.");
+  editorCache = ed.split(/\s+/);
   return editorCache;
 }
 
-// {path (absolute), line, cwd, tab, space} → {how: "herdr-nvim" | "editor", terminal?}
 export async function openFile(o) {
   // Windows: a network path (\\server\share, //server, \\?\UNC) makes Windows sign in to that server with the
   // person's credentials (NTLM), and a tool's output names it: never opened.
@@ -63,6 +61,11 @@ export async function openFile(o) {
     if (r.code === 0) return { how: "herdr-nvim" };
   }
   let ed = await editorArgv();
+  if (!PLATFORM.win && !PLATFORM.mac && /(^|\/)kate$/.test(ed[0])) {
+    // A long-running GUI editor would outlast exec's timeout and leave an empty terminal pane.
+    const r = await exec("kstart", ["--", ...ed, "--line", String(o.line || 1), "--", o.path]).catch(() => null);
+    if (r?.code === 0) return { how: "kate" };
+  }
   // Windows runs a .cmd/.bat through cmd.exe, which re-reads its arguments: a file name with cmd's metacharacters
   // (it comes from a tool's output) goes to Notepad instead.
   if (PLATFORM.win && /\.(cmd|bat)$/i.test(ed[0] ?? "") && /[&|^%<>!"]/.test(o.path ?? "")) ed = ["notepad.exe"];
