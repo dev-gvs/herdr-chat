@@ -30,7 +30,7 @@ export function blocked(chat) {
     chat.composer.menu?.items?.length || chat.chipPopover.open || chat.stash.open ||
     chat.fileMenu.open || chat.media.open || chat.detailsOpen || chat.relatedOpen ||
     chat.limitsOpen || chat.statusesOpen || chat.planCards.menu || chat.planCards.save ||
-    [...chat.mcpCards.flows.values()].some(f => f?.field));
+    [...chat.mcpCards.flows.values()].some(f => f?.field) || chat.secretCards?.hasFocusField() || Boolean(chat.composer?.pastedSecrets?.openId));
 }
 
 export function pasteToComposer(chat, e, cx) {

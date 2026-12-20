@@ -11,6 +11,7 @@ import { AgyMapper, mapStopReason, mapUsage } from "./mapper.ts";
 import { AGY_TOOLS } from "./tools.ts";
 import { AGY_USAGE_MIN_VERSION, parseUsageJson, supportsUsage } from "./limits.ts";
 import { agentEnv } from "../env.ts";
+import { CHAT_INSTRUCTIONS, wrapAcpPrompt } from "../instructions.ts";
 import { killGroup, spawnResolved } from "../../process.ts";
 import { num, str } from "../../tools.ts";
 import { AgentError } from "../types.ts";
@@ -143,6 +144,7 @@ export class AgyAdapter implements ProviderAdapter {
   private aborting = false;
   /** A new session's conversation exists once its first turn starts: until then it has no file to resume or lock. */
   private fresh = false;
+  private instructionsSent = false;
   private replayBuffer: NormalizedEvent[] | null = null;
   private loadedHistory: NormalizedEvent[] = [];
   private asks = new Map<string, PendingAsk>();
@@ -278,9 +280,10 @@ export class AgyAdapter implements ProviderAdapter {
     this.asks.clear();
   }
 
-  private promptBlocks(p: { text: string; images: ImageBlock[] }): Rec[] {
+  private promptBlocks(p: { text: string; images: ImageBlock[] }, withInstructions = false): Rec[] {
     const blocks: Rec[] = [];
-    if (p.text) blocks.push({ type: "text", text: p.text });
+    const text = withInstructions ? wrapAcpPrompt(p.text, CHAT_INSTRUCTIONS) : p.text;
+    if (text) blocks.push({ type: "text", text });
     for (const img of p.images) {
       blocks.push({ type: "image", data: img.data, mimeType: img.mimeType });
     }
@@ -378,6 +381,7 @@ export class AgyAdapter implements ProviderAdapter {
     if (!sid) throw new AgentError("Antigravity did not return a sessionId");
     this.sessionId = sid;
     this.fresh = true;
+    this.instructionsSent = false;
     // No file yet: agy writes the conversation at its first turn (prompt), so a restart before then starts a new one.
     this.emit({ type: "session", id: sid, file: null, name: null });
     this.applySessionMeta(res);
@@ -425,6 +429,7 @@ export class AgyAdapter implements ProviderAdapter {
       const sid = str(res?.sessionId) ?? sessionId;
       this.sessionId = sid;
       this.fresh = false;
+      this.instructionsSent = false;
       this.emit({ type: "session", id: sid, file: agySessionPath(sid), name });
       this.applySessionMeta(res);
       const model = this.modelRef();
@@ -576,10 +581,15 @@ export class AgyAdapter implements ProviderAdapter {
   async prompt(p: Prompt): Promise<{ disposition: Disposition }> {
     const proc = this.require();
     const sessionId = this.requireSession();
-    const blocks = this.promptBlocks(p);
+    if (!p.text && !p.images.length) throw new AgentError("Nothing to send");
+    // Slash commands must start at byte 0 for ACP's command router, so wait for the first normal prompt.
+    const sendInstructions = !this.instructionsSent && !p.text.trimStart().startsWith("/");
+    const blocks = this.promptBlocks(p, sendInstructions);
     if (!blocks.length) throw new AgentError("Nothing to send");
     // One prompt at a time: capabilities.steer is false, so the host holds what is sent mid-run.
     if (this.activePrompt) throw new AgentError("Antigravity is still working: send it after this run, or press Esc to stop.");
+
+    if (sendInstructions) this.instructionsSent = true;
 
     this.activePrompt = true;
     this.aborting = false;

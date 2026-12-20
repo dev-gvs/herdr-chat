@@ -87,6 +87,7 @@ import { saveDraft, restoreDraft, blocked, edges, navigate, pasteToComposer } fr
 import { blocking, solid, topFade, fileDragOverlay } from "./overlay.js";
 import { PlanCards } from "./plancard.js";
 import { McpCards } from "./mcpcard.js";
+import { SecretCards } from "./secretcard.js";
 import { MOD, PROVIDERS, PROVIDER_NAMES, alpha, glass, alertGlass, chatGrain, baseName, count, hexId, homeRel, icon, message, monoFont, plural, providerIcon, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
 
 const WIDTHS = { comfortable: 736, wide: 1152, full: Infinity };
@@ -174,6 +175,7 @@ export default class HerdrChat extends View {
     this.dialog = new DialogCard((cx) => { this.debug?.mark(); cx?.notify(); }, () => this.composer.focus());
     this.planCards = new PlanCards(this);
     this.mcpCards = new McpCards(this);
+    this.secretCards = new SecretCards(this);
     this.picker = null;
     this.catalogs = new Map(); // agent → its model catalog (catalog.js), for the picker while the agent is still open
     this.catalogScopes = new Map(); // agent → envCommand catalog scope (null when unscoped)
@@ -1152,6 +1154,7 @@ export default class HerdrChat extends View {
         }
       }
       if (rec.state) this.afterState(cx);
+      if (rec.upsert?.some((it) => it.kind === "secret_request") || rec.remove?.length) this.secretCards.sync(this.store.items, cx);
       if (rec.upsert?.some((it) => it.kind === "assistant" && it.blocks)) this.syncCode(cx);
       this.announcer.observe({
         sessionKey: this.sessionKey(),
@@ -1179,6 +1182,7 @@ export default class HerdrChat extends View {
     if (!this.heldRequest) return;
     this.heldRequest = null;
     this.syncRequest(cx);
+    this.secretCards.sync(this.store.items, cx);
     this.debug.mark();
     cx.notify();
   }
@@ -1215,6 +1219,7 @@ export default class HerdrChat extends View {
       cx.timer.after(500, cx => cx.notify());
     } else if (this.store.working()) this.stopGuardUntil = 0;
     this.syncRequest(cx);
+    this.secretCards.sync(this.store.items, cx);
     if (s.editorText != null && s.editorText !== this.editorAcked) {
       // The host piles up text until it is acknowledged: only what this view hasn't added yet goes in.
       const added = this.editorAcked && s.editorText.startsWith(`${this.editorAcked}\n\n`) ? s.editorText.slice(this.editorAcked.length + 2) : s.editorText;
@@ -1301,7 +1306,36 @@ export default class HerdrChat extends View {
     return last?.kind === "user" && last.stopped === true;
   }
 
+  securePastedSecrets(cx, after) {
+    const items = this.composer.pastedSecrets.items.map((x) => ({ name: x.name, value: x.value }));
+    if (!items.length) return after?.();
+    this.sending = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const { refs } = await this.req("secret_stage_pasted", { secrets: items }, cx);
+        this.composer.pastedSecrets.clear();
+        const note = (refs ?? []).map((r) => `[Secret ${r.name} saved securely to RAM file: ${r.path}]`).join("\n");
+        if (note) {
+          const cur = this.composer.value.trimEnd();
+          this.composer.set(cur ? `${cur}\n\n${note}` : note);
+        }
+        this.sending = false;
+        this.debug.mark();
+        cx.notify();
+        after?.(cx);
+      } catch (e) {
+        this.sending = false;
+        this.flash(`Could not secure secrets: ${message(e)}`, cx);
+        cx.notify();
+      }
+    });
+  }
+
   send(cx, mode = "auto") {
+    if (this.composer.pastedSecrets.count > 0) {
+      return this.securePastedSecrets(cx, (c2) => this.send(c2, mode));
+    }
     const redirect = this.visibleDialog()?.method === "permission";
     const editing = this.editingQueued;
     if (mode === "auto" && editing?.lane === "followUp") mode = "followUp";
@@ -3397,6 +3431,25 @@ export default class HerdrChat extends View {
           if (act === "cancel") return this.mcpCards.cancel(it, cx);
           break;
         }
+        if (what.startsWith("secret:")) { // secret:<decline|submit|manual>:<item id>[:...]
+          const [, act, id, ...rest] = what.split(":");
+          const it = this.store.get(id);
+          if (!it || it.kind !== "secret_request") break;
+          if (act === "decline") return this.secretCards.decline(it, cx);
+          if (act === "manual") {
+            const st = this.secretCards.cards.get(it.id);
+            if (st) {
+              st.source = "manual";
+              const [varName, ...valParts] = rest;
+              const vs = st.vars.get(varName);
+              if (vs) vs.manualField.set_value(valParts.join(":"));
+              cx.notify();
+            }
+            break;
+          }
+          if (act === "submit") return this.secretCards.submit(it, cx);
+          break;
+        }
         if (what.startsWith("picker:scope:")) return this.picker?.scope(Number(what.slice(13)), cx);
         if (what.startsWith("picker:fav:")) return this.picker?.toggleFavorite?.(Number(what.slice(11)), cx);
         if (what.startsWith("picker:effort:")) return this.picker?.pickEffort?.(Number(what.slice(14)), cx);
@@ -3744,6 +3797,8 @@ export default class HerdrChat extends View {
     owners.delete(this.uid);
     this.pendingShine = null;
     for (const v of this.shineViews?.values() ?? []) v.entity.release();
+    this.secretCards.releaseAll();
+    this.composer.pastedSecrets.closePopover();
     this.childApprovals.close();
     // A sub-agent's host is its parent's: closing its peek or its tab leaves it running.
     if (this.sub || this.conn.hostTerminal()?.parent) {
@@ -3888,6 +3943,7 @@ export default class HerdrChat extends View {
         ...(it.interrupted ? { interrupted: true } : {}),
         ...(it.kind === "tool" ? { name: it.name, title: it.title, images: it.images ?? [] } : {}),
         ...(it.kind === "mcp_sign_in" ? { server: it.server, state: it.state, error: it.error ?? null } : {}),
+        ...(it.kind === "secret_request" ? { label: it.label, vault: it.vault, state: it.state, source: it.source ?? null } : {}),
         ...(it.kind === "assistant" ? { len: it.text.length, stopReason: it.stopReason ?? null } : {}),
         ...(it.kind === "notice" ? { level: it.level, text: (it.text ?? "").slice(0, 200), source: it.source ?? null } : {}) })),
       hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
@@ -3942,7 +3998,7 @@ export default class HerdrChat extends View {
       blocks: this.store.items.filter((it) => it.kind === "assistant" && it.blocks?.length).map((it) => ({ id: it.id, types: it.blocks.map((b) => b.type + (b.open ? "*" : "")) })),
       renderError: this.renderError ?? null,
       limits: s.limits ?? null, limitStop: s.limitStop ?? null, limitBanner: recoveryWords(this), limitsOpen: Boolean(this.limitsOpen), limitsLoading: Boolean(this.limitsLoading), limitsError: this.limitsError ?? null,
-      planCards: this.planCards.dump(), mcpCards: this.mcpCards.dump(),
+      planCards: this.planCards.dump(), mcpCards: this.mcpCards.dump(), secretCards: this.secretCards.dump(),
       switches: this.store.items.filter((it) => it.modelSwitch).map((it) => ({ id: it.id, ...it.modelSwitch })),
       switchNotes: this.store.items.filter((it) => it.modelSwitch && !isAgentSwitch(it.modelSwitch)).map((it) => ({ id: it.id, label: switchLabel(it.modelSwitch, (m) => this.modelName(m)) })),
       pendingHandoff: this.pendingHandoff ? { from: this.pendingHandoff.from, to: this.pendingHandoff.to } : null,
@@ -4210,7 +4266,7 @@ export default class HerdrChat extends View {
       setSvgHover: (key, on, cx) => this.setSvgHover(key, on, cx), groupOpen: (id) => this.groups.get(id),
       groupAnim: (id) => this.groupAnims.get(id) ?? null, groupMeasured: (id, h, cx) => this.groupMeasured(id, h, cx),
       modelName: (m) => this.modelName(m), showCost: this.caps()?.cost !== false, planCards: this.planCards,
-      mcpCards: this.mcpCards, mcpSignIn: this.caps()?.mcpSignIn === true, agentName: this.providerName(), provider: this.providerId(),
+      mcpCards: this.mcpCards, secretCards: this.secretCards, mcpSignIn: this.caps()?.mcpSignIn === true, agentName: this.providerName(), provider: this.providerId(),
       childNeedsApproval: (it) => approvals.some((p) => p.title && it.title?.includes(p.title)),
       children: this.children, color: (fg) => (fg?.startsWith("#") ? fg : theme()[fg] ?? null),
       openSource: (id, cx) => this.focusChat(id, cx),
@@ -4370,7 +4426,7 @@ export default class HerdrChat extends View {
       placeholder: this.visibleDialog()?.method === "permission" ? "Redirect the agent or give feedback…" : this.undecided() ? "Choose a model to start…" : null,
       resumable: !shell && this.canResume(), canSteer: s.capabilities?.steer, queue: cx => this.send(cx, "followUp"),
       followUp: this.editingQueued?.lane === "followUp" || (working && !s.capabilities?.steer),
-      stopPhase: this.stopPhase, guardSend: () => Date.now() < this.stopGuardUntil, promptLengthError: this.promptTooLong, editing: Boolean(this.editingQueued), action: (a, cx) => this.action(a, cx), attach: (cx, folder) => this.pickAttachments(cx, folder) }))
+      stopPhase: this.stopPhase, guardSend: () => Date.now() < this.stopGuardUntil, promptLengthError: this.promptTooLong, editing: Boolean(this.editingQueued), action: (a, cx) => this.action(a, cx), attach: (cx, folder) => this.pickAttachments(cx, folder), securePastedSecrets: (cx) => this.securePastedSecrets(cx) }))
       .anchor("bottom_left").w_full()
       .when(Boolean(menu), (e) => e.content(div().w(this.colW()).pb(8).child(menu)));
     // Its height is in the dump: an open menu must not change it (an overlay, not the flow).
@@ -4564,7 +4620,7 @@ export default class HerdrChat extends View {
   typeToComposer(e, cx) {
     const ch = typedChar(e);
     if (!ch || this.composer.fenceEdit || this.chipPopover.open || this.composer.focused || this.picker || this.find.open || this.modalOpen() || this.store.state.dialog) return;
-    if (this.planCards.save || [...this.mcpCards.flows.values()].some((f) => f?.field)) return;
+    if (this.planCards.save || [...this.mcpCards.flows.values()].some((f) => f?.field) || this.secretCards?.hasFocusField() || Boolean(this.composer?.pastedSecrets?.openId)) return;
     cx.stop_propagation();
     this.composer.focus();
     this.composer.ta.replace(ch);

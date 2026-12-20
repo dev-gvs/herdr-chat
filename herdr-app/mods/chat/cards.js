@@ -100,6 +100,7 @@ export function item(it, c, footer, slot = true, changed = null, suppressEmptyRe
     case "plan": return plan(it, c);
     case "proposed_plan": return c.planCards.view(it, c);
     case "mcp_sign_in": return c.mcpCards.view(it, c);
+    case "secret_request": return c.secretCards.view(it, c);
     default: return div().text_color(c.t.dim).child(`(${it.kind})`);
   }
 }

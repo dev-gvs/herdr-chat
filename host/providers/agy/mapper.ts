@@ -10,6 +10,7 @@ import type {
   Usage,
 } from "../types.ts";
 import { num, str } from "../../tools.ts";
+import { stripAcpPromptInstructions } from "../instructions.ts";
 
 type Rec = Record<string, any>;
 
@@ -154,7 +155,7 @@ export class AgyMapper {
     this.pendingUser = null;
     out.push({
       type: "user_message",
-      text: u.text,
+      text: stripAcpPromptInstructions(u.text),
       images: u.images.length,
       ...(u.images.length ? { imageBlocks: u.images } : {}),
       source: "composer",

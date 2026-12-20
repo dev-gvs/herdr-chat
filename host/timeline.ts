@@ -9,6 +9,7 @@ import type { NormalizedEvent, EventOf, ImageBlock, AssistantBlock, SkillRef } f
 import { imageSize, type ImageFile, type ImageSize } from "./imagesize.ts";
 import { splitAttachedFiles, type AttachedFile } from "./documents.ts";
 import type { ModelSwitch } from "./modelswitch.ts";
+import type { SecretVarSpec, VaultId } from "./secrets.ts";
 
 export type { ImageBlock, SkillRef };
 
@@ -93,7 +94,25 @@ export type PlanItem = Nested & { id: string; kind: "plan"; ts: number } & Plan;
 export type ProposedPlanItem = Nested & { id: string; kind: "proposed_plan"; ts: number; text: string; streaming: boolean };
 /** An MCP server that needs a sign-in (protocol.md v3.16): a card with a Sign in button, a quiet row once signed in. */
 export type McpSignInItem = Nested & { id: string; kind: "mcp_sign_in"; ts: number; server: string; state: "needed" | "done" | "failed"; error?: string };
-export type Item = UserItem | AssistantItem | ThinkingItem | ToolItem | NoticeItem | CustomItem | PlanItem | ProposedPlanItem | McpSignInItem;
+/** A secret request from `request_secret` CLI: inline private card while pending, quiet row once resolved. */
+export type SecretRequestItem = Nested & {
+  id: string;
+  kind: "secret_request";
+  ts: number;
+  requestId: string;
+  vault: VaultId;
+  vaultLabel: string;
+  vaultServer: string;
+  label: string;
+  reason: string;
+  url?: string;
+  vars: SecretVarSpec[];
+  command: string[];
+  state: "pending" | "saved" | "declined";
+  source?: "bitwarden" | "manual" | "lease";
+  leased?: boolean;
+};
+export type Item = UserItem | AssistantItem | ThinkingItem | ToolItem | NoticeItem | CustomItem | PlanItem | ProposedPlanItem | McpSignInItem | SecretRequestItem;
 
 /**
  * An item as the wire carries it. Saved images go as parallel arrays, paths
@@ -364,6 +383,20 @@ export class Timeline {
   mcpSignIn(id: string): McpSignInItem | null {
     const it = this.byId.get(id);
     return it?.kind === "mcp_sign_in" ? it : null;
+  }
+
+  addSecretRequest(item: Omit<SecretRequestItem, "id" | "kind" | "ts">, now = Date.now()): SecretRequestItem {
+    return this.add<SecretRequestItem>({ id: newId("sec"), kind: "secret_request", ts: now, ...item });
+  }
+
+  updateSecretRequest(id: string, patch: Partial<Pick<SecretRequestItem, "state" | "source" | "leased">>): SecretRequestItem | null {
+    const it = this.byId.get(id);
+    if (!it || it.kind !== "secret_request") return null;
+    if (patch.state !== undefined) it.state = patch.state;
+    if (patch.source !== undefined) it.source = patch.source;
+    if (patch.leased !== undefined) it.leased = patch.leased;
+    this.dirty.add(it.id);
+    return it;
   }
 
   private replacePlan(plan: Plan | null): void {

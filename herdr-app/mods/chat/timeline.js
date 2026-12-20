@@ -24,7 +24,7 @@ import { withA11y } from "./announcer.js";
 
 const OVERSCAN = 400;
 export const TURN_ANCHOR_OFFSET = 24; // T3 Code's CHAT_TIMELINE_ANCHOR_OFFSET
-const EST = { user: 80, assistant: 120, thinking: 34, tool: 44, notice: 32, custom: 56, group: 40, footer: 32, activity: 38, switch: 34, proposed_plan: 200, mcp_sign_in: 120 };
+const EST = { user: 80, assistant: 120, thinking: 34, tool: 44, notice: 32, custom: 56, group: 40, footer: 32, activity: 38, switch: 34, proposed_plan: 200, mcp_sign_in: 120, secret_request: 180 };
 
 export class Timeline {
   // scale(): window pt per layout px, read when a size or a wheel event comes in.

@@ -12,7 +12,41 @@ export const CHAT_INSTRUCTIONS =
   "To pick its model and effort, run the template's command (`hc templates` lists it) with `--model <provider/id> --thinking <level>`, " +
   "then send the task: `hc run --bg --name <name> -- <command> --model antigravity/gemini-4-neon --thinking high`, then `hc send <name> \"<task>\"`. " +
   "Use `hc run --bg --name <name> -- pi` (or `-- claude`, `-- codex`, `-- agy`) only when you need its terminal UI. " +
-  "Everything else is the same: `hc send`, `hc wait`, `hc read` and `hc kill` by name.";
+  "Everything else is the same: `hc send`, `hc wait`, `hc read` and `hc kill` by name.\n\n" +
+  "When a command needs an API key, token, password, or credential, never ask the user to paste it in chat and never read plaintext secret files. " +
+  "Run `request_secret \"short reason\" VAR_NAME -- <command...>` (or `--file VAR_NAME` for keyfiles/configs passed as a RAM-only temp file path in `$VAR_NAME`). " +
+  "The user unlocks/picks it from Bitwarden or enters it in an inline private card; it is injected only into `<command>` and redacted from output.";
+
+const ACP_OPEN = "<herdr_chat_instructions>";
+const ACP_CLOSE = "</herdr_chat_instructions>";
+const ACP_ENVELOPE_RE = /(?:^|\n\n)<herdr_chat_instructions>[\s\S]*?<\/herdr_chat_instructions>(?:\r?\n\r?\n|\r?\n|$)/;
+const HANDOFF_HEAD_RE = /^(<herdr_handoff version="1">[\s\S]*?<\/herdr_handoff>\r?\n*)/;
+
+/**
+ * Wrap the first prompt of an ACP session (agy, opencode) with CHAT_INSTRUCTIONS.
+ * ACP's `session/new` has no systemPrompt field, so instructions ride in a tagged envelope
+ * that `stripAcpPromptInstructions` removes when history replays. If the prompt already begins
+ * with a portable `<herdr_handoff>` block, place instructions right after it so handoff detection
+ * and trailing user text stay intact.
+ */
+export function wrapAcpPrompt(text: string, instructions = CHAT_INSTRUCTIONS): string {
+  const instr = instructions.trim();
+  if (!instr) return text;
+  const block = `${ACP_OPEN}\n${instr}\n${ACP_CLOSE}`;
+  if (!text) return block;
+  const handoff = HANDOFF_HEAD_RE.exec(text);
+  if (handoff) {
+    const rest = text.slice(handoff[1]!.length);
+    return `${handoff[1]}${block}${rest ? `\n\n${rest}` : ""}`;
+  }
+  return `${block}\n\n${text}`;
+}
+
+/** Remove the ACP instruction envelope from a replayed or echoed user message. */
+export function stripAcpPromptInstructions(text: string): string {
+  if (!text.includes(ACP_OPEN)) return text;
+  return text.replace(ACP_ENVELOPE_RE, (m, offset) => (offset > 0 && m.startsWith("\n\n") ? "\n\n" : "")).trimStart();
+}
 
 /**
  * Claude Code's args with the chat's text appended to the system prompt. A user's own

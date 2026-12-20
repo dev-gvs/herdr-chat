@@ -310,8 +310,9 @@ rl.on("line", (line) => {
 
     case "session/prompt": {
       const sid = msg.params?.sessionId;
-      const text = (msg.params?.prompt ?? []).find((b) => b.type === "text")?.text ?? "";
-      if (process.env.FAKE_AGY_LOG) appendFileSync(process.env.FAKE_AGY_LOG, JSON.stringify({ sessionId: sid, text }) + "\n");
+      const rawText = (msg.params?.prompt ?? []).find((b) => b.type === "text")?.text ?? "";
+      if (process.env.FAKE_AGY_LOG) appendFileSync(process.env.FAKE_AGY_LOG, JSON.stringify({ sessionId: sid, text: rawText }) + "\n");
+      const text = rawText.replace(/<herdr_chat_instructions>[\s\S]*?<\/herdr_chat_instructions>\r?\n*/g, "");
       // One prompt per session at a time (ACP): a second one while a turn runs is refused.
       if (activePromptId !== null) {
         send({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "a prompt is already running for this session" } });

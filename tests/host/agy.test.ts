@@ -197,7 +197,9 @@ test("agy: /compact is offered when advertised, sends bare /compact, and updates
     assert.ok(!(c.state.usage?.contextTokens > 2000), "the summarization call's usage isn't the context after it");
     assert.equal(c.items.filter((i: any) => i.kind === "assistant").length, beforeAssistants, "compaction does not add a stray assistant bubble");
     const prompts = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l).text);
-    assert.deepEqual(prompts, ["check the repo", "/compact"]);
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[0], /^<herdr_chat_instructions>[\s\S]*<\/herdr_chat_instructions>\n\ncheck the repo$/);
+    assert.equal(prompts[1], "/compact");
     assert.deepEqual(errors(c), []);
     h2.artifact("agy-compact");
   } finally {

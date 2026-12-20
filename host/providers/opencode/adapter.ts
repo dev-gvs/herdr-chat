@@ -8,6 +8,7 @@ import { OpenCodeProcess, OpenCodeRpcError, type RequestId } from "./rpc.ts";
 import { AgyMapper, mapStopReason, mapUsage } from "../agy/mapper.ts";
 import { OPENCODE_TOOLS } from "./tools.ts";
 import { agentEnv } from "../env.ts";
+import { CHAT_INSTRUCTIONS, wrapAcpPrompt } from "../instructions.ts";
 import { num, str } from "../../tools.ts";
 import { AgentError } from "../types.ts";
 import type {
@@ -126,6 +127,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
   private promptGen = 0;
   private aborting = false;
   private fresh = false;
+  private instructionsSent = false;
   private replayBuffer: NormalizedEvent[] | null = null;
   private loadedHistory: NormalizedEvent[] = [];
   private asks = new Map<string, PendingAsk>();
@@ -233,9 +235,10 @@ export class OpenCodeAdapter implements ProviderAdapter {
     this.asks.clear();
   }
 
-  private promptBlocks(p: { text: string; images: ImageBlock[] }): Rec[] {
+  private promptBlocks(p: { text: string; images: ImageBlock[] }, withInstructions = false): Rec[] {
     const blocks: Rec[] = [];
-    if (p.text) blocks.push({ type: "text", text: p.text });
+    const text = withInstructions ? wrapAcpPrompt(p.text, CHAT_INSTRUCTIONS) : p.text;
+    if (text) blocks.push({ type: "text", text });
     for (const img of p.images) {
       blocks.push({ type: "image", data: img.data, mimeType: img.mimeType });
     }
@@ -328,6 +331,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
     if (!sid) throw new AgentError("OpenCode did not return a sessionId");
     this.sessionId = sid;
     this.fresh = true;
+    this.instructionsSent = false;
     this.emit({ type: "session", id: sid, file: null, name: null });
     this.applySessionMeta(res);
   }
@@ -346,6 +350,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
       const sid = str(res?.sessionId) ?? sessionId;
       this.sessionId = sid;
       this.fresh = false;
+      this.instructionsSent = false;
       this.emit({ type: "session", id: sid, file: opencodeSessionPath(sid), name });
       this.applySessionMeta(res);
       const model = this.modelRef();
@@ -486,9 +491,13 @@ export class OpenCodeAdapter implements ProviderAdapter {
   async prompt(p: Prompt): Promise<{ disposition: Disposition }> {
     const proc = this.require();
     const sessionId = this.requireSession();
-    const blocks = this.promptBlocks(p);
+    if (!p.text && !p.images.length) throw new AgentError("Nothing to send");
+    const sendInstructions = !this.instructionsSent && !p.text.trimStart().startsWith("/");
+    const blocks = this.promptBlocks(p, sendInstructions);
     if (!blocks.length) throw new AgentError("Nothing to send");
     if (this.activePrompt) throw new AgentError("OpenCode is still working: send it after this run, or press Esc to stop.");
+
+    if (sendInstructions) this.instructionsSent = true;
 
     this.activePrompt = true;
     this.aborting = false;

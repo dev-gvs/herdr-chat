@@ -8,7 +8,8 @@ import type { AddressInfo } from "node:net";
 import { startHost, idle, sleep } from "./harness.ts";
 import { splitImages, treeImages } from "../../host/mdimages.ts";
 import { imageFormat, imageSize } from "../../host/imagesize.ts";
-import { CHAT_INSTRUCTIONS, withAppendedPrompt } from "../../host/providers/instructions.ts";
+import { CHAT_INSTRUCTIONS, stripAcpPromptInstructions, withAppendedPrompt, wrapAcpPrompt } from "../../host/providers/instructions.ts";
+import { AgyMapper } from "../../host/providers/agy/mapper.ts";
 import { startClaude } from "../fake-claude/host.ts";
 import { codexHost } from "../fake-codex/host.ts";
 
@@ -215,6 +216,21 @@ test("agents are told the chat draws images: Codex's developer instructions keep
   } finally {
     await bare.stop();
   }
+});
+
+test("agents are told the chat draws images: ACP prompt envelope wraps once and strips cleanly on replay", () => {
+  const wrapped = wrapAcpPrompt("show me the chart", CHAT_INSTRUCTIONS);
+  assert.ok(wrapped.includes(CHAT_INSTRUCTIONS));
+  assert.equal(stripAcpPromptInstructions(wrapped), "show me the chart");
+  assert.equal(stripAcpPromptInstructions(wrapAcpPrompt("", CHAT_INSTRUCTIONS)), "");
+  assert.equal(stripAcpPromptInstructions("plain user text"), "plain user text");
+
+  const mapper = new AgyMapper();
+  mapper.onUpdate({ sessionUpdate: "user_message_chunk", content: { type: "text", text: wrapped } }, { replay: true });
+  const evs = mapper.finishTurn({ stopReason: "stop" });
+  assert.equal(evs.length, 1);
+  assert.equal(evs[0]?.type, "user_message");
+  assert.equal((evs[0] as any).text, "show me the chart");
 });
 
 test("markdown images: in a sentence, a list, a quote and a table cell; by reference; a linked one", () => {

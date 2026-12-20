@@ -1210,3 +1210,17 @@ threshold, the host can start a second process while idle. It checks the
 source transcript and selection again before switching to the compacted
 session. The original transcript remains on disk. A prompt during preparation
 cancels the copy. Manual `/compact` still runs in the active session.
+
+## Secret requests and Bitwarden broker (fork, additive)
+
+- The host listens on a per-chat `0600` Unix socket advertised to spawned agents via `HERDR_CHAT_SECRET_SOCK` and `HERDR_CHAT_SECRET_TOKEN` (`host/secrets.ts`, `host/providers/env.ts`).
+- When `request_secret` connects, the host checks active in-RAM 15-minute leases keyed by `(vault, cwd, var)`. If all variables have active leases, the host responds immediately and adds a resolved `secret_request` item (`state: "saved", source: "lease"`). Otherwise it adds a pending `secret_request` item (`state: "pending"`) and sets terminal attention to `blocked`.
+- `SecretRequestItem`: `{ id, kind: "secret_request", ts, requestId, vault: "personal"|"work", vaultLabel, vaultServer, label, reason, url?, vars: { name, file?, remembered?: { itemId, field, itemName } }[], command: string[], state: "pending"|"saved"|"declined", source?: "bitwarden"|"manual"|"lease", leased?: boolean }`.
+- Ops:
+  - `secret_bw_status { vault }` → `{ status, serverUrl, userEmail, items? }` (`items` contains metadata only, never secret values)
+  - `secret_bw_unlock { vault, password }` → `{ items }` (`BW_SESSION` stays in host RAM with 15-minute idle expiry)
+  - `secret_bw_sync { vault }` → `{ items }`
+  - `secret_bw_lock { vault }` → `{}` (clears in-RAM `BW_SESSION` and active leases for that vault)
+  - `secret_submit { item, entries, lease? }` → resolves Bitwarden items on host or uses manual entries, answers the waiting `request_secret` socket, updates non-secret mappings in `<stateDir>/secret-mappings.json`, and collapses the item to `state: "saved"`
+  - `secret_decline { item }` → declines the waiting socket and collapses the item to `state: "declined"`
+  - `secret_stage_pasted { secrets: { name, value }[] }` → writes pasted secrets from the composer to RAM-only `0600` files (deleted on chat shutdown) and returns `{ refs: { name, path }[] }`.

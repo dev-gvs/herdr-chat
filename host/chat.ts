@@ -39,6 +39,8 @@ import { selectionOf, switchBetween, historySwitches, type Selection } from "./m
 import { MIN_ROOM, budget, coverage, envelope, hasHandoff, historical, room, selectHistory, stripHandoff, tokenCap, type Segment, type Segments } from "./portable.ts";
 import { savePlanToWorkspace, downloadPlan } from "./proposedplan.ts";
 import { Checkpoints, type CheckpointsState, type FileChange, type Snap } from "./checkpoints.ts";
+import { SecretBroker, type SecretEntryAnswer, type VaultId } from "./secrets.ts";
+import { setSecretBrokerEnv } from "./providers/env.ts";
 import type {
   ProviderAdapter, AdapterHost, NormalizedEvent, EventOf, Capabilities, Ask, AskAnswer, ModelInfo, PermissionChoice, Question, AgentModel, ForkPoint,
   BackgroundTask,
@@ -297,6 +299,7 @@ export class Chat {
   private frozenIds = new Set<string>();
   /** The folder's snapshot before each run (checkpoints.ts), for rewinds. */
   checkpoints: Checkpoints;
+  secrets: SecretBroker;
   private initialModel: string | null;
   private initialThinking: string | null;
 
@@ -332,6 +335,31 @@ export class Chat {
     });
     this.state.commands = this.menu();
     this.git = new GitWatch(opts.cwd, (git) => this.set({ git }), opts.log);
+    this.secrets = new SecretBroker({
+      chat: opts.chat,
+      stateDir: opts.stateDir ?? null,
+      log: opts.log,
+      onIncoming: (req, vars, leased) => {
+        const added = this.timeline.addSecretRequest({
+          requestId: req.id,
+          vault: req.vault,
+          vaultLabel: req.vaultLabel,
+          vaultServer: req.vaultServer,
+          label: req.label,
+          reason: req.reason,
+          ...(req.url ? { url: req.url } : {}),
+          vars,
+          command: req.command,
+          state: leased ? "saved" : "pending",
+          ...(leased ? { source: "lease", leased: true } : {}),
+        });
+        this.flush();
+        if (!leased) this.terminalState("blocked", `Secret requested: ${req.label}`);
+        return added.id;
+      },
+    });
+    this.secrets.start();
+    setSecretBrokerEnv(this.secrets.sockPath, this.secrets.token);
   }
 
   /** The agent's own commands, from the last `commands()`. */
@@ -1312,6 +1340,10 @@ export class Chat {
     this.unread = state === "done" || state === "error";
     if (this.dialogs.length && state !== "blocked") {
       this.onTerminalState("blocked", this.dialogs[0]!.title);
+      return;
+    }
+    if (this.secrets?.hasPending() && state !== "blocked") {
+      this.onTerminalState("blocked", `Secret requested: ${this.secrets.firstPendingLabel() ?? "secret"}`);
       return;
     }
     // A turn's end: its last items reach the terminal first, so `hc wait` then `hc read` has the answer.
@@ -2481,6 +2513,8 @@ export class Chat {
   async shutdown(): Promise<void> {
     this.stopHandoffWatch();
     this.limitKeeper.dispose();
+    this.secrets.close();
+    setSecretBrokerEnv(null, null);
     for (const s of this.sinks) s.bye("shutdown");
     await this.stopAgent();
     this.opts.onShutdown?.();
@@ -2552,6 +2586,41 @@ export class Chat {
         return this.mcpSignInStart(String(a.item ?? ""));
       case "mcp_sign_in_complete":
         return this.mcpSignInComplete(String(a.item ?? ""), typeof a.callbackUrl === "string" && a.callbackUrl.trim() ? a.callbackUrl : null);
+      case "secret_bw_status":
+        return this.secrets.bwStatus(a.vault === "work" ? "work" : "personal");
+      case "secret_bw_unlock":
+        return this.secrets.bwUnlock(a.vault === "work" ? "work" : "personal", String(a.password ?? ""));
+      case "secret_bw_sync":
+        return this.secrets.bwSync(a.vault === "work" ? "work" : "personal");
+      case "secret_bw_lock":
+        this.secrets.bwLock(a.vault === "work" ? "work" : "personal");
+        return {};
+      case "secret_submit": {
+        const itemId = String(a.item ?? "");
+        const entries = (a.entries && typeof a.entries === "object" ? a.entries : {}) as Record<string, SecretEntryAnswer>;
+        const lease = a.lease === true;
+        const res = await this.secrets.submit(itemId, entries, lease);
+        this.timeline.updateSecretRequest(itemId, { state: "saved", source: res.source, leased: res.leased });
+        this.flush();
+        if (!this.secrets.hasPending() && !this.dialogs.length) {
+          this.terminalState(this.busy ? "working" : "idle");
+        }
+        return res;
+      }
+      case "secret_decline": {
+        const itemId = String(a.item ?? "");
+        this.secrets.decline(itemId);
+        this.timeline.updateSecretRequest(itemId, { state: "declined" });
+        this.flush();
+        if (!this.secrets.hasPending() && !this.dialogs.length) {
+          this.terminalState(this.busy ? "working" : "idle");
+        }
+        return {};
+      }
+      case "secret_stage_pasted": {
+        const list = Array.isArray(a.secrets) ? a.secrets.map((x: any) => ({ name: String(x?.name ?? "SECRET"), value: String(x?.value ?? "") })) : [];
+        return this.secrets.stagePasted(list);
+      }
       case "save_plan":
         return this.savePlan(String(a.item ?? ""), a.to === "downloads" ? null : String(a.path ?? ""));
       case "abort":

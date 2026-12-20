@@ -250,6 +250,10 @@ export class Terminal {
         return it.streaming ? null : `· Proposed plan\n${it.text.trimEnd()}`;
       case "mcp_sign_in":
         return it.state === "done" ? `· Signed in to ${it.server} ✓` : `! MCP server ${it.server} needs a sign-in${it.error ? `: ${it.error}` : ""}`;
+      case "secret_request":
+        if (it.state === "saved") return `· ${it.label} · Saved securely ✓`;
+        if (it.state === "declined") return `· ${it.label} · Declined`;
+        return `! Secret requested: ${it.label}`;
     }
   }
 }

@@ -1,6 +1,7 @@
 import { font, uiSize } from "./appearance.js";
 import { settings } from "herdr";
 import { pasteMarkdown } from "./pastelinks.js";
+import { PastedSecrets, detectPastedSecrets } from "./pastedsecrets.js";
 // The composer: a growing Textarea, its key bindings, the slash and @file
 // menus, image chips and prompt history. The view owns what Enter, Esc and
 // the menus do (main.js `actions`); this keeps the text state and the keys.
@@ -156,6 +157,7 @@ export class Composer {
     this.value = "";
     this.cursor = 0; // where the last edit ended: the state has no getter for it
     this.chips = []; // {path, size, label, pending}: `size` as the host reads it (protocol.md v3.7), else null
+    this.pastedSecrets = new PastedSecrets();
     this.menu = null; // {kind: "slash"|"files", query, items, sel, start}
     this.history = null; // {list, i, text}
     this.focused = false;
@@ -181,8 +183,18 @@ export class Composer {
   // field's change event follows), else what a paste of no text does (an image).
   pasteKey(cx) {
     const text = cx.read_from_clipboard();
-    if (text) this.ta.replace(inCodeBlock(this.value, this.selection().start, this.tokenRanges()) ? text : pasteMarkdown(text, cx.read_clipboard_html?.()));
-    else this.onPasteOther?.(cx);
+    if (!text) return this.onPasteOther?.(cx);
+    const inFence = inCodeBlock(this.value, this.selection().start, this.tokenRanges());
+    if (!inFence) {
+      const detected = detectPastedSecrets(text);
+      if (detected) {
+        this.pastedSecrets.add(detected.secrets);
+        if (detected.remainder) this.ta.replace(detected.remainder);
+        cx.notify();
+        return;
+      }
+    }
+    this.ta.replace(inFence ? text : pasteMarkdown(text, cx.read_clipboard_html?.()));
   }
 
   focus() {
@@ -452,6 +464,7 @@ export class Composer {
   clear() {
     this.set("");
     this.chips = [];
+    this.pastedSecrets.clear();
     this.menu = null;
     this.history = null;
   }
@@ -624,7 +637,7 @@ export class Composer {
       .child(Textarea.new(edit.field).w_full().px(10).py(8).max_h(208).font_family(c.mono)
         .text_color(t.foreground).text_size(c.appearance?.code?.size ?? 12.5).bg(alpha(t.background, 0)));
     const working = c.working;
-    const typed = Boolean(this.value.trim() || this.chips.length);
+    const typed = Boolean(this.value.trim() || this.chips.length || this.pastedSecrets.count);
     const shell = Boolean(c.shell);
     const tokens = c.compactTokens && (c.compactTokens >= 1e6 ? (c.compactTokens / 1e6).toFixed(1) + "M" : Math.round(c.compactTokens / 1000) + "k");
     const busy = c.busy || c.held;
@@ -701,6 +714,19 @@ export class Composer {
         .child(this.value.slice(block.closing.end).trim()), c.appearance?.composer, 14)))
       .when(files.length > 0, (e) => e.child(composerFileRows(files, t, { appearance: c.appearance, retry: c.retryAttachment, open: (p, cx) => c.openAttachment?.(p, cx), remove: (i, cx) => { this.removeChip(i); cx.notify(); } })))
       .when(chips.length > 0, (e) => e.child(h_flex().px(12).mb(12).gap(8).flex_wrap().children(chips)))
+      .when(this.pastedSecrets.count > 0, (e) => e.child(this.pastedSecrets.view(t, c.mono, {
+        onSecureAll: (cx) => c.securePastedSecrets?.(cx),
+        onPasteAsIs: (cx) => {
+          const raw = this.pastedSecrets.takeAllRaw();
+          if (raw) this.ta.replace(raw);
+          cx.notify();
+        },
+        onPasteOne: (id, cx) => {
+          const raw = this.pastedSecrets.takeRaw(id);
+          if (raw) this.ta.replace(raw);
+          cx.notify();
+        },
+      })))
       .when(Boolean(c.promptLengthError), (e) => e.child(div().id("prompt-length-warning").w_full().px(12).pb(8).text_size(12).text_color(t.blocked).child(c.promptLengthError)))
       .child(h_flex().pt(c.question ? 8 : 4).px(8).pb(8).gap(8).items_center()
         .children(c.attach ? [attachButton(t, c.attach, this, c.width < 640)] : [])
