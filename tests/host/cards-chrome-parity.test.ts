@@ -108,3 +108,10 @@ test("tool rows render with an empty favicon cache and after it fills", () => {
   siteIcons.set("example.com", "/tmp/example.png");
   assert.ok(find(tool(entry, c), "tool-web"));
 });
+
+test("rejected commands in saved notices do not expose the shell invocation", () => {
+  const text = 'Codex tool error: exec_command failed: CreateProcess { message: "Rejected(shell invocation)" }';
+  const rendered = texts(row({ item: { id: "n", kind: "notice", source: "notify", level: "warning", text } }, ctx()));
+  assert.ok(rendered.includes("Codex blocked a shell command."));
+  assert.ok(!rendered.includes(text));
+});

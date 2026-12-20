@@ -126,7 +126,9 @@ images, the agent), `serve` claims the chat (`host/claim.ts`):
   1. Shallow-merge `state` into the client's `ChatState`. A key set to `null`
      clears it.
   2. Upsert each item by `id`: replace it whole if known, else append. New
-     items always come after existing ones in timeline order.
+     items always come after existing ones in timeline order. The host excludes
+     updates for items outside this client's snapshot until the client fetches
+     them with `history` or `history_window`.
   3. Drop the `remove` ids.
 - **Ordering:** before every `res`, the host flushes pending state and items, so
   an op's effects (e.g. `phase: "handoff"`) arrive before its `res`.

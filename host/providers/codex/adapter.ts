@@ -665,6 +665,10 @@ export class CodexAdapter implements ProviderAdapter {
     if (/\bERROR\b/.test(plain) && /codex_core::tools|code-mode host/.test(plain) && this.activeTurn && this.stderrNoticeTurn !== this.activeTurn) {
       if (/rejected by user/i.test(plain)) return;
       this.stderrNoticeTurn = this.activeTurn;
+      if (/exec_command failed: CreateProcess.*Rejected\(/.test(plain)) {
+        this.emit({ type: "notice", level: "warning", source: "notify", text: "Codex blocked a shell command." });
+        return;
+      }
       const msg = plain.replace(/^.*?ERROR\s+\S+:\s*/, "").replace(/^error=/, "");
       this.emit({ type: "notice", level: "warning", source: "notify", text: `Codex tool error: ${msg.slice(0, 400)}` });
     }

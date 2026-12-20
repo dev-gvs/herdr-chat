@@ -773,10 +773,11 @@ function notice(it, c) {
       .child(div().flex_1().h(1).bg(t.border)).child(icon(failed ? "alert" : "minimize-2", 14))
       .child(tabular(div()).min_w(0).child(label)).child(div().flex_1().h(1).bg(t.border));
   }
+  const rejected = it.source === "notify" && /^Codex tool error: exec_command failed: CreateProcess.*Rejected\(/.test(it.text);
   const color = it.level === "error" ? t.ansi1 : it.level === "warning" ? t.blocked : t.dim;
   return h_flex().gap(8).items_start().text_size(uiSize(c, 12))
     .child(div().pt(2).child(icon(it.source === "plan" ? "list-checks" : it.level === "info" ? "info" : "alert", 12).text_color(color)))
-    .child(div().flex_1().min_w(0).text_color(t.muted).child(it.spans?.length ? spansOrText(it, c, t.muted) : it.text ?? ""));
+    .child(div().flex_1().min_w(0).text_color(t.muted).child(rejected ? "Codex blocked a shell command." : it.spans?.length ? spansOrText(it, c, t.muted) : it.text ?? ""));
 }
 
 function spansOrText(it, c, base) {

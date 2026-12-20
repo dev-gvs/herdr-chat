@@ -96,6 +96,8 @@ function wsPeer(ws: WebSocket): Peer & { acked(): void } {
 class Client {
   peer: Peer;
   seq = 0;
+  // The client appends unknown updates, so an off-page media refresh would look like a new reply.
+  unloaded = new Set<string>();
   ready = false;
   kind = "unknown";
   constructor(peer: Peer) {
@@ -246,6 +248,9 @@ export class ChatServer implements Sink {
       const data = await this.chat.op(op, rec);
       // An op's effects reach every client before its result.
       this.chat.flush();
+      if (op === "history" || op === "history_window") {
+        for (const it of (data as ReturnType<Chat["history"]>).items) client.unloaded.delete(it.id);
+      }
       client.send({ t: "res", id, ok: true, data: data ?? {} });
     } catch (e) {
       this.chat.flush();
@@ -253,18 +258,24 @@ export class ChatServer implements Sink {
     }
   }
 
-  private sendSnapshot(client: Client): void {
-    const snap = this.chat.snapshotData();
+  private sendSnapshot(client: Client, snap = this.chat.snapshotData()): void {
+    const all = this.chat.timeline.items;
+    client.unloaded.clear();
+    for (let i = 0; i < all.length - snap.items.length; i++) client.unloaded.add(all[i]!.id);
     client.send({ t: "snapshot", seq: ++client.seq, ...snap });
   }
 
   // Sink
   patch(p: Patch): void {
-    for (const c of this.clients) c.send({ t: "patch", seq: ++c.seq, state: p.state, upsert: p.upsert, remove: p.remove });
+    for (const c of this.clients) {
+      const upsert = c.unloaded.size ? p.upsert.filter(it => !c.unloaded.has(it.id)) : p.upsert;
+      for (const id of p.remove) c.unloaded.delete(id);
+      c.send({ t: "patch", seq: ++c.seq, state: p.state, upsert, remove: p.remove });
+    }
   }
   snapshot(): void {
     const snap = this.chat.snapshotData();
-    for (const c of this.clients) c.send({ t: "snapshot", seq: ++c.seq, ...snap });
+    for (const c of this.clients) this.sendSnapshot(c, snap);
   }
   toast(level: "info" | "warning" | "error", text: string): void {
     for (const c of this.clients) c.send({ t: "toast", level, text });
