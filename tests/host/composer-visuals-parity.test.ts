@@ -193,3 +193,30 @@ test("diagram labels render basic notation without losing unsupported expression
   const { diagramLabels } = await import("../../host/mermaid.ts");
   assert.equal(diagramLabels("A[$$x_1^2 + \\pi$$] --> B[$$\\frac{a}{b}$$]"), "A[x₁² + π] --> B[$$\\frac{a}{b}$$]");
 });
+
+test("composer auto_grow caps rows within max-h-52 so scrolled text never overlaps the footer", async () => {
+  const { Composer } = await import("../../herdr-app/mods/chat/composer.js");
+  const calls: Array<[number, number]> = [];
+  const comp = Object.assign(Object.create(Composer.prototype), {
+    ta: { set_auto_grow(min: number, max: number) { calls.push([min, max]); }, value: () => "" },
+    taMaxRows: 9,
+    value: "line\n".repeat(12),
+    cursor: 0,
+    chips: [],
+    pastedSecrets: { items: [], count: 0, editor: null },
+    placeholder: "Ask anything",
+    fenceAt: () => null,
+    syncRich: () => {},
+  });
+  const t = { background: "#000000", foreground: "#ffffff", surface: "#111111", raised: "#111111", border: "#222222", muted: "#888888", dim: "#777777", accent: "#346bf1", hover: "#1a1a1a", ansi1: "#ff0000", ansi2: "#00ff00" };
+  const base = { mono: "JetBrains Mono", width: 736, colW: 736, action() {}, guardSend: () => false, trackChip: (_: any, el: any) => el };
+  // Default 14px prose (22.75px line-height, 208px max-h): 9 rows = 204.75px <= 208px
+  comp.view(t, { ...base, appearance: {} });
+  assert.equal(comp.taMaxRows, 9);
+  assert.ok(comp.taMaxRows * (14 * 1.625) <= 208);
+  // Larger 18px prompt font (29.25px line-height, 208px max-h): drops to 7 rows = 204.75px <= 208px
+  comp.view(t, { ...base, appearance: { composer: { size: 18 } } });
+  assert.equal(comp.taMaxRows, 7);
+  assert.deepEqual(calls.at(-1), [2, 7]);
+  assert.ok(comp.taMaxRows * (18 * 1.625) <= 208);
+});

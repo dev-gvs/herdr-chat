@@ -1,4 +1,4 @@
-import { font, remPx, uiSize } from "./appearance.js";
+import { codeHeight, font, remPx, uiSize } from "./appearance.js";
 import { settings } from "herdr";
 import { pasteMarkdown } from "./pastelinks.js";
 import { SecretEditor, PastedSecrets, detectPastedSecrets } from "./pastedsecrets.js";
@@ -152,7 +152,8 @@ export class Composer {
   constructor(cx, { onChange, onBlur, onPasteOther, onRemoveChip, placeholder, skills }) {
     this.placeholder = placeholder ?? "Message…";
     this.ta = TextareaState.new();
-    this.ta.set_auto_grow(2, 10);
+    this.taMaxRows = 9;
+    this.ta.set_auto_grow(2, this.taMaxRows);
     this.skills = skills ?? (() => []);
     this.onRemoveChip = onRemoveChip;
     this.value = "";
@@ -685,22 +686,48 @@ export class Composer {
       if (e.key === this.held?.digit) this.held = null;
       if (CARET_KEYS.has(e.key)) cx.notify();
     }).on_mouse_up("left", (_e, cx) => cx.notify());
-    const hint = suggestion && h_flex().absolute().left(16).right(16).top(16).gap(6).items_center().text_color(t.dim)
+    const hint = suggestion && h_flex().absolute().left(0).right(0).top(0).gap(6).items_center().text_color(t.dim)
       .child(font(div().min_w(0).truncate().child(suggestion), c.appearance?.composer, 14))
       .child(div().id("accept-suggestion").flex_none().px(4).rounded(4).border_1().border_color(t.border).text_size(11)
         .cursor_pointer().on_click((_e, cx) => accept(cx)).child("Tab"));
-    if (!suggestion && !this.value) wrap = wrap.relative().child(font(div().absolute().left(16).right(16).top(16).truncate()
-      .text_color(t.placeholder ?? t.dim).child(c.placeholder || this.placeholder), c.appearance?.composer, 14));
     const onlyCode = block && block.start <= 6 && !this.value.slice(block.caret).trim().replace(/^[~`]+$/, "");
-    if (onlyCode) wrap = wrap.mx(10).w_auto().border_b_1().border_color(t.border).rounded_b(8).bg(t.background);
     const style = onlyCode ? { family: c.mono, size: c.appearance?.code?.size ?? 14 } : c.appearance?.composer;
-    wrap = wrap.child(font(Textarea.new(this.ta).w_full().max_h(13 * remPx(c.appearance)).px(onlyCode ? 8 : 16).pt(onlyCode ? 4 : 16).pb(4), style, 14).text_color(t.foreground).bg(alpha(t.background, 0))
+    const maxH = 13 * remPx(c.appearance);
+    const proseLineH = (c.appearance?.composer?.size ?? 14) * 1.625;
+    const lineH = onlyCode ? codeHeight(c.appearance) : proseLineH;
+    const maxRows = Math.max(2, Math.floor(maxH / lineH));
+    if (this.taMaxRows !== maxRows) {
+      this.taMaxRows = maxRows;
+      this.ta.set_auto_grow?.(2, maxRows);
+    }
+    let fieldBox = div().relative().w_full().overflow_hidden();
+    if (!suggestion && !this.value) fieldBox = fieldBox.child(font(div().absolute().left(0).right(0).top(0).truncate()
+      .line_height(`${lineH}px`).text_color(t.placeholder ?? t.dim).child(c.placeholder || this.placeholder), c.appearance?.composer, 14));
+    fieldBox = fieldBox.child(font(Textarea.new(this.ta).w_full().max_h(maxH).overflow_hidden().line_height(`${lineH}px`), style, 14)
+      .text_color(t.foreground).bg(alpha(t.background, 0))
       .token((tok, _cx) => mdTokenEl(tok, t, c.mono, c.appearance) ?? skillPillEl(tok, t, c) ?? modelPillEl(tok, t, c) ?? c.trackChip(tok.token.id, quoteChip(tok, t)))
       .on_token_click((e, cx) => { if (this.tokenClick(e)) cx.notify(); else c.tokenClick?.(e, cx); }));
-    if (hint) wrap = wrap.relative().child(hint);
-    if (edit) wrap = div().mx(10).mb(6).rounded_b(8).bg(t.background)
-      .child(Textarea.new(edit.field).w_full().px(10).py(8).max_h(208).font_family(c.mono)
-        .text_color(t.foreground).text_size(c.appearance?.code?.size ?? 14).bg(alpha(t.background, 0)));
+    if (hint) fieldBox = fieldBox.child(hint.line_height(`${lineH}px`));
+    wrap = onlyCode
+      ? wrap.mx(10).w_auto().px(8).pt(4).pb(4).border_b_1().border_color(t.border).rounded_b(8).bg(t.background).child(fieldBox)
+      : wrap.px(16).pt(c.width < 640 ? 14 : 16).pb(8).child(fieldBox);
+    if (edit) {
+      const codeLineH = codeHeight(c.appearance);
+      const editMaxRows = Math.max(2, Math.floor(maxH / codeLineH));
+      if (edit.maxRows !== editMaxRows) {
+        edit.maxRows = editMaxRows;
+        edit.field.set_auto_grow?.(2, editMaxRows);
+      }
+      const partMaxRows = Math.max(1, Math.floor(96 / proseLineH));
+      if (edit.partMaxRows !== partMaxRows) {
+        edit.partMaxRows = partMaxRows;
+        edit.before?.set_auto_grow?.(1, partMaxRows);
+        edit.after?.set_auto_grow?.(1, partMaxRows);
+      }
+      wrap = div().mx(10).mb(6).px(10).py(8).rounded_b(8).bg(t.background).overflow_hidden()
+        .child(Textarea.new(edit.field).w_full().max_h(maxH).overflow_hidden().font_family(c.mono)
+          .text_color(t.foreground).text_size(c.appearance?.code?.size ?? 14).line_height(`${codeLineH}px`).bg(alpha(t.background, 0)));
+    }
     const working = c.working;
     const typed = Boolean(this.value.trim() || this.chips.length || this.pastedSecrets.count);
     const shell = Boolean(c.shell);
@@ -756,9 +783,9 @@ export class Composer {
       .when(dark, e => e.child(div().absolute().inset_0().rounded(15).border_t_1()
         .border_color(highlight)))
       .on_mouse_down("left", (_e, cx) => { if (!edit && !this.pastedSecrets.editor) { this.ta.focus(); cx.timer.after(0, () => this.ta.focus()); } })
-      .when(Boolean(edit?.before || (edit && this.value.slice(0, block.from).trim())), el => el.child(font(edit.before
-        ? Textarea.new(edit.before).w_full().max_h(96).px(16).pt(10).text_color(t.foreground).bg(alpha(t.background, 0))
-        : div().px(16).pt(10).truncate().text_color(t.muted).child(this.value.slice(0, block.from).trim()), c.appearance?.composer, 14)))
+      .when(Boolean(edit?.before || (edit && this.value.slice(0, block.from).trim())), el => el.child(div().px(16).pt(10).overflow_hidden().child(font(edit.before
+        ? Textarea.new(edit.before).w_full().max_h(96).overflow_hidden().line_height(`${proseLineH}px`).text_color(t.foreground).bg(alpha(t.background, 0))
+        : div().truncate().text_color(t.muted).child(this.value.slice(0, block.from).trim()), c.appearance?.composer, 14))))
       .when(Boolean(block), el => el.child(h_flex().id("fence-language").mx(10).mt(8).px(8).py(4).gap(6).items_center().rounded(6)
         .bg(t.background).text_color(t.muted).text_size(12).cursor_pointer().tooltip("Change code language")
         .on_click((_, cx) => {
@@ -788,9 +815,9 @@ export class Composer {
             cx.notify();
           }).child(edit ? "Done" : "Edit code")))))
       .child(wrap)
-      .when(Boolean(edit?.after || (edit && this.value.slice(block.closing.end).trim())), el => el.child(font(edit.after
-        ? Textarea.new(edit.after).w_full().max_h(96).px(16).pb(6).text_color(t.foreground).bg(alpha(t.background, 0))
-        : div().px(16).pb(6).truncate().text_color(t.muted).child(this.value.slice(block.closing.end).trim()), c.appearance?.composer, 14)))
+      .when(Boolean(edit?.after || (edit && this.value.slice(block.closing.end).trim())), el => el.child(div().px(16).pb(6).overflow_hidden().child(font(edit.after
+        ? Textarea.new(edit.after).w_full().max_h(96).overflow_hidden().line_height(`${proseLineH}px`).text_color(t.foreground).bg(alpha(t.background, 0))
+        : div().truncate().text_color(t.muted).child(this.value.slice(block.closing.end).trim()), c.appearance?.composer, 14))))
       .when(files.length > 0, (e) => e.child(composerFileRows(files, t, { appearance: c.appearance, retry: c.retryAttachment, open: (p, cx) => c.openAttachment?.(p, cx), remove: (i, cx) => { this.removeChip(i); cx.notify(); } })))
       .when(chips.length > 0, (e) => e.child(h_flex().px(12).mb(12).gap(8).flex_wrap().children(chips)))
       .when(Boolean(this.pastedSecrets.editor), e => e.child(this.pastedSecrets.editor.view(t, c.mono)))
@@ -808,7 +835,7 @@ export class Composer {
         },
       })))
       .when(Boolean(c.promptLengthError), (e) => e.child(div().id("prompt-length-warning").w_full().px(12).pb(8).text_size(12).text_color(t.blocked).child(c.promptLengthError)))
-      .child(h_flex().pt(c.question ? 8 : 4).px(8).pb(8).gap(8).items_center()
+      .child(h_flex().pt(c.question ? 8 : 0).px(8).pb(8).gap(8).items_center()
         .children(c.attach ? [attachButton(t, c.attach, this, c.width < 640)] : [])
         .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden().child(c.footer ?? div())) // clips, never under the button
         .when(Boolean(tokens), e => e.child(h_flex().id("compact-toggle").h(28).px(8).gap(6).rounded(7).items_center().flex_none()
@@ -870,7 +897,7 @@ function mdTokenEl(tok, t, mono, appearance) {
   else if (kind === "bold") el = el.font_bold();
   else if (kind === "italic") el = el.italic();
   else if (kind === "strike") el = el.line_through().text_color(t.muted);
-  else if (kind === "code") el = el.font_family(mono).text_size(appearance?.code?.size ?? size * .89).px(4).rounded(4).bg(alpha(t.foreground, 0.08));
+  else if (kind === "code") el = el.font_family(mono).text_size(appearance?.code?.size ?? size * .92).px(4).rounded(4).bg(alpha(t.foreground, 0.08));
   else if (kind === "quote") el = el.border_l_2().border_color(t.dim).pl(8).text_color(t.muted);
   else if (kind === "rule") el = div().w(Math.max(20, tok.available_width - 8)).h(1).bg(t.border);
   else if (kind === "link") el = el.text_color(t.accent).underline();
