@@ -63,3 +63,16 @@ test("Find reveals the active occurrence above the composer", () => {
   oversized._reveal_range[0][2]({ y: 100, height: 900 }, { notify() {} });
   assert.deepEqual(shifts, [-28, 16]);
 });
+
+test("Kotlin script and source chips use the T3 rose palette independently of link ink", async () => {
+  const { fileColor, fileGlyph, fenceGlyph } = await import("../../herdr-app/mods/chat/fileicons.js");
+  for (const glyph of [fileGlyph("src/App.kt"), fileGlyph("build.gradle.kts"), fenceGlyph("kotlin")]) {
+    assert.equal(glyph, "files/kotlin");
+    assert.equal(fileColor(glyph, false), "#d32a61");
+    assert.equal(fileColor(glyph, true), "#ff678d");
+  }
+  const view = prose("x", "[App.kt](herdr-file://src/App.kt)", null, null, null, null, { t });
+  const chip = view._link_chip[0][0];
+  assert.equal(chip.icon_color, "#ff678d");
+  assert.notEqual(chip.icon_color, chip.color);
+});

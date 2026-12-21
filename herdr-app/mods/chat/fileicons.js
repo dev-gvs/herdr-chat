@@ -109,6 +109,16 @@ export function fileGlyph(path) {
 }
 
 const colors = {
+  "typescript-test": ["#d52c36", "#ff6762"],
+  "javascript-test": ["#d52c36", "#ff6762"],
+  "csharp": ["#a631be", "#d568ea"],
+  "elixir": ["#a631be", "#d568ea"],
+  "kotlin": ["#d32a61", "#ff678d"],
+  "objc": ["#d5512f", "#ff8c5b"],
+  "pnpm": ["#d47628", "#ffa359"],
+  "vitest": ["#199f43", "#5ecc71"],
+  "rolldown": ["#d5512f", "#ff8c5b"],
+  "video": ["#a631be", "#a631be"],
   "astro": ["#a631be", "#d568ea"],
   "babel": ["#d5a910", "#ffd452"],
   "bash": ["#199f43", "#5ecc71"],
