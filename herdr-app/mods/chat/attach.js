@@ -68,16 +68,17 @@ export function attachButton(t, onClick, state, compact = false) {
   const trigger = h_flex().id("attach").flex_none().size(compact ? 32 : 28).items_center().justify_center().rounded(8).cursor_pointer()
     .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
     .tooltip(folder ? "Attach files or a folder" : "Attach files").child(icon("paperclip", compact ? 18 : 16));
-  if (!folder) return trigger.on_click((_e, cx) => onClick(cx));
+  if (!folder && !state.addSecret) return trigger.on_click((_e, cx) => onClick(cx));
   const setOpen = (open, cx) => { state.attachOpen = open; cx.notify(); };
   const row = (name, label, picker) => h_flex().id("attach-" + name).h(28).px(8).gap(8).items_center()
     .text_size(13).rounded(6).cursor_pointer().hover(s => s.bg(t.hover))
-    .on_click((_e, cx) => { cx.stop_propagation(); setOpen(false, cx); onClick(cx, picker); })
+    .on_click((_e, cx) => { cx.stop_propagation(); setOpen(false, cx); if (name === "key-round") state.addSecret(cx); else onClick(cx, picker); })
     .child(icon(name, 14)).child(label);
   return Popover.new("attach-menu").anchor("bottom_left").open(Boolean(state.attachOpen))
     .on_open_change(setOpen).trigger(trigger)
     .content(v_flex().min_w(148).p(4).rounded(10).border_1().border_color(t.border).bg(t.popover).shadow_md()
-      .child(row("file", "Files…")).child(row("folder", "Folder…", herdr.pickFolder)));
+      .child(row("file", "Files…")).when(folder, e => e.child(row("folder", "Folder…", herdr.pickFolder)))
+      .when(Boolean(state.addSecret), e => e.child(row("key-round", "Add secret…"))));
 }
 
 /** The system's viewer for a file (Preview, the desktop's default). */

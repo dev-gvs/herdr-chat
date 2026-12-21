@@ -11,7 +11,7 @@ function seen(items: any[]): any[] {
   return items
     .filter((i) => i.kind !== "notice")
     .map((i) => {
-      const { id, ts, durationMs, source, ...rest } = i;
+      const { completedAt: _completedAt, id, ts, durationMs, source, ...rest } = i;
       void id, ts, source;
       if (i.kind === "tool") return { ...rest, ran: durationMs !== undefined };
       return rest;

@@ -79,7 +79,7 @@ test("user actions float only for grouped wide messages", () => {
 test("copy disables while copied and clears a clipboard failure after one second", () => {
   const render = (done = false) => find(row({ item: user }, { ...ctx(), copied: () => done, copy() { throw Error(); } }), "copy-msg:m");
   const done = render(true);
-  assert.equal(done._tip, "Copy message");
+  assert.equal(done._tip, "Copied");
   assert.equal(done._on.on_click, undefined);
   assert.ok(nodes(done).some(n => n._path === "mods/chat/icons/check.svg"));
   let clear: any;

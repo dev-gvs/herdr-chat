@@ -184,7 +184,7 @@ export class Minimap {
   }
 
   pointerAt(e) {
-    if (!e?.bounds?.height) return null;
+    if (!e?.bounds?.height || !this.geo || !this.list.length || !e.position) return null;
     const pad = (e.bounds.height * 4) / Math.max(1, this.geo.height + 8); // the hit area's 4 px above and below
     const y = (e.position.y - e.bounds.y - pad) / Math.max(1, e.bounds.height - 2 * pad);
     return Math.round(clamp(y, 0, 1) * (this.list.length - 1));
@@ -208,7 +208,7 @@ export class Minimap {
     else if (focused && !this.wasFocused && this.active == null) this.active = this.current ?? 0; // T3's onFocus
     this.wasFocused = focused;
     const active = this.active != null && this.active < n ? this.active : null;
-    const visible = gutter >= PERSISTENT || this.hovered || focused;
+    const visible = gutter >= PERSISTENT || this.hovered || focused || this.pressed;
 
     const marks = markCount(n, height);
     const inView = new Array(marks).fill(false);

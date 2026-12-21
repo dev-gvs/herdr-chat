@@ -14,7 +14,7 @@ function seen(items: any[]): any[] {
   return items
     .filter((i) => i.kind !== "notice" || i.source === "plan")
     .map((i) => {
-      const { id, ts, durationMs, usage, source, parent, images, imagePaths, ...rest } = i;
+      const { completedAt: _completedAt, id, ts, durationMs, usage, source, parent, images, imagePaths, ...rest } = i;
       void id, ts, durationMs, usage, source;
       return { ...rest, ...(parent ? { parent: ids.get(parent)?.title } : {}), ...(images || imagePaths ? { images: (images ?? imagePaths).length } : {}) };
     });

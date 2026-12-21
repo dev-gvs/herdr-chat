@@ -226,3 +226,16 @@ test("filterBwItems: ranks prefix matches ahead of substring/subsequence matches
   const res = filterBwItems(items, "git");
   assert.deepEqual(res.map((x) => x.id), ["3", "2", "1"]);
 });
+
+test("manual secrets validate names and collapse only staged references", async () => {
+  const { secretNameError, sentSecrets } = await import("../../herdr-app/mods/chat/pastedsecrets.js");
+  assert.ok(secretNameError("1bad", []));
+  assert.ok(secretNameError("API_KEY", [{ name: "API_KEY" }]));
+  assert.ok(secretNameError("A".repeat(65), []));
+  assert.equal(secretNameError("_KEY2", []), "");
+  const path = "/run/user/1000/pasted/example-123/0123456789ab-_KEY2";
+  const note = "[Secret _KEY2 saved securely to RAM file: " + path + "]";
+  assert.deepEqual(sentSecrets("hello\n\n" + note), { text: "hello", refs: [{ name: "_KEY2", path }] });
+  assert.deepEqual(sentSecrets("example " + note).refs, []);
+  assert.deepEqual(sentSecrets(note.replace("pasted", "other")).refs, []);
+});

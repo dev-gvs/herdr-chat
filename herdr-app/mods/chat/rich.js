@@ -108,7 +108,11 @@ export function mdChunks(text) {
 }
 
 // The space above a piece of an answer, after `prev` (null: the first).
-const above = (heading, prev) => (prev == null ? 0 : heading ? SPACE.headingAbove : prev.heading ? SPACE.headingBelow : SPACE.block);
+const above = (heading, prev) => {
+  if (prev == null) return 0;
+  const rem = globalThis.window?.rem_size?.() ?? 16;
+  return (heading ? SPACE.headingAbove : prev.heading ? SPACE.headingBelow : SPACE.block) * rem / 16;
+};
 
 export function markdown(id, text, onSelect, opts) {
   const src = opts?.linkify === false ? (text || " ") : linkifyMarkdownFiles(text || " ");
@@ -279,7 +283,7 @@ export function codeCard(key, lang, code, lines, open, c, find = null, title = n
   const label = title || lang || "text";
   const dark = settings()?.dark !== false;
   const glyph = fenceGlyph(lang, title);
-  const head = h_flex().h(30).pt(6).pl(12).pr(6).gap(6).items_center().text_color(alpha(t.foreground, .72))
+  const head = h_flex().h(30).pt(6).pl(12).pr(6).gap(6).items_center().text_color(alpha(t.fence_foreground ?? t.foreground, .72))
     .when(!!glyph, el => el.child(icon(glyph, uiSize(c, 14)).text_color(fileColor(glyph, dark) ?? t.muted)))
     .child(div().id(`lang-${key}`).flex_1().min_w(0).truncate().font_family(c.mono).text_size(uiSize(c, 11)).tooltip(label).child(label))
     .when(Boolean(open), (e) => e.child(spinner(11, t.dim)))
@@ -308,7 +312,7 @@ export function codeCard(key, lang, code, lines, open, c, find = null, title = n
         .on_click((_e, cx) => { reset(); c.toggle(`code:${key}`, cx); })
         .child(icon(full ? "chevron-up" : "chevron-down", 12)).child(full ? "Show less" : `Show all ${n} lines`))
     : null;
-  const card = v_flex().w_full().rounded(8).overflow_hidden().border_1().border_color(alpha(t.border, dark ? 0 : .7))
+  const card = v_flex().w_full().rounded(8).overflow_hidden().border_1().border_color(t.fence_foreground ? t.border : alpha(t.border, dark ? 0 : .7))
     .bg(t.fence ?? (dark ? alpha(t.input ?? t.raised ?? t.background, .32) : t.raised ?? c.codeBg));
   return card
     .when(!c.hideCodeHeader, e => e.child(head)).child(body).children(foot ? [foot] : []);

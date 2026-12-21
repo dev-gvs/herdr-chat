@@ -23,7 +23,11 @@ function detailOf(d) {
   const x = d.tool?.detail;
   if (x?.type === "bash" && x.command) return { text: [x.command, x.cwd].filter(Boolean).join("\n"), usedMessage: false };
   if (x?.path) return { text: [x.path, x.diff].filter(Boolean).join("\n"), usedMessage: false };
-  if (x?.server || x?.app) return { text: [x.app, x.server, d.tool.title].filter(Boolean).join(" · "), usedMessage: false };
+  if (x?.server || x?.app) {
+    const title = [...new Set([x.app, x.server, d.tool.title].filter(Boolean))].join(" · ");
+    const args = typeof d.tool.args === "string" ? d.tool.args.trim() : "";
+    return { text: args && args !== "{}" ? title + "\n" + args : title, usedMessage: false };
+  }
   if (typeof d.tool?.args === "string" && d.tool.args.trim() && d.tool.args !== "{}") {
     return { text: [d.tool.title, d.tool.args].filter(Boolean).join("\n"), usedMessage: false };
   }
@@ -202,7 +206,7 @@ export class ChildApprovals {
       .child(div().id(id("detail")).max_h(160).overflow_y_scroll().font_family(c.mono).text_color(t.foreground).child(detail.text))
       .when(disconnected, e => e.child(div().mt(8).text_color(t.blocked)
         .child("Provider disconnected. Open the child chat and interrupt or restart it to respond.")))
-      .children([...new Set(primary.map(x => x.description).filter(text => text && text !== reason && text !== detail.text))]
+      .children([...new Set(choices.map(x => x.description).filter(text => text && text !== reason && text !== detail.text))]
         .map(text => div().mt(4).text_color(t.muted).child(text)))
       .children([...new Set(choices.map(x => x.warning).filter(Boolean))].map(w => div().mt(4).text_color(t.blocked).child(w)))
       .when(Boolean(reason), (e) => e.child(div().mt(8).text_color(t.muted).child(reason)))

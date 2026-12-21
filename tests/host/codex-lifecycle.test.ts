@@ -13,7 +13,7 @@ function seen(items: any[]): any[] {
   return items
     .filter((i) => i.kind !== "notice")
     .map((i) => {
-      const { id: _id, ts: _ts, durationMs: _d, usage: _u, model: _m, outputLines: _o, blocks: _b, parent, images, imagePaths, ...rest } = i;
+      const { completedAt: _completedAt, id: _id, ts: _ts, durationMs: _d, usage: _u, model: _m, outputLines: _o, blocks: _b, parent, images, imagePaths, ...rest } = i;
       return { ...rest, ...(parent ? { parent: index.get(parent) } : {}), ...(images ? { images: images.length } : {}), ...(imagePaths ? { imagePaths: imagePaths.length } : {}) };
     });
 }
@@ -56,6 +56,7 @@ test("codex: resume rebuilds the same items as live (tools, thinking, a declined
     await c.waitFor((x) => x.items.some((i) => i.kind === "tool" && i.status === "running" && /t2/.test(i.output)), 5000);
     await c.req("abort");
     await c.waitFor(idle, 5000);
+    assert.ok(c.items.some(i => i.taskOutcome === "Finished"));
     live = seen(c.items);
     file = c.state.sessionFile;
     assert.match(file, /rollout-.*\.jsonl$/);

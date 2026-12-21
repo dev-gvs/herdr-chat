@@ -539,8 +539,15 @@ export class Timeline {
         this.addNotice(ev.level, ev.source, ev.text, now);
         return true;
       case "task_finished": {
+        const item = ev.callId ? this.toolsByCall.get(ev.callId) : undefined;
+        const target = item && this.get(item);
+        if (target && target.kind === "tool" && target.detail.type === "agent") {
+          target.taskOutcome = ev.status;
+          target.status = ev.status === "Failed" ? "error" : ev.status === "Stopped" ? "declined" : "done";
+          this.touch(target.id);
+        }
         const n = this.addNotice(ev.status === "Failed" ? "error" : "info", "host", ev.label, now);
-        n.taskResult = { members: ev.members, status: ev.status, item: ev.callId ? this.toolsByCall.get(ev.callId) : undefined, exitCode: ev.exitCode };
+        n.taskResult = { members: ev.members, status: ev.status, item, exitCode: ev.exitCode };
         return true;
       }
       case "run_stopped":

@@ -1,7 +1,7 @@
 import { font, uiSize } from "./appearance.js";
 import { settings } from "herdr";
 import { pasteMarkdown } from "./pastelinks.js";
-import { PastedSecrets, detectPastedSecrets } from "./pastedsecrets.js";
+import { SecretEditor, PastedSecrets, detectPastedSecrets } from "./pastedsecrets.js";
 // The composer: a growing Textarea, its key bindings, the slash and @file
 // menus, image chips and prompt history. The view owns what Enter, Esc and
 // the menus do (main.js `actions`); this keeps the text state and the keys.
@@ -159,6 +159,7 @@ export class Composer {
     this.cursor = 0; // where the last edit ended: the state has no getter for it
     this.chips = []; // {path, size, label, pending}: `size` as the host reads it (protocol.md v3.7), else null
     this.pastedSecrets = new PastedSecrets();
+    this.pastedSecrets.onFinish = () => this.focus();
     this.menu = null; // {kind: "slash"|"files", query, items, sel, start}
     this.history = null; // {list, i, text}
     this.focused = false;
@@ -462,6 +463,13 @@ export class Composer {
     if (ch) this.onRemoveChip?.(ch);
   }
 
+  addSecret(cx) {
+    const secrets = this.pastedSecrets;
+    secrets.closePopover();
+    secrets.editor ??= new SecretEditor(secrets, cx);
+    cx.notify();
+  }
+
   clear() {
     this.set("");
     this.chips = [];
@@ -658,9 +666,9 @@ export class Composer {
     const nav = c.nav?.() ?? [];
     let wrap = div().id("composer-box").w_full().min_w(0).key_context([this.context(), ...this.mdContext(), ...nav.map(k => `HerdrChatNav${k}`)].join(" "));
     for (const key of nav) wrap = wrap.on_action(`herdrchat_nav_${key}`, (_e, cx) => c.navigate(key, cx));
-    const suggestion = !this.value && !this.chips.length && !this.pastedSecrets.count && !edit && !this.menu && c.suggestion;
+    const suggestion = !this.pastedSecrets.editor && !this.value && !this.chips.length && !this.pastedSecrets.count && !edit && !this.menu && c.suggestion;
     const accept = cx => {
-      if (this.ta.value() || this.chips.length || this.pastedSecrets.count || !c.acceptSuggestion(suggestion)) return;
+      if (this.pastedSecrets.editor || this.ta.value() || this.chips.length || this.pastedSecrets.count || !c.acceptSuggestion(suggestion)) return;
       this.ta.replace(suggestion);
       this.focus();
       cx.notify();
@@ -686,7 +694,7 @@ export class Composer {
     const onlyCode = block && block.start <= 6 && !this.value.slice(block.caret).trim().replace(/^[~`]+$/, "");
     if (onlyCode) wrap = wrap.mx(10).w_auto().border_b_1().border_color(t.border).rounded_b(8).bg(t.background);
     const style = onlyCode ? { family: c.mono, size: c.appearance?.code?.size ?? 14 } : c.appearance?.composer;
-    wrap = wrap.child(font(Textarea.new(this.ta).w_full().max_h(208).px(onlyCode ? 8 : 16).pt(onlyCode ? 4 : 16).pb(4), style, 14).text_color(t.foreground).bg(alpha(t.background, 0))
+    wrap = wrap.child(font(Textarea.new(this.ta).w_full().max_h(13 * (globalThis.window?.rem_size?.() ?? 16)).px(onlyCode ? 8 : 16).pt(onlyCode ? 4 : 16).pb(4), style, 14).text_color(t.foreground).bg(alpha(t.background, 0))
       .token((tok, _cx) => mdTokenEl(tok, t, c.mono, c.appearance) ?? skillPillEl(tok, t, c) ?? modelPillEl(tok, t, c) ?? c.trackChip(tok.token.id, quoteChip(tok, t)))
       .on_token_click((e, cx) => { if (this.tokenClick(e)) cx.notify(); else c.tokenClick?.(e, cx); }));
     if (hint) wrap = wrap.relative().child(hint);
@@ -699,8 +707,8 @@ export class Composer {
     const tokens = c.compactTokens && (c.compactTokens >= 1e6 ? (c.compactTokens / 1e6).toFixed(1) + "M" : Math.round(c.compactTokens / 1000) + "k");
     const busy = c.busy || c.held;
     const resume = !typed && c.resumable && !working && !c.question && !c.editing;
-    const enabled = (typed || resume) && !busy && !c.promptLengthError;
-    const size = Math.round((c.width < 640 ? 36 : 32) * (c.appearance?.ui?.size ?? 13) / 13);
+    const enabled = !this.pastedSecrets.editor && (typed || resume) && !busy && !c.promptLengthError;
+    const size = Math.round((c.width < 640 ? 36 : c.question ? 28 : 32) * (c.appearance?.ui?.size ?? 13) / 13);
     const name = sendIcon({ ...c, busy, resume });
     const hover = enabled && this.sendHover && c.appearance?.motion !== false;
     const extent = size * (enabled && this.sendPressed && c.appearance?.motion !== false ? .97 : hover ? 1.05 : 1);
@@ -711,12 +719,12 @@ export class Composer {
       : tokens && !c.keepHistory ? `Compact and send\nSummarize ${tokens} tokens of history, then send` : "Send (Enter)";
     const action = shell ? t.ansi2 : t.message_action ?? t.accent;
     const actionInk = shell ? t.accent_foreground : t.message_action_foreground ?? t.accent_foreground;
-    const actionHover = !shell && t.message_action_hover || alpha(action, .9);
+    const actionHover = (shell ? null : t.message_action_hover) ?? alpha(action, .9);
     const send = h_flex().id("send").flex_none().size(extent).rounded_full()
       .when(enabled, el => el.on_mouse_down("left", (_, cx) => { this.sendPressed = true; cx.notify(); })
         .on_window_mouse_up("left", (_, cx) => { if (this.sendPressed) { this.sendPressed = false; cx.notify(); } }))
       .on_hover((over, cx) => { if (!over) this.sendPressed = false; if (over !== this.sendHover) { this.sendHover = over; cx.notify(); } })
-      .transition("width", { duration: 150, easing: "ease-out" }).transition("height", { duration: 150, easing: "ease-out" }).items_center().justify_center()
+      .transition("width", { duration: c.appearance?.motion === false ? 0 : 150, easing: "ease-out" }).transition("height", { duration: c.appearance?.motion === false ? 0 : 150, easing: "ease-out" }).items_center().justify_center()
       .bg(enabled ? action : alpha(t.foreground, 0.12))
       .text_color(enabled ? actionInk ?? "#ffffff" : t.muted).tooltip(label)
       .transition("opacity", { duration: 150, easing: "ease-out" })
@@ -733,7 +741,7 @@ export class Composer {
     const dark = settings()?.dark !== false;
     const branded = dark && ["t3-chat", "t3-chat-dark"].includes(settings()?.theme);
     const outline = (dark ? 0.05 : 0.08) + (c.appearance?.contrast ? 0.12 : 0);
-    const custom = t.toolbar_border && t.input && t.raised;
+    const custom = Boolean(t.toolbar_border && t.input && t.raised);
     const border = branded ? "#241e28" : custom && !c.appearance?.contrast
       ? dark ? mixRgb(t.background, t.input, .3) : t.toolbar_border
       : alpha(dark ? "#ffffff" : "#000000", outline);
@@ -744,7 +752,7 @@ export class Composer {
       .when(!dark, e => e.shadow_xs())
       .when(dark, e => e.child(div().absolute().inset_0().rounded(15).border_t_1()
         .border_color(highlight)))
-      .on_mouse_down("left", (_e, cx) => { if (!edit) { this.ta.focus(); cx.timer.after(0, () => this.ta.focus()); } })
+      .on_mouse_down("left", (_e, cx) => { if (!edit && !this.pastedSecrets.editor) { this.ta.focus(); cx.timer.after(0, () => this.ta.focus()); } })
       .when(Boolean(edit?.before || (edit && this.value.slice(0, block.from).trim())), el => el.child(font(edit.before
         ? Textarea.new(edit.before).w_full().max_h(96).px(16).pt(10).text_color(t.foreground).bg(alpha(t.background, 0))
         : div().px(16).pt(10).truncate().text_color(t.muted).child(this.value.slice(0, block.from).trim()), c.appearance?.composer, 14)))
@@ -782,6 +790,7 @@ export class Composer {
         : div().px(16).pb(6).truncate().text_color(t.muted).child(this.value.slice(block.closing.end).trim()), c.appearance?.composer, 14)))
       .when(files.length > 0, (e) => e.child(composerFileRows(files, t, { appearance: c.appearance, retry: c.retryAttachment, open: (p, cx) => c.openAttachment?.(p, cx), remove: (i, cx) => { this.removeChip(i); cx.notify(); } })))
       .when(chips.length > 0, (e) => e.child(h_flex().px(12).mb(12).gap(8).flex_wrap().children(chips)))
+      .when(Boolean(this.pastedSecrets.editor), e => e.child(this.pastedSecrets.editor.view(t, c.mono)))
       .when(this.pastedSecrets.count > 0, (e) => e.child(this.pastedSecrets.view(t, c.mono, {
         onSecureAll: (cx) => c.securePastedSecrets?.(cx),
         onPasteAsIs: (cx) => {
@@ -805,7 +814,7 @@ export class Composer {
           .on_click((_e, cx) => c.toggleCompact(cx)).child(icon("minimize-2", 16))
           .when(c.colW >= 480, b => b.child(c.keepHistory ? "Keep" : "Compact")).child(tokens)))
         .when(showSend, e => e.child(h_flex().flex_none().size(size).items_center().justify_center().child(send)))
-        .when(showStop, e => e.child(stopButton(t, c.abort, 32, c.stopPhase))));
+        .when(showStop, e => e.child(stopButton(t, c.abort, c.question && c.width >= 640 ? 28 : 32, c.stopPhase))));
   }
 }
 

@@ -18,9 +18,12 @@ export function diffStat(s, c, size) {
   const { t, mono } = c;
   const font = uiSize(c, size);
   const aligned = size === 10;
-  const cell = (sign, n, color) => tabular(div()).flex_none()
-    .when(aligned, e => e.min_w(Math.ceil(5 * font * .6)).text_right())
-    .tooltip(sign + String(n)).text_color(color).child(sign + compactCount(n).replace(".", c.decimal ?? "."));
+  const cell = (sign, n, color) => {
+    const label = sign + compactCount(n).replace(".", c.decimal ?? ".");
+    return tabular(h_flex()).flex_none().justify_end().tooltip(sign + String(n)).text_color(color)
+      .when(aligned && label.length < 5, e => e.child(div().opacity(0).child("0".repeat(5 - label.length))))
+      .child(label);
+  };
   return h_flex().flex_none().gap(aligned ? 8 : 4).font_family(mono).text_size(font)
     .child(cell("+", s.additions, t.diffAdd ?? t.ansi2))
     .child(cell("-", s.deletions, t.diffDelete ?? t.ansi1));

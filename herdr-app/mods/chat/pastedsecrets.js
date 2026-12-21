@@ -110,8 +110,10 @@ export class PastedSecrets {
   }
 
   add(detected) {
+    const used = new Set(this.items.map(item => item.name));
     for (const s of detected) {
-      this.items.push({ id: `ps-${++chipSeq}`, name: s.name, value: s.value, raw: s.raw });
+      const name = uniqueName(s.name, used);
+      this.items.push({ id: `ps-${++chipSeq}`, name, value: s.value, raw: s.raw });
     }
   }
 
@@ -160,6 +162,7 @@ export class PastedSecrets {
   }
 
   clear() {
+    this.editor?.close();
     this.closePopover();
     this.items = [];
   }
@@ -219,5 +222,78 @@ export class PastedSecrets {
           .child("Remove")));
 
     return v_flex().child(pop).child(row);
+  }
+}
+
+export function secretNameError(name, taken) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) || detectPastedSecrets(name))
+    return "Use a key name of up to 64 letters, numbers or underscores. Start with a letter or underscore.";
+  return taken.some(x => x.name === name) ? "That name is already in use." : "";
+}
+
+export function sentSecrets(text) {
+  const refs = [];
+  const body = text.replace(/^\[Secret ([A-Za-z_][A-Za-z0-9_]{0,63}) saved securely to RAM file: ([^\r\n]+[\\/]pasted[\\/][^\r\n/\\]+[\\/][a-f0-9]{12}-\1)\]$/gm,
+    (_, name, path) => { refs.push({ name, path }); return ""; });
+  return { refs, text: refs.length ? body.trimEnd() : text };
+}
+
+export class SecretEditor {
+  constructor(owner, cx) {
+    this.owner = owner;
+    this.key = InputState.new({ placeholder: "API_KEY" });
+    this.value = InputState.new({ placeholder: "Secret value" });
+    this.value.set_masked(true);
+    this.key.on("submit", () => this.value.focus());
+    this.value.on("submit", (_, ctx) => this.finish(ctx, true));
+    for (const field of [this.key, this.value]) field.on("change", (_, ctx) => ctx.notify());
+    cx.timer.after(0, () => { if (owner.editor === this) this.key.focus(); });
+  }
+
+  close() {
+    this.owner.editor = null;
+    this.value.set_value("");
+    this.key.release();
+    this.value.release();
+  }
+
+  finish(cx, add) {
+    if (add) {
+      const name = this.key.value().trim();
+      const value = this.value.value();
+      if (secretNameError(name, this.owner.items) || !value.trim() || value.includes("\0")) return;
+      this.owner.add([{ name, value, raw: name + "=" + value }]);
+    }
+    this.close();
+    this.owner.onFinish?.(cx);
+    cx.notify();
+  }
+
+  view(t, mono) {
+    const name = this.key.value().trim();
+    const warning = name && secretNameError(name, this.owner.items);
+    const enabled = Boolean(name && !warning && this.value.value().trim() && !this.value.value().includes("\0"));
+    const field = state => Input.new(state).h(32).px(8).rounded(6).bg(t.surface)
+      .border_1().border_color(t.input).font_family(mono).text_size(13);
+    const button = (id, label, fn) => h_flex().id("secret-editor-" + id).h(28).px(10).rounded(6)
+      .items_center().child(label).when(!!fn, el => el.cursor_pointer().hover(s => s.opacity(.86))
+        .on_click((_, cx) => fn(cx)));
+    return v_flex().id("add-secret").on_mouse_down("left", (_, cx) => cx.stop_propagation()).mx(10).mt(8).p(12).gap(8).rounded(10).bg(t.popover)
+      .border_1().border_color(t.border).text_size(13).text_color(t.foreground)
+      .child(h_flex().gap(6).items_center().child(icon("key-round", 14)).child("Add secret"))
+      .child(field(this.key))
+      .when(Boolean(warning), e => e.child(div().text_color(t.blocked).child(warning)))
+      .child(field(this.value))
+      .child(div().text_size(12).text_color(t.muted).child("The agent receives a temporary file path. Keep the value out of your message."))
+      .child(h_flex().gap(6).items_center()
+        .child(button("paste", "Paste value", cx => {
+          const text = cx.read_from_clipboard();
+          if (text) this.value.set_value(text);
+          this.value.focus();
+        }).bg(t.hover))
+        .child(div().flex_1())
+        .child(button("cancel", "Cancel", cx => this.finish(cx, false)))
+        .child(button("add", "Add secret", enabled && (cx => this.finish(cx, true)))
+          .bg(t.accent).text_color(t.accent_foreground ?? "#ffffff").opacity(enabled ? 1 : .5)));
   }
 }

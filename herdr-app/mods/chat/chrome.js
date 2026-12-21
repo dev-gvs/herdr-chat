@@ -84,7 +84,7 @@ export function footerControls(v, t, { width }) {
   const catalog = v.liveModels?.agent === provider ? v.liveModels.list : v.catalogs?.get(provider)?.models;
   const selected = model && catalog?.find(m => m.provider === model.provider && m.id === model.id);
   const unavailable = selected?.unavailableReason || model?.unavailableReason || (!undecided && s.phase === "error" && !model ? "No provider available" : null);
-  if (selected?.isNew && !tiny && !unavailable) trigger = trigger.child(div().font_semibold().text_color(t.accent).text_size(10 * scale).child("NEW"));
+  if ((selected?.isNew || model?.isNew) && !tiny && !unavailable) trigger = trigger.child(div().px(5).py(1).rounded(4).bg(alpha(t.accent, .1)).font_semibold().text_color(t.accent).text_size(10 * scale).child("NEW"));
   if (!undecided && !tiny && s.tier && !unavailable) {
     const speed = selected?.tiers?.find(option => option.id === s.tier);
     if (speed) trigger = trigger.child(div().id("speed-indicator").text_color(t.accent).tooltip(speed.label + " mode on").child(icon("zap", 13)));

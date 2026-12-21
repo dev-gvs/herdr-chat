@@ -992,15 +992,7 @@ export class Chat {
           delete foreground[ev.callId];
           this.set({ foreground });
         }
-        const item = ev.callId ? this.timeline.toolsByCall.get(ev.callId) : undefined;
-        const target = item && this.timeline.get(item);
-        if (target && target.kind === "tool" && target.detail.type === "agent") {
-          target.taskOutcome = ev.status;
-          target.status = ev.status === "Failed" ? "error" : ev.status === "Stopped" ? "declined" : "done";
-          this.timeline.touch(target.id);
-        }
-        const n = this.timeline.addNotice(ev.status === "Failed" ? "error" : "info", "host", ev.label);
-        n.taskResult = { ...(ev.members ? { members: ev.members } : {}), status: ev.status, item, exitCode: ev.exitCode };
+        this.timeline.apply(ev);
         this.schedule();
         return;
       }

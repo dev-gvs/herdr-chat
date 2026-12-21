@@ -454,7 +454,7 @@ export class SecretBroker {
     try { chmodSync(this.pastedDir, 0o700); } catch {}
     const refs: { name: string; path: string }[] = [];
     for (const s of secrets) {
-      const cleanName = String(s.name || "SECRET").replace(/[^A-Za-z0-9_]/g, "_").slice(0, 48) || "SECRET";
+      const cleanName = String(s.name || "SECRET").replace(/[^A-Za-z0-9_]/g, "_").slice(0, 64) || "SECRET";
       const file = join(this.pastedDir, `${randomBytes(6).toString("hex")}-${cleanName}`);
       writeFileSync(file, String(s.value ?? ""), { mode: 0o600 });
       refs.push({ name: cleanName, path: file });

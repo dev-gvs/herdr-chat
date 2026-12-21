@@ -10,6 +10,7 @@
 // traceThumb, debug only: the box each thumbnail is drawn at (the dump's thumbsSeen).
 
 import { upcoming } from "./limits.js";
+import { sentSecrets } from "./pastedsecrets.js";
 import { fade } from "./overlay.js";
 import { program, artwork } from "./workicons.js";
 import { font, uiSize } from "./appearance.js";
@@ -149,7 +150,7 @@ function messageCopy(it, c, text, link = false) {
     }
   };
   return h_flex().id(link ? `link-${it.id}` : `copy-${id}`).relative().h(24).w(24).items_center().justify_center().rounded(6)
-    .tooltip(link ? "Copy prompt link" : "Copy message").text_color(done ? t.accent : t.dim)
+    .tooltip(done ? "Copied" : link ? "Copy prompt link" : "Copy message").text_color(done ? t.accent : t.dim)
     .when(!done, e => e.cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(click))
     .child(icon(done ? "check" : link ? "corner-up-right" : "copy", 12))
     .when(copyErrors.get(it)?.id === id, e => e.child(div().absolute().bottom(26).w(110).rounded(6).px(6).py(4)
@@ -166,7 +167,7 @@ function actions(it, footer, c, { align = "start", text, float = false, pinned =
       footer?.model && c.modelName?.(footer.model), footer?.ms && duration(footer.ms),
       footer?.output && `${count(footer.input)} in · ${count(footer.output)} out`,
       footer?.cache && `${count(footer.cache)} cached`,
-      footer?.cost != null && c.showCost !== false && money(footer.cost)].filter(Boolean).join("\n")).child(formatDayAwareTimestamp(it.ts, c.now, c.clock ?? c.appearance?.clock));
+      footer?.cost != null && c.showCost !== false && money(footer.cost)].filter(Boolean).join("\n")).child(formatDayAwareTimestamp(it.ts, c.now + (c.clockOffset ?? 0), c.clock ?? c.appearance?.clock));
   const acts = it ? h_flex().id("actions-" + it.id).gap(it.kind === "assistant" ? 8 : 2).items_center()
     .when(float, e => e.max_w(c.colW * 0.2 - 8).flex_wrap().justify_end())
     .opacity(on ? 1 : 0).transition("opacity", { duration: c.appearance?.motion === false ? 0 : 200, easing: "ease-out" })
@@ -219,7 +220,7 @@ function estimateUserHeight(text, maxW) {
 }
 
 function userBottomFade(bg) {
-  return fade(bg, 0, 1, 28).absolute().left(0).right(0).bottom(0);
+  return fade(bg, 0, 1, 1.75 * (globalThis.window?.rem_size?.() ?? 16)).absolute().left(0).right(0).bottom(0);
 }
 
 function sentImages(it, c, width, above, below) {
@@ -260,9 +261,16 @@ function user(it, c, row = { groupedWithPrevious: false, groupedWithNext: false 
   const env = unwrapHc(it.text);
   const from = it.from ?? env.from;
   const sent = env.from ? null : parseSent(it.text);
-  const text = env.from ? env.text : sent.parts.map((p) => (typeof p === "string" ? p : "")).join("");
+  const raw = env.from ? env.text : sent.parts.map((p) => (typeof p === "string" ? p : "")).join("");
+  const { text, refs } = !env.from && !sent.reply && sent.parts.length === 1 ? sentSecrets(raw) : { text: raw, refs: [] };
   if (from) return report(it, from.normalize?.("NFC") ?? from, text, c); // an `hc send` report (external, or queued first)
-  const tags = [];
+  const tags = refs.map(({ name, path }, i) => {
+    const id = `secret-ref-${it.id}-${i}`;
+    return h_flex().id(id).items_center().gap(4).px(6).py(3).rounded(6).cursor_pointer()
+      .bg(t.hover).text_color(t.foreground).tooltip(c.copied(id) ? "Copied" : "Copy secret reference")
+      .on_click((_, cx) => c.copy(id, `[Secret ${name} saved securely to RAM file: ${path}]`, cx))
+      .child(icon(c.copied(id) ? "check" : "key-round", 12)).child(name);
+  });
   if (it.source === "external") tags.push(div().child("Sent externally"));
   else if (it.source === "extension") tags.push(div().child("from an extension"));
   if (it.steer && !row.sameSteer) tags.push(h_flex().id("steer-" + it.id).items_center().gap(4)
@@ -315,7 +323,7 @@ function user(it, c, row = { groupedWithPrevious: false, groupedWithNext: false 
     : null;
   const bubble = corners(v_flex(), b.r, groupedWithPrevious || hasImages || hasFiles, groupedWithNext)
     .max_w(maxBubbleW).when(canFold, (e) => e.w(maxBubbleW)).gap(6).px(b.x).py(b.y).bg(bg).text_color(t.foreground)
-    .when(tags.length > 0, (e) => e.child(h_flex().gap(8).text_size(uiSize(c, 11)).text_color(t.dim).children(tags)))
+    .when(tags.length > 0, (e) => e.child(h_flex().flex_wrap().gap(8).text_size(uiSize(c, 11)).text_color(t.dim).children(tags)))
     .children(bodyWrap ? [bodyWrap] : content)
     .children(foldBtn ? [foldBtn] : []);
   const stack = v_flex().items_end().gap(SPACE.grouped).max_w(maxBubbleW)
@@ -324,7 +332,7 @@ function user(it, c, row = { groupedWithPrevious: false, groupedWithNext: false 
     .when(hasBubble, (e) => e.child(bubble));
   const speakerHeading = withA11y(div().id(`spk-u-${it.id}`).w(0).h(0).overflow_hidden(), { role: "heading", level: 3, label: "You" });
   const float = groupedWithNext && c.colW >= 37 * (globalThis.window?.rem_size?.() ?? 16);
-  const buttons = actions(it, null, c, { align: "end", text: typedText(it, text), float });
+  const buttons = actions(it, null, c, { align: "end", text: typedText(it, raw), float });
   const layout = float
     ? h_flex().gap(8).items_center().justify_end().child(buttons).child(stack)
     : v_flex().items_end().gap(4).child(stack).child(div().pr(4).child(buttons));
@@ -448,7 +456,7 @@ function workButton(el, id, c) {
     .on_click((_e, cx) => {
       const p = pointer.press;
       pointer.press = null;
-      if (p?.id === id && p.dragged) return;
+      if (p && (p.id !== id || p.dragged)) return;
       handle?.focus();
       c.toggle(id, cx);
     });
@@ -476,7 +484,7 @@ function workTail(id, ts, c, open, persistent = false) {
   let tail = h_flex().flex_1().gap(6).items_center().justify_end();
   if (active && ts) {
     const full = formatChatTimestampTooltip(ts, c.clock ?? c.appearance?.clock);
-    const short = formatDayAwareTimestamp(ts, c.now, c.clock ?? c.appearance?.clock);
+    const short = formatDayAwareTimestamp(ts, c.now + (c.clockOffset ?? 0), c.clock ?? c.appearance?.clock);
     tail = tail.child(tabular(div()).id(`when-${id}`).flex_none().text_size(uiSize(c, 12)).text_color(c.t.dim).tooltip(full).child(short));
   }
   if (open != null) tail = tail.child(chevron(id, open, c, 12).text_color(c.t.dim).opacity(active || open || c.chevrons?.has(id) ? 0.7 : 0));
@@ -680,10 +688,10 @@ export function tool(it, c) {
   };
   const expandable = details || clipped || failed;
   const open = expandable && c.expanded.has(it.id);
-  const failure = failed ? String(it.output || it.result || label) : "";
-  const limited = /rate.limit|quota (?:exceeded|exhausted)|usage limit|too many requests|resource_exhausted|insufficient_quota|(?:http|status)\s*429/i.test(failure);
+  const failure = failed ? [it.output, it.result, it.error].filter(Boolean).join("\n") || label : "";
+  const limited = /rate.limit|quota (?:exceeded|exhausted)|billing[_ ]hard[_ ]limit|credit balance is too low|usage limit|too many requests|resource_exhausted|insufficient_quota|(?:http|status)\s*429/i.test(failure);
   const workspace = /(?:working directory|workspace|worktree).{0,60}(?:does not exist|not found|unavailable|failed to (?:prepare|create))|failed to prepare (?:the )?(?:workspace|worktree)/i.test(failure);
-  const auth = /unauthenticated|authentication (?:required|failed)|account verification|verify your account|invalid[_ ]api[_ ]key|sign in again|token (?:has )?expired/i.test(failure);
+  const auth = /unauthenticated|authentication (?:required|failed)|account verification|verify your account|invalid[_ -]api[_ -]key|invalid_grant|authentication_error|invalid authentication credentials|(?:http|status)\s*401|sign in again|token (?:has )?expired/i.test(failure);
   const severe = failed && (auth || limited || workspace);
   const severityInk = limited ? t.blocked ?? t.ansi3 : t.ansi1;
   const reset = c.limitStop?.resetAt;
@@ -736,7 +744,7 @@ export function tool(it, c) {
     .when(open && failed, el => el.child(h_flex().ml(30).gap(8).items_center().text_size(uiSize(c, 12))
       .when(!limited, el => el.child(div().text_color(severe ? severityInk : t.muted).child(auth ? "Check account access" : workspace ? "Check the working directory" : "Tool failed")))
       .child(div().id("copy-failure-" + it.id).cursor_pointer().text_color(t.accent)
-        .on_click((_, cx) => c.copy("failure-" + it.id, String(it.output || it.result || label), cx))
+        .on_click((_, cx) => c.copy("failure-" + it.id, String(it.output || it.result || it.error || label), cx))
         .child(c.copied?.("failure-" + it.id) ? "Copied" : "Copy error"))
       .when(Boolean((auth || limited) && c.recoverAccount), e => e.child(div().id("account-settings-" + it.id).cursor_pointer()
         .text_color(t.accent).child("Provider settings").on_click((_, cx) => c.recoverAccount(cx))))
@@ -819,7 +827,7 @@ function notice(it, c) {
       .when(!!item, e => e.cursor_pointer().hover(s => s.text_color(t.foreground)).on_click((_, cx) => c.openAgent(item, cx)))
       .child(icon(status === "Failed" ? "alert" : status === "Stopped" ? "square" : status === "Ended" ? "info" : "check", 14))
       .child(div().min_w(0).flex_1().truncate().tooltip(it.text).child(it.text)).child(div().flex_none().text_color(status === "Failed" ? t.ansi1 : t.muted).child(status + (exitCode != null ? " · exit " + exitCode : "")))
-      .child(tabular(div()).flex_none().text_size(uiSize(c, 11)).child(formatDayAwareTimestamp(it.ts, c.now, c.clock ?? c.appearance?.clock)))).children(workflowRows(it.taskResult.members, it.id, c));
+      .child(tabular(div()).flex_none().text_size(uiSize(c, 11)).child(formatDayAwareTimestamp(it.ts, c.now + (c.clockOffset ?? 0), c.clock ?? c.appearance?.clock)))).children(workflowRows(it.taskResult.members, it.id, c));
   }
   if (it.source === "compaction") {
     const m = it.compaction;
@@ -836,7 +844,7 @@ function notice(it, c) {
   return h_flex().gap(8).items_start().text_size(uiSize(c, 12))
     .child(div().pt(2).child(icon(it.source === "plan" ? "list-checks" : it.level === "info" ? "info" : "alert", 12).text_color(color)))
     .child(div().flex_1().min_w(0).text_color(it.level === "info" ? t.muted : color).child(rejected ? "Codex blocked a shell command." : it.spans?.length ? spansOrText(it, c, color) : it.text ?? ""))
-    .when(it.level === "error" && Boolean(it.ts), e => e.child(tabular(div()).text_color(t.dim).child(formatDayAwareTimestamp(it.ts, c.now, c.clock ?? c.appearance?.clock))));
+    .when(it.level === "error" && Boolean(it.ts), e => e.child(tabular(div()).text_color(t.dim).child(formatDayAwareTimestamp(it.ts, c.now + (c.clockOffset ?? 0), c.clock ?? c.appearance?.clock))));
 }
 
 function spansOrText(it, c, base) {
@@ -857,11 +865,11 @@ function agentCard(it, d, c) {
   const open = c.expanded.has(`kids:${it.id}`);
   const live = open ? [] : cardLive(it, c.children);
   const foreground = c.foreground?.[it.toolCallId];
-  const task = c.background?.find(x => x.item === it.id && (x.kind === "subagent" || x.members?.length)) ?? (foreground ? { id: foreground } : null);
+  const task = it.taskOutcome ? null : c.background?.find(x => x.item === it.id && (x.kind === "subagent" || x.members?.length)) ?? (foreground ? { id: foreground } : null);
   const stopping = task && (c.stopping?.has(task.id) || c.stopping?.has("*"));
-  const running = Boolean(task) || it.status === "running" || it.status === "pending";
-  const needsApproval = it.status === "blocked" || Boolean(c.childNeedsApproval?.(it));
-  const elapsedMs = running && it.ts ? Math.max(0, c.now - it.ts) : it.durationMs ?? null;
+  const running = !it.taskOutcome && (Boolean(task) || it.status === "running" || it.status === "pending");
+  const needsApproval = !it.taskOutcome && (it.status === "blocked" || Boolean(c.childNeedsApproval?.(it)));
+  const elapsedMs = running && it.ts ? Math.max(0, c.now + (c.clockOffset ?? 0) - it.ts) : it.durationMs ?? null;
   const title = plainLine(d.description) || it.title || it.name;
   const preview = !open ? subagentPreview(it, c.children) : "";
   const statusWord = needsApproval ? "Needs approval" : running ? "Running" : it.taskOutcome ?? (it.status === "error" ? "Failed" : it.status === "declined" ? "Stopped" : "Finished");

@@ -1369,6 +1369,13 @@ export class CodexAdapter implements ProviderAdapter {
           try {
             const sub = await this.turnsOf(child, 20);
             for (const ct of sub.turns) await feed(child, ct);
+            const last = sub.turns.at(-1);
+            const callId = m.parentOf(child);
+            if (callId && last && ["completed", "failed", "interrupted"].includes(last.status)) {
+              out.push({ type: "task_finished", task: child, callId, label: "Subagent",
+                ts: (num(last.completedAt) ?? num(last.startedAt) ?? t0 / 1000) * 1000,
+                status: last.status === "failed" ? "Failed" : last.status === "interrupted" ? "Stopped" : "Finished" });
+            }
           } catch (e) {
             this.host?.log(`subagent history ${child}: ${errText(e)}`);
           }

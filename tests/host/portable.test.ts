@@ -7,6 +7,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Host, idle, ROOT } from "./harness.ts";
 import type { Item } from "../../host/timeline.ts";
+import { stripAcpPromptInstructions } from "../../host/providers/instructions.ts";
 import { budget, byteCap, envelope, historical, room, selectHistory, stripHandoff, tokenCap } from "../../host/portable.ts";
 
 const FAKE_AGY = join(ROOT, "tests", "fake-agy", "fake-agy.mjs");
@@ -64,7 +65,7 @@ test("portable handoff: Pi → Antigravity → Pi, one timeline, each agent told
     assert.match(toAgy, /\[Historical user; user_message; agent=Pi; item=s0-u\w+; status=completed\]\nfirst question: build the parser/);
     assert.match(toAgy, /\[Historical assistant; assistant_message; agent=Pi;/);
     assert.match(toAgy, /you are Antigravity/);
-    assert.ok(toAgy.endsWith("</herdr_handoff>\n\nsecond: now add tests"), "the prompt itself, whole, after it");
+    assert.ok(stripAcpPromptInstructions(toAgy).endsWith("</herdr_handoff>\n\nsecond: now add tests"), "the prompt itself, whole, after it");
     assert.deepEqual(users(h.client), ["first question: build the parser", "second: now add tests"], "the chat shows what was typed");
     const second = h.client.items.find((i: any) => i.kind === "user" && i.text === "second: now add tests");
     assert.equal(second.modelSwitch?.from.agentName, "Pi");

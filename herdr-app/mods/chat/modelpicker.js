@@ -575,7 +575,7 @@ export class ModelPicker {
     this.appearance = o.appearance;
     const stacked = (o.width ?? STACK_BELOW) < STACK_BELOW;
     const width = stacked ? Math.max(120, o.width ?? LIST_W) : STACK_BELOW;
-    const room = Math.max(48, (o.height || 800) - 64);
+    const room = Math.max(48, (o.height || 800) - 84);
     const compact = room < 210;
     const panel = Math.max(162, room);
     const listH = compact ? panel : stacked ? Math.min(224, Math.max(72, Math.floor(room * 0.52))) : Math.min(HEIGHT, room);
@@ -665,6 +665,7 @@ export class ModelPicker {
         .child(div().min_w(0).truncate().text_size(uiSize(this, 14)).line_height(1.375).text_color(t.foreground).child(r.name))
         .when(Boolean(r.m?.isNew || r.m?.unavailableReason), e => e.child(div().flex_none().px(5).py(1).rounded(4).font_semibold().text_size(uiSize(this, 10))
           .when(Boolean(r.m?.unavailableReason), b => b.border_1().border_color(t.border))
+          .when(!r.m?.unavailableReason, b => b.bg(alpha(t.accent, .1)))
           .text_color(r.m?.unavailableReason ? t.muted : t.accent).child(r.m?.unavailableReason ? "Unavailable" : "NEW")))
         .when(selected, (e) => e.child(icon("check", 14).text_color(t.foreground)))
         .when(Boolean(r.sub), (e) => e.child(div().min_w(0).truncate().text_size(uiSize(this, 12)).text_color(alpha(t.muted, 0.7)).child(r.sub))))
@@ -695,7 +696,7 @@ export class ModelPicker {
     });
     const col = v_flex().relative().w_full().p(4).gap(4).children([buttons[0], div().w_full().h(1).flex_none().bg(alpha(t.border, 0.7)), ...buttons.slice(1)]);
     return v_flex().w(RAIL_W).h_full().flex_none().child(div().id("model-picker-rail").flex_1().min_h(0).overflow_y_scroll().bg(t.secondary ? alpha(t.secondary, .3) : alpha(t.foreground, .009))
-      .child(col.when(idx >= 0, (e) => e.child(div().id("active-provider").absolute().right(4).transition("top", { duration: 200, easing: "ease-out" }).top(topOf(idx) + 8).h(20).w(3).rounded_full().bg(t.accent)))))
+      .child(col.when(idx >= 0, (e) => e.child(div().id("active-provider").absolute().right(4).transition("top", { duration: this.appearance?.motion === false ? 0 : 200, easing: "ease-out" }).top(topOf(idx) + 8).h(20).w(3).rounded_full().bg(t.accent)))))
       .when(Boolean(this.src.manage), e => e.child(div().id("provider-settings").h(36).flex_none().flex().items_center().justify_center()
         .tooltip("Provider settings").cursor_pointer().hover(s => s.bg(t.hover)).child(icon("wrench", 16))
         .on_click((_, cx) => this.src.manage(cx))));

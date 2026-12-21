@@ -195,7 +195,7 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
   rows.children = childrenOf(items);
   if (state.forkSource) rows.push({ id: "fork-source", kind: "fork", source: state.forkSource });
   const commands = new Set(items.filter(it => it.kind === "tool" && it.detail?.type === "bash").map(it => it.id));
-  const commandDone = it => it.taskResult?.status === "Finished" && !it.taskResult.exitCode &&
+  const commandDone = it => it.taskResult?.status === "Finished" && !it.taskResult.members && !it.taskResult.exitCode &&
     (commands.has(it.taskResult.item) || it.taskResult.exitCode === 0);
   let group = null;
   let turn = null;
@@ -220,7 +220,7 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
     const span = end > r.start ? end - r.start : null;
     // A provider can include time before a steer in the next assistant step.
     const measured = r.cut || r.continued || answer?.completedAt != null;
-    const ms = r.durationMs ?? (span == null ? foot?.ms ?? null : measured ? span : Math.max(span, foot?.ms ?? 0));
+    const ms = (r.cut || r.continued ? span : null) ?? r.durationMs ?? (span == null ? foot?.ms ?? null : measured ? span : Math.max(span, foot?.ms ?? 0));
     if (foot) foot.ms = ms;
     if (visibility === "zen") {
       for (const i of commentaryRows(rows, r.from)) rows.splice(i, 1);
@@ -293,7 +293,8 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
       }
       run = { continued: it.steer, assistants: [], from: rows.length, stopped: it.stopped, user: it.id, durationMs: it.durationMs, start: it.ts, end: it.ts + (it.durationMs ?? 0) };
     }
-    if (run && commandDone(it)) {
+    if (run && commandDone(it) && (!it.taskResult.item || commands.has(it.taskResult.item)) &&
+        (!commands.has(it.taskResult.item) || run.tools?.some(tool => tool.id === it.taskResult.item))) {
       if (visibility === "showAll") (group ??= []).push(it);
       continue;
     }
@@ -364,10 +365,11 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
     let u = -1;
     for (let i = rows.length - 1; i >= 0; i--) if (rows[i].kind === "item" && (rows[i].item.kind === "user" || rows[i].item.runStart)) { u = i; break; }
     const compacting = state.phase === "compacting";
-    const start = compacting ? items.findLast(it => it.source === "compaction" && !it.compaction)?.ts : rows[u]?.item.ts;
+    const boundary = items.findLastIndex(it => !it.parent && (it.runStart || (it.kind === "user" && !it.steer)));
+    const start = compacting ? items.findLast((it, i) => i > boundary && !it.parent && it.source === "compaction" && !it.compaction)?.ts : rows[u]?.item.ts;
     const active = new Set((state.background ?? []).map(task => task.item));
-    const agents = items.filter(it => it.detail?.type === "agent" && !it.taskOutcome &&
-      (active.has(it.id) || state.foreground?.[it.toolCallId] || ["pending", "running"].includes(it.status)));
+    const agents = items.filter((it, i) => it.detail?.type === "agent" && !it.taskOutcome &&
+      (active.has(it.id) || state.foreground?.[it.toolCallId] || (i > boundary && ["pending", "running"].includes(it.status))));
     rows.splice(u + 1, 0, { id: "working", kind: "working", since: start ?? null, compacting, agents });
   }
   if (state.pendingHandoff && isAgentSwitch(state.pendingHandoff)) {

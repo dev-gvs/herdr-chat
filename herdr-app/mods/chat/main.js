@@ -87,7 +87,13 @@ import { saveDraft, restoreDraft, blocked, edges, navigate, pasteToComposer } fr
 import { blocking, solid, topFade, fileDragOverlay } from "./overlay.js";
 import { PlanCards } from "./plancard.js";
 import { McpCards } from "./mcpcard.js";
+import { secretNameError } from "./pastedsecrets.js";
 import { SecretCards } from "./secretcard.js";
+function startsTurnWork(anchor, work) {
+  return anchor && !work.shell && !work.parent && (work.kind === "thinking" || work.kind === "tool") &&
+    !(work.ts < anchor.ts);
+}
+
 import { MOD, PROVIDERS, PROVIDER_NAMES, alpha, glass, alertGlass, chatGrain, baseName, count, hexId, homeRel, icon, message, plural, providerIcon, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
 
 const WIDTHS = { comfortable: 736, wide: 1152, full: Infinity };
@@ -1113,7 +1119,7 @@ export default class HerdrChat extends View {
           this.workScroll.restore(saved.groupScrolls ?? []);
           const latest = this.store.items.findLast(it => !it.parent && (it.kind === "user" || it.runStart));
           const stale = saved.pinned && (latest?.id !== saved.spaceFor ||
-            this.store.items.slice(this.store.index.get(saved.spaceFor) + 1).some(it => !it.parent && (it.kind === "tool" || it.kind === "thinking")));
+            this.store.items.slice(this.store.index.get(saved.spaceFor) + 1).some(it => startsTurnWork(latest, it)));
           this.timeline.restorePosition(stale ? null : saved);
         } else {
           this.workScroll.restore([]);
@@ -1161,8 +1167,7 @@ export default class HerdrChat extends View {
               this.timeline.anchorTurn(it.id);
             } else if (follow && this.timeline.turnAnchor) this.timeline.toBottom();
             if (it.kind === "user") this.pendingAnchor = false;
-          } else if (this.timeline.turnAnchor && this.store.working() && !it.shell &&
-              (it.kind === "thinking" || it.kind === "tool")) {
+          } else if (this.timeline.turnAnchor && this.store.working() && startsTurnWork(this.store.get(this.timeline.turnAnchor.id), it)) {
             this.timeline.toBottom();
           }
         }
@@ -1321,14 +1326,24 @@ export default class HerdrChat extends View {
   }
 
   securePastedSecrets(cx, after) {
-    const items = this.composer.pastedSecrets.items.map((x) => ({ name: x.name, value: x.value }));
+    if (this.sending) return;
+    const pending = this.composer.pastedSecrets.items.slice();
+    const taken = [];
+    for (const item of pending) {
+      const problem = secretNameError(item.name, taken);
+      if (problem) return this.flash(problem, cx);
+      taken.push(item);
+    }
+    const items = pending.map((x) => ({ name: x.name, value: x.value }));
     if (!items.length) return after?.();
     this.sending = true;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
         const { refs } = await this.req("secret_stage_pasted", { secrets: items }, cx);
-        this.composer.pastedSecrets.clear();
+        const staged = this.composer.pastedSecrets;
+        if (pending.some(item => item.id === staged.openId)) staged.closePopover();
+        staged.items = staged.items.filter(item => !pending.includes(item));
         const note = (refs ?? []).map((r) => `[Secret ${r.name} saved securely to RAM file: ${r.path}]`).join("\n");
         if (note) {
           const cur = this.composer.value.trimEnd();
@@ -1347,6 +1362,17 @@ export default class HerdrChat extends View {
   }
 
   send(cx, mode = "auto") {
+    if (this.sending && this.composer.pastedSecrets.count) return;
+    if (this.composer.pastedSecrets.editor) return;
+    if (/^\/secret\s+\S/.test(this.composer.value.trimStart())) {
+      return this.flash("Use /secret on its own. Enter the value in the masked field.", cx);
+    }
+    if (this.composer.value.trim() === "/secret") {
+      this.composer.set("");
+      this.composer.menu = null;
+      this.debug.mark();
+      return this.composer.addSecret(cx);
+    }
     if (this.composer.pastedSecrets.count > 0) {
       return this.securePastedSecrets(cx, (c2) => this.send(c2, mode));
     }
@@ -1514,6 +1540,7 @@ export default class HerdrChat extends View {
   }
 
   clientCommand(name, rest, cx) {
+    if (name === "secret") return this.composer.addSecret(cx);
     if (name === "clear") {
       this.freshSession = true;
       this.debug.mark();
@@ -1821,6 +1848,7 @@ export default class HerdrChat extends View {
   // The slash commands: the host's (built-ins, then the agent's).
   commandList() {
     const aliases = ["side", "btw"].map(name => ({ name, description: this.sideReason() ?? "Open a side chat with an optional draft", source: "builtin", handler: "client" }));
+    aliases.push({ name: "secret", description: "Add a secret without putting its value in the prompt", source: "builtin", handler: "client" });
     const list = [...aliases, ...(this.store.state.commands ?? []).filter(c => !aliases.some(a => a.name === c.name)),
       { name: "font", args: "<ui|prose|composer|code> <size> [family]", description: "Chat fonts, clock 12/24/locale, contrast, motion, diff default/blue-orange or reset", source: "builtin", handler: "client" },
       { name: "width", args: "<comfortable|wide|full>", description: "Set chat width", source: "builtin", handler: "client" },
@@ -1883,7 +1911,7 @@ export default class HerdrChat extends View {
     }
     // A command that opened a picker (/resume, /thinking) leaves the keyboard in it.
     if (this.picker) this.picker.focus();
-    else this.composer.focus();
+    else if (!this.composer.pastedSecrets.editor) this.composer.focus();
     this.debug.mark();
     cx.notify();
   }
@@ -2637,6 +2665,14 @@ export default class HerdrChat extends View {
   // ---- keys ---------------------------------------------------------------------
 
   action(a, cx) {
+    if (this.composer?.pastedSecrets?.editor) {
+      this.debug.mark();
+      if (a === "herdrchat_escape") {
+        this.composer.pastedSecrets.editor.finish(cx, false);
+        this.composer.focus();
+      }
+      return;
+    }
     if (a === "herdrchat_escape" && this.heldSend) return this.cancelHeldSend(cx);
     if (a === "herdrchat_escape" && this.selection.shown() && this.selection.dismiss(cx)) return;
     if (this.bgWork.open) {
@@ -2864,7 +2900,10 @@ export default class HerdrChat extends View {
   }
 
   copy(id, text, cx) {
-    cx.write_to_clipboard(text ?? "");
+    if (cx.write_to_clipboard(text ?? "") === false) {
+      this.flash("Failed to copy", cx);
+      return;
+    }
     this.copied = (text ?? "").length;
     this.copiedAt.set(id, Date.now());
     this.lastCopy = { id, len: (text ?? "").length };
@@ -3844,7 +3883,7 @@ export default class HerdrChat extends View {
     this.pendingShine = null;
     for (const v of this.shineViews?.values() ?? []) v.entity.release();
     this.secretCards.releaseAll();
-    this.composer.pastedSecrets.closePopover();
+    this.composer.pastedSecrets.clear();
     this.childApprovals.close();
     // A sub-agent's host is its parent's: closing its peek or its tab leaves it running.
     if (this.sub || this.conn.hostTerminal()?.parent) {
@@ -3999,7 +4038,7 @@ export default class HerdrChat extends View {
       stopPhase: this.stopPhase,
       questionStop: this.store.working() && this.visibleDialog()?.method === "questions",
       sending: this.sending, sendNotice: this.sendNotice,
-      composer: { failed: this.composer.chips.filter(c => c.error).length, text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null, promptTooLong: this.promptTooLong },
+      composer: { addingSecret: Boolean(this.composer.pastedSecrets.editor), failed: this.composer.chips.filter(c => c.error).length, text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null, promptTooLong: this.promptTooLong },
       menu: m ? { kind: m.kind, query: m.query, start: m.start ?? null, sel: m.sel, top: m.top ?? 0, count: m.items.length,
         items: m.items.slice(0, 12).map((x) => (typeof x === "string" ? x : x.path ?? x.name ?? x.label)) } : null,
       picker: this.picker ? pickerDump(this.picker) : null,
@@ -4593,6 +4632,9 @@ export default class HerdrChat extends View {
     const rootCtx = this.selection.shown?.() && !this.selection.focused?.() ? `HerdrChat ${SELECTION_READY_KEY}` : "HerdrChat";
     const pointer = (e, cx) => {
       if (!e.pressed_button) this.minimap.release(cx);
+      const press = this.workPointer.press;
+      if (press?.start && e.position && Math.hypot(e.position.x - press.start.x, e.position.y - press.start.y) > 4 * uiScale())
+        press.dragged = true;
       this.selection.pointer(e, cx);
     };
     this.syncQueueFocus(c.queueOrder, cx);
@@ -4666,12 +4708,12 @@ export default class HerdrChat extends View {
         // T3's ScrollToEndButton: just above the overlay, whatever it holds.
         .when(Boolean(this.latestButton?.visible), (e) => e.child(div().absolute().left(0).right(0).bottom(overlayH + 4).py(6).flex().justify_center()
           .child(h_flex().id("latest").h(24).px(7).gap(6).items_center()
-            .rounded(12).bg(alpha(t.background, 0.92)).border_1().border_color(alpha(t.border, 0.6)).shadow_sm()
+            .rounded(12).bg(glass(t, t.surface)).border_1().border_color(alpha(t.border, 0.6)).shadow_sm()
             .text_size(12).font_medium().text_color(t.foreground).cursor_pointer()
             .hover((x) => x.border_color(t.border)).on_click((_e, cx) => this.control("latest", cx))
             .child(icon("chevron-down", 14).text_color(t.muted)).child("Scroll to end")
-            .when(Boolean(sideWaiting), x => x.child(div().text_color(t.blocked).child("· Side chat waiting")))
-            .when(waiting > 0, x => x.child(div().text_color(t.blocked).child(waiting === 1 ? "· Subagent waiting" : `· ${waiting} subagents waiting`)))
+            .when(Boolean(sideWaiting), x => x.child(div().text_color(t.muted).child("· Side chat waiting")))
+            .when(waiting > 0, x => x.child(div().text_color(t.muted).child(waiting === 1 ? "· Subagent waiting" : `· ${waiting} subagents waiting`)))
             .when(queued > 0, (x) => x.child(div().text_color(t.muted).child(`· ${queued} queued`))))))
         // The composer and what stacks on it float over the timeline's bottom, which scrolls on under them.
         .child(div().absolute().left(0).right(0).bottom(0).pt(OVERLAY_TOP).child(this.column(div().child(blocking(bottom, (e, cx) => this.wheelTimeline(e, cx))))))));
@@ -4682,7 +4724,7 @@ export default class HerdrChat extends View {
   typeToComposer(e, cx) {
     const ch = typedChar(e);
     if (!ch || this.composer.fenceEdit || this.chipPopover.open || this.composer.focused || this.picker || this.find.open || this.modalOpen() || this.store.state.dialog) return;
-    if (this.planCards.save || [...this.mcpCards.flows.values()].some((f) => f?.field) || this.secretCards?.hasFocusField() || Boolean(this.composer?.pastedSecrets?.openId)) return;
+    if (this.composer?.pastedSecrets?.editor || this.planCards.save || [...this.mcpCards.flows.values()].some((f) => f?.field) || this.secretCards?.hasFocusField() || Boolean(this.composer?.pastedSecrets?.openId)) return;
     cx.stop_propagation();
     this.composer.focus();
     this.composer.ta.replace(ch);
