@@ -294,9 +294,9 @@ export function codeCard(key, lang, code, lines, open, c, find = null, title = n
   const cols = wrapped && c.colW ? Math.max(10, Math.floor((c.colW - 30.8) / (0.6 * (c.appearance?.code?.size ?? 14)))) : Infinity;
   const body = rendered ? div().px(12).py(8).child(rendered) : (c.codeBody ? c.codeBody(highlighted, texts, wrapped, start)
     : wrapped ? v_flex().px(14.4).py(12.8).overflow_hidden().children(wrapRows(texts, cols).map((row) =>
-        codeLine(row.c0 === 0 && row.last ? highlighted[row.r] : sliceSpans(highlighted[row.r], row.c0, row.c0 + row.len), t, alpha(t.foreground, .9))))
-      : v_flex().px(14.4).py(12.8).overflow_hidden().children(highlighted.map((l) => codeLine(l, t, alpha(t.foreground, .9)))))
-    .font_family(c.mono).text_size(c.appearance?.code?.size ?? 14).line_height(`${codeHeight(c.appearance)}px`).text_color(alpha(t.foreground, .9));
+        codeLine(row.c0 === 0 && row.last ? highlighted[row.r] : sliceSpans(highlighted[row.r], row.c0, row.c0 + row.len), t, t.fence_foreground ?? alpha(t.foreground, .9))))
+      : v_flex().px(14.4).py(12.8).overflow_hidden().children(highlighted.map((l) => codeLine(l, t, t.fence_foreground ?? alpha(t.foreground, .9)))))
+    .font_family(c.mono).text_size(c.appearance?.code?.size ?? 14).line_height(`${codeHeight(c.appearance)}px`).text_color(t.fence_foreground ?? alpha(t.foreground, .9));
   const pageButton = (delta, label) => h_flex().id(`page-${key}-${delta}`).cursor_pointer().px(6)
     .hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { move(delta); cx.notify(); }).child(label);
   const foot = !rendered && n > CODE_CAP

@@ -30,7 +30,7 @@ import { PastedSecrets, detectPastedSecrets } from "./pastedsecrets.js";
 import { div } from "gpui-kit";
 import { shared, setShared } from "herdr";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
-import { glass, alpha, baseName, fileChip, icon, providerIcon, thumbnail } from "./util.js";
+import { glass, mixRgb, alpha, baseName, fileChip, icon, providerIcon, thumbnail } from "./util.js";
 import { retryButton, attachButton, composerFileRows, fileName, isPdf } from "./attach.js";
 import { follow } from "./menus.js";
 import { keyHint } from "./shortcuts.js";
@@ -682,7 +682,7 @@ export class Composer {
       .child(div().id("accept-suggestion").flex_none().px(4).rounded(4).border_1().border_color(t.border).text_size(11)
         .cursor_pointer().on_click((_e, cx) => accept(cx)).child("Tab"));
     if (!suggestion && !this.value) wrap = wrap.relative().child(font(div().absolute().left(16).right(16).top(16).truncate()
-      .text_color(t.dim).child(c.placeholder || this.placeholder), c.appearance?.composer, 14));
+      .text_color(t.placeholder ?? t.dim).child(c.placeholder || this.placeholder), c.appearance?.composer, 14));
     const onlyCode = block && block.start <= 6 && !this.value.slice(block.caret).trim().replace(/^[~`]+$/, "");
     if (onlyCode) wrap = wrap.mx(10).w_auto().border_b_1().border_color(t.border).rounded_b(8).bg(t.background);
     const style = onlyCode ? { family: c.mono, size: c.appearance?.code?.size ?? 14 } : c.appearance?.composer;
@@ -709,16 +709,19 @@ export class Composer {
     const label = busy ? "Please wait" : resume ? "Resume thread" : c.updating ? "Update queued message" : shell ? "Run (Enter)"
       : c.followUp ? "Queue follow-up" : working ? "Steer (Enter)" + (alternate ? "\n" + (PLATFORM.mac ? "Cmd" : "Ctrl") + "-click to queue instead" : "")
       : tokens && !c.keepHistory ? `Compact and send\nSummarize ${tokens} tokens of history, then send` : "Send (Enter)";
+    const action = shell ? t.ansi2 : t.message_action ?? t.accent;
+    const actionInk = shell ? t.accent_foreground : t.message_action_foreground ?? t.accent_foreground;
+    const actionHover = !shell && t.message_action_hover || alpha(action, .9);
     const send = h_flex().id("send").flex_none().size(extent).rounded_full()
       .when(enabled, el => el.on_mouse_down("left", (_, cx) => { this.sendPressed = true; cx.notify(); })
         .on_window_mouse_up("left", (_, cx) => { if (this.sendPressed) { this.sendPressed = false; cx.notify(); } }))
       .on_hover((over, cx) => { if (!over) this.sendPressed = false; if (over !== this.sendHover) { this.sendHover = over; cx.notify(); } })
       .transition("width", { duration: 150, easing: "ease-out" }).transition("height", { duration: 150, easing: "ease-out" }).items_center().justify_center()
-      .bg(enabled ? shell ? t.ansi2 : t.accent : alpha(t.foreground, 0.12))
-      .text_color(enabled ? t.accent_foreground ?? "#ffffff" : t.muted).tooltip(label)
+      .bg(enabled ? action : alpha(t.foreground, 0.12))
+      .text_color(enabled ? actionInk ?? "#ffffff" : t.muted).tooltip(label)
       .transition("opacity", { duration: 150, easing: "ease-out" })
       .when(!enabled, e => e.cursor_default())
-      .when(enabled, e => e.cursor_pointer().shadow_xs().hover(s => s.bg(alpha(shell ? t.ansi2 : t.accent, .9))).active(s => s.border_1().border_color(alpha("#000000", .24)))
+      .when(enabled, e => e.cursor_pointer().shadow_xs().hover(s => s.bg(actionHover)).active(s => s.border_1().border_color(alpha("#000000", .24)))
         .on_click((ev, cx) => {
           if (c.guardSend()) return;
           if (alternate && (PLATFORM.mac ? ev.modifiers?.platform : ev.modifiers?.control)) c.queue(cx);
@@ -728,15 +731,19 @@ export class Composer {
     const showSend = typed || busy || !working || c.editing || c.question;
     const showStop = working && !c.question && (!showSend || c.stopPhase || c.editing);
     const dark = settings()?.dark !== false;
-    const branded = dark && settings()?.theme === "t3-chat";
+    const branded = dark && ["t3-chat", "t3-chat-dark"].includes(settings()?.theme);
     const outline = (dark ? 0.05 : 0.08) + (c.appearance?.contrast ? 0.12 : 0);
-    const border = branded ? "#241e28" : alpha(dark ? "#ffffff" : "#000000", outline);
+    const custom = t.toolbar_border && t.input && t.raised;
+    const border = branded ? "#241e28" : custom && !c.appearance?.contrast
+      ? dark ? mixRgb(t.background, t.input, .3) : t.toolbar_border
+      : alpha(dark ? "#ffffff" : "#000000", outline);
+    const highlight = branded ? alpha("#432d48", .12) : custom ? alpha(t.input, .12) : alpha("#ffffff", .03);
     return v_flex().id("composer-card").relative().w_full().rounded(16).border_1()
       .border_color(shell ? alpha(t.ansi2, 0.5) : border)
-      .bg(glass(t, (dark ? t.raised : t.surface) ?? t.surface))
+      .bg(glass(t, (dark || custom ? t.raised : t.surface) ?? t.surface))
       .when(!dark, e => e.shadow_xs())
       .when(dark, e => e.child(div().absolute().inset_0().rounded(15).border_t_1()
-        .border_color(branded ? alpha("#432d48", 0.12) : alpha("#ffffff", 0.03))))
+        .border_color(highlight)))
       .on_mouse_down("left", (_e, cx) => { if (!edit) { this.ta.focus(); cx.timer.after(0, () => this.ta.focus()); } })
       .when(Boolean(edit?.before || (edit && this.value.slice(0, block.from).trim())), el => el.child(font(edit.before
         ? Textarea.new(edit.before).w_full().max_h(96).px(16).pt(10).text_color(t.foreground).bg(alpha(t.background, 0))

@@ -16,7 +16,7 @@ export function proseStyle(t, { surface = "assistant", appearance } = {}) {
     },
     inline_code: {
       font_size: size * 0.85, radius: 4, px: size * 0.85 * 0.35, py: size * 0.85 * 0.1, border: "#00000000",
-      bg: alpha(t.foreground, 0.10), color: t.foreground,
+      bg: t.inline_code ?? alpha(t.foreground, 0.10), color: t.inline_code_foreground ?? t.foreground,
     },
     blockquote: { border_width: 2, border_color: alpha(t.foreground, 0.35), pl: 12.8, color: "inherit" },
     border: alpha(t.muted, 0.35),

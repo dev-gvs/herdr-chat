@@ -256,7 +256,7 @@ function sentFiles(it, c, width) {
 }
 
 function user(it, c, row = { groupedWithPrevious: false, groupedWithNext: false }) {
-  const t = c.t;
+  const t = c.t.message_foreground ? { ...c.t, foreground: c.t.message_foreground } : c.t;
   const env = unwrapHc(it.text);
   const from = it.from ?? env.from;
   const sent = env.from ? null : parseSent(it.text);
@@ -314,7 +314,7 @@ function user(it, c, row = { groupedWithPrevious: false, groupedWithNext: false 
         .child(isExpanded ? "Show less" : "Show full message"))
     : null;
   const bubble = corners(v_flex(), b.r, groupedWithPrevious || hasImages || hasFiles, groupedWithNext)
-    .max_w(maxBubbleW).when(canFold, (e) => e.w(maxBubbleW)).gap(6).px(b.x).py(b.y).bg(bg)
+    .max_w(maxBubbleW).when(canFold, (e) => e.w(maxBubbleW)).gap(6).px(b.x).py(b.y).bg(bg).text_color(t.foreground)
     .when(tags.length > 0, (e) => e.child(h_flex().gap(8).text_size(uiSize(c, 11)).text_color(t.dim).children(tags)))
     .children(bodyWrap ? [bodyWrap] : content)
     .children(foldBtn ? [foldBtn] : []);

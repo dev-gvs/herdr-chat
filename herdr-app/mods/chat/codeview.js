@@ -109,7 +109,7 @@ export class CodeView extends View {
         if (b > a) marks.push(div().absolute().top(PAD_Y + v * LINE_H).left(PAD_X + (a - row.c0) * colW).w((b - a) * colW).h(LINE_H).bg(t.selection ?? alpha(t.accent, 0.35)));
       });
     }
-    const rendered = rows.map((row) => codeLine(row.c0 === 0 && row.last ? spans[row.r] : sliceSpans(spans[row.r], row.c0, row.c0 + row.len), t, alpha(t.foreground, .9)));
+    const rendered = rows.map((row) => codeLine(row.c0 === 0 && row.last ? spans[row.r] : sliceSpans(spans[row.r], row.c0, row.c0 + row.len), t, t.fence_foreground ?? alpha(t.foreground, .9)));
     // The lines' content, at least as wide as the card: a press anywhere on it selects.
     const content = v_flex().relative().flex_none().items_start().min_w("100%").px(PAD_X).py(PAD_Y).cursor_text()
       .on_mouse_down("left", (e, cx) => {

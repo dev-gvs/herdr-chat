@@ -60,7 +60,7 @@ export function monoFont() {
 // A color that already has an alpha keeps it, scaled.
 export function chatGrain(width, height) {
   if (!(width > 0 && height > 0)) return div().absolute().inset_0().overflow_hidden();
-  const size = settings()?.theme === "t3-chat" ? 128 : 256;
+  const size = /^t3-chat(?:-dark|-light)?$/.test(settings()?.theme) ? 128 : 256;
   const cols = Math.ceil(width / size) + 1;
   const rows = Math.ceil(height / size) + 1;
   const src = `mods/${MOD}/grain-${size}.svg`;
@@ -85,14 +85,18 @@ export function glass(t, color = t.background, dropdown = false) {
     dropdown ? 1 : dark ? 1.08 : 1.14, 0) ?? color;
 }
 
+export function mixRgb(base, tint, weight) {
+  return "#" + [1, 3, 5].map(i => {
+    const channel = c => parseInt(c.slice(i, i + 2), 16);
+    return Math.round((1 - weight) * channel(base) + weight * channel(tint)).toString(16).padStart(2, "0");
+  }).join("");
+}
+
 export function alertGlass(t, tint) {
   const base = t.background;
   if (![base, tint].every(c => /^#[0-9a-f]{6}$/i.test(c))) return glass(t);
   // Combine the two translucent fills so WGPU samples the backdrop only once.
-  const color = "#" + [1, 3, 5].map(i => {
-    const channel = c => parseInt(c.slice(i, i + 2), 16);
-    return Math.round((.768 * channel(base) + .04 * channel(tint)) / .808).toString(16).padStart(2, "0");
-  }).join("");
+  const color = mixRgb(base, tint, .04 / .808);
   const dark = settings()?.dark !== false;
   return kit.Background?.glass?.(alpha(color, .808), dark ? 16 : 12, dark ? 1.08 : 1.14, 0) ?? color;
 }
