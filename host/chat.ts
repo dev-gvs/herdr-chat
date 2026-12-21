@@ -1432,7 +1432,7 @@ export class Chat {
     if (args.decline && this.declineApprovals()) args = { ...args, mode: "steer" };
     // A follow-up while working: the host holds it (a command too: it runs after the run) and sends it when the run settles.
     // An agent that takes no steers (capabilities.steer false) gets every message sent mid-run that way.
-    const holds = args.mode === "followUp" || !this.state.capabilities.steer;
+    const holds = args.mode === "followUp" || !this.state.capabilities.steer || (this.state.phase === "compacting" && !this.runActive);
     if (holds && this.busy && this.adapter.alive) {
       this.held.push({ id: randomUUID(), text, images: imagePaths, ...(args.from ? { from: args.from } : {}) });
       this.publishQueue();

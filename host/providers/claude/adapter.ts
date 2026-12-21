@@ -792,15 +792,21 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.tasks.clear();
     p.control({ subtype: "interrupt", cancel_queued: true }, 0)
       .then(() => {
-        // Nothing was running (the turn hadn't started): don't mark the next run aborted.
-        if (!this.mapper.running) this.mapper.aborting = false;
+        if (this.proc !== p || this.mapper.running) return;
+        // Nothing was running (the turn hadn't started or already settled): clear aborting and settle the chat.
+        this.mapper.aborting = false;
+        if (this.interruptTimer) {
+          clearTimeout(this.interruptTimer);
+          this.interruptTimer = null;
+        }
+        this.emit({ type: "run_settled", aborted: true });
       })
       .catch(() => {});
     if (this.interruptTimer) clearTimeout(this.interruptTimer);
     // A wedged CLI never answers: stop it, so the chat can restart it on the same session.
     this.interruptTimer = setTimeout(() => {
       this.interruptTimer = null;
-      if (this.proc !== p || !this.mapper.running) return;
+      if (this.proc !== p) return;
       this.host?.log("interrupt not honoured; killing claude");
       this.emit({ type: "notice", level: "warning", source: "host", text: "Claude Code didn't stop when asked, so the chat stopped it. Send a message to continue the session." });
       p.killNow();

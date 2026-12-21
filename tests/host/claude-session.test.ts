@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { idle, strip, markers } from "./harness.ts";
 import { startClaude } from "../fake-claude/host.ts";
 import { lockPath } from "../../host/registry.ts";
+import { ClaudeMapper } from "../../host/providers/claude/mapper.ts";
 
 /** What a user sees of an item: no ids, times, live-only streaming details or usage. */
 function seen(items: any[]): any[] {
@@ -475,4 +476,37 @@ test("claude: compact an idle copy and continue on it without changing the origi
   } finally {
     await h.stop();
   }
+});
+
+test("claude: a prompt sent during /compact is held until compaction finishes and settles cleanly", async () => {
+  const h = await startClaude({ name: "claude-compact-queue", speed: 1, scenario: { default: [{ text: "ok: {prompt}" }] } });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("send", { text: "/compact" });
+    await c.waitFor((x) => x.state.phase === "compacting", 5000, "compacting");
+    const r = await c.req("send", { text: "after compact" });
+    assert.equal(r.disposition, "queued");
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "ok: after compact"), 8000, "settled after compact");
+    assert.ok(!c.items.some((i) => i.kind === "notice" && /on its own/.test(i.text)), "not an autonomous run");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("claude mapper: a real turn starting before /compact goes idle unsuppresses run_started and run_settled", () => {
+  const m = new ClaudeMapper();
+  m.compactOwn = true;
+  assert.deepEqual(m.map({ type: "system", subtype: "session_state_changed", state: "running" }), []);
+  assert.ok(m.map({ type: "system", subtype: "status", status: "compacting" }).some((e) => e.type === "compaction" && e.phase === "start"));
+  assert.ok(m.map({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 10000, post_tokens: 3000 } }).some((e) => e.type === "compaction" && e.phase === "end"));
+  m.compactOwn = false;
+  m.map({ type: "result", local_command: "compact", num_turns: 0 });
+  // Next prompt begins before session_state_changed: idle arrives.
+  m.sent.set("u1", { uuid: "u1", text: "hi", images: [], priority: "next", queued: false, echoed: false, cancelled: false });
+  const echo = m.map({ type: "user", isReplay: true, uuid: "u1", message: { role: "user", content: "hi" } });
+  assert.equal(echo[0]?.type, "run_started");
+  assert.equal(echo[1]?.type, "user_message");
+  const settled = m.map({ type: "system", subtype: "session_state_changed", state: "idle" });
+  assert.deepEqual(settled, [{ type: "run_settled", aborted: false }]);
 });

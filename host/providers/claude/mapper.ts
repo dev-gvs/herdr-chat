@@ -140,7 +140,7 @@ export class ClaudeMapper {
   private echo(s: Sent): NormalizedEvent[] {
     if (s.echoed || s.cancelled) return [];
     s.echoed = true;
-    const out: NormalizedEvent[] = [{ type: "user_message", text: s.text, images: s.images.length, ...(s.images.length ? { imageBlocks: s.images } : {}), clientId: s.uuid }];
+    const out: NormalizedEvent[] = [...this.unsuppress(), { type: "user_message", text: s.text, images: s.images.length, ...(s.images.length ? { imageBlocks: s.images } : {}), clientId: s.uuid }];
     if (s.queued) out.push(this.queueEvent());
     return out;
   }
@@ -161,6 +161,13 @@ export class ClaudeMapper {
       this.suppressRun = true;
       return [];
     }
+    return [{ type: "run_started" }];
+  }
+
+  /** Exposes a run that `/compact` suppressed once a real turn starts inside it. */
+  private unsuppress(): NormalizedEvent[] {
+    if (!this.suppressRun) return [];
+    this.suppressRun = false;
     return [{ type: "run_started" }];
   }
 
@@ -235,7 +242,7 @@ export class ClaudeMapper {
           this.retrying = false;
           out.push({ type: "retry", phase: "end", success: true, attempt: null });
         }
-        out.push({ type: "assistant_start" });
+        out.push(...this.unsuppress(), { type: "assistant_start" });
         return out;
       }
       case "content_block_start": {
@@ -343,7 +350,7 @@ export class ClaudeMapper {
     }
     if (m.model === "<synthetic>" || !this.msg || (this.msg.id && m.id && this.msg.id !== m.id)) {
       // A whole message with no stream: a local command's answer, or an API error.
-      const out: NormalizedEvent[] = [];
+      const out: NormalizedEvent[] = [...this.unsuppress()];
       if (m.model === "<synthetic>") {
         const s = this.unechoed();
         if (s) out.push(...this.echo(s));
@@ -409,7 +416,7 @@ export class ClaudeMapper {
       const images = imagesOf(c);
       const echo: NormalizedEvent = { type: "user_message", text, images: images.length, ...(images.length ? { imageBlocks: images } : {}) };
       // A background task (Bash run_in_background, Monitor) woke the agent.
-      return /^\s*<task-notification>/.test(text) ? [{ type: "run_cause", text: "Started by a background task." }, echo] : [echo];
+      return /^\s*<task-notification>/.test(text) ? [...this.unsuppress(), { type: "run_cause", text: "Started by a background task." }, echo] : [...this.unsuppress(), echo];
     }
     const hook = stopHookNotice(rec);
     if (hook) {
