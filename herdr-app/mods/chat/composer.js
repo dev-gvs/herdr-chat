@@ -1,4 +1,4 @@
-import { font, uiSize } from "./appearance.js";
+import { font, remPx, uiSize } from "./appearance.js";
 import { settings } from "herdr";
 import { pasteMarkdown } from "./pastelinks.js";
 import { SecretEditor, PastedSecrets, detectPastedSecrets } from "./pastedsecrets.js";
@@ -694,7 +694,7 @@ export class Composer {
     const onlyCode = block && block.start <= 6 && !this.value.slice(block.caret).trim().replace(/^[~`]+$/, "");
     if (onlyCode) wrap = wrap.mx(10).w_auto().border_b_1().border_color(t.border).rounded_b(8).bg(t.background);
     const style = onlyCode ? { family: c.mono, size: c.appearance?.code?.size ?? 14 } : c.appearance?.composer;
-    wrap = wrap.child(font(Textarea.new(this.ta).w_full().max_h(13 * (globalThis.window?.rem_size?.() ?? 16)).px(onlyCode ? 8 : 16).pt(onlyCode ? 4 : 16).pb(4), style, 14).text_color(t.foreground).bg(alpha(t.background, 0))
+    wrap = wrap.child(font(Textarea.new(this.ta).w_full().max_h(13 * remPx(c.appearance)).px(onlyCode ? 8 : 16).pt(onlyCode ? 4 : 16).pb(4), style, 14).text_color(t.foreground).bg(alpha(t.background, 0))
       .token((tok, _cx) => mdTokenEl(tok, t, c.mono, c.appearance) ?? skillPillEl(tok, t, c) ?? modelPillEl(tok, t, c) ?? c.trackChip(tok.token.id, quoteChip(tok, t)))
       .on_token_click((e, cx) => { if (this.tokenClick(e)) cx.notify(); else c.tokenClick?.(e, cx); }));
     if (hint) wrap = wrap.relative().child(hint);
@@ -742,9 +742,12 @@ export class Composer {
     const branded = dark && ["t3-chat", "t3-chat-dark"].includes(settings()?.theme);
     const outline = (dark ? 0.05 : 0.08) + (c.appearance?.contrast ? 0.12 : 0);
     const custom = Boolean(t.toolbar_border && t.input && t.raised);
-    const border = branded ? "#241e28" : custom && !c.appearance?.contrast
+    const baseBorder = branded ? "#241e28" : custom
       ? dark ? mixRgb(t.background, t.input, .3) : t.toolbar_border
       : alpha(dark ? "#ffffff" : "#000000", outline);
+    const border = c.appearance?.contrast && (branded || custom)
+      ? mixRgb(baseBorder, t.foreground, 0.12)
+      : baseBorder;
     const highlight = branded ? alpha("#432d48", .12) : custom ? alpha(t.input, .12) : alpha("#ffffff", .03);
     return v_flex().id("composer-card").relative().w_full().rounded(16).border_1()
       .border_color(shell ? alpha(t.ansi2, 0.5) : border)

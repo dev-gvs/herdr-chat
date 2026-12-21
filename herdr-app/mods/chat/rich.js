@@ -5,7 +5,7 @@
 // without blocks a message is one markdown block, as in v1.
 
 import { fileColor, fenceGlyph } from "./fileicons.js";
-import { codeHeight, uiSize } from "./appearance.js";
+import { codeHeight, remPx, uiSize } from "./appearance.js";
 import { div, image } from "gpui-kit";
 import { appHome, settings } from "herdr";
 import { v_flex, h_flex, TextView } from "gpui-base";
@@ -108,9 +108,9 @@ export function mdChunks(text) {
 }
 
 // The space above a piece of an answer, after `prev` (null: the first).
-const above = (heading, prev) => {
+const above = (heading, prev, appearance) => {
   if (prev == null) return 0;
-  const rem = globalThis.window?.rem_size?.() ?? 16;
+  const rem = remPx(appearance);
   return (heading ? SPACE.headingAbove : prev.heading ? SPACE.headingBelow : SPACE.block) * rem / 16;
 };
 
@@ -130,7 +130,7 @@ export function markdown(id, text, onSelect, opts) {
     return p.table ? tableWithMenu(pid, p.table, view, opts) : view;
   };
   if (parts.length === 1) return piece(parts[0], id);
-  return v_flex().min_w(0).children(parts.map((p, j) => div().pt(above(p.heading, parts[j - 1])).child(piece(p, `${id}-${j}`, j))));
+  return v_flex().min_w(0).children(parts.map((p, j) => div().pt(above(p.heading, parts[j - 1], opts?.appearance)).child(piece(p, `${id}-${j}`, j))));
 }
 
 // Whether a block starts or ends with a heading (for the space around it).
@@ -156,7 +156,7 @@ export function blocks(it, c) {
   return v_flex().min_w(0).children(list.map((b, i) => {
     const key = `${it.id}:${i}`;
     const e = edges(b);
-    const gap = above(e.first, prev && { heading: prev.last });
+    const gap = above(e.first, prev && { heading: prev.last }, c.appearance);
     prev = e;
     let el;
     // Single-word footnotes also match the media parser's link definition syntax.
@@ -210,7 +210,7 @@ export function blocks(it, c) {
 export function copyButton(id, text, c, { size = 12, label = null } = {}) {
   const t = c.t;
   const done = c.copied(id);
-  return h_flex().id(`copy-${id}`).h(24).px(6).gap(5).items_center().rounded(6).cursor_pointer()
+  return h_flex().id(`copy-${id}`).h(24).when(Boolean(label), (e) => e.px(6).gap(5)).when(!label, (e) => e.w(24).justify_center()).items_center().rounded(6).cursor_pointer()
     .text_size(uiSize(c, 11.5)).text_color(done ? t.accent : t.dim).hover((s) => s.bg(t.hover).text_color(done ? t.accent : t.foreground))
     .tooltip(done ? "Copied" : id.startsWith("code:") ? "Copy code" : "Copy").on_click((_e, cx) => c.copy(id, text, cx))
     .child(icon(done ? "check" : "copy", uiSize(c, size))).when(Boolean(label), (e) => e.child(done ? "Copied" : label));

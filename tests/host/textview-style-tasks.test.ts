@@ -40,6 +40,20 @@ test("prose typography, table dividers and user code contrast", () => {
     scroll_x: true, outer_border: false, vertical_borders: false, row_border_color: "#33333399",
     header_bg: "transparent", header_color: "#ffffffe6", cell_px: 12, cell_py: 7.2, cell_max_w: 384, flush_outer_padding: true,
   });
+  const prevWindow = (globalThis as any).window;
+  try {
+    (globalThis as any).window = { rem_size: () => 13 };
+    const desktop = proseStyle(t);
+    assert.equal(desktop.paragraph_gap, 10.4);
+    assert.equal(desktop.blockquote.pl, 12.8);
+    assert.equal(desktop.table.cell_py, 7.2);
+    const scaled = proseStyle(t, { appearance: { ui: { size: 16.25 } } });
+    assert.equal(scaled.paragraph_gap, 13);
+    assert.equal(scaled.table.cell_py, 9);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as any).window;
+    else (globalThis as any).window = prevWindow;
+  }
 });
 
 test("user indentation outside fences", () => {

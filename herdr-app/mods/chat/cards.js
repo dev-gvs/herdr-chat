@@ -13,7 +13,7 @@ import { upcoming } from "./limits.js";
 import { sentSecrets } from "./pastedsecrets.js";
 import { fade } from "./overlay.js";
 import { program, artwork } from "./workicons.js";
-import { font, uiSize } from "./appearance.js";
+import { font, remPx, uiSize } from "./appearance.js";
 import { clampLines, userWhitespace } from "./textstyle.js";
 import * as kit from "gpui-kit";
 import { div, image } from "gpui-kit";
@@ -219,8 +219,8 @@ function estimateUserHeight(text, maxW) {
   return lines * SPACE.lineH;
 }
 
-function userBottomFade(bg) {
-  return fade(bg, 0, 1, 1.75 * (globalThis.window?.rem_size?.() ?? 16)).absolute().left(0).right(0).bottom(0);
+function userBottomFade(bg, appearance) {
+  return fade(bg, 0, 1, 1.75 * remPx(appearance)).absolute().left(0).right(0).bottom(0);
 }
 
 function sentImages(it, c, width, above, below) {
@@ -312,7 +312,7 @@ function user(it, c, row = { groupedWithPrevious: false, groupedWithNext: false 
       .when(collapsed, (e) => e.max_h(USER_FOLD_H).overflow_hidden())
       .child(v_flex().w_full().min_w(0).gap(6).children(content)
         .when(!collapsed && Boolean(c.measureUserBody), (e) => e.on_size_change((sz, cx) => c.measureUserBody(it.id, sz.height, cx))))
-      .when(collapsed, (e) => e.child(userBottomFade(bg)))
+      .when(collapsed, (e) => e.child(userBottomFade(bg, c.appearance)))
     : null;
   const foldBtn = canFold
     ? h_flex().mt(2).justify_end()
@@ -331,7 +331,7 @@ function user(it, c, row = { groupedWithPrevious: false, groupedWithNext: false 
     .when(hasFiles, (e) => e.child(sentFiles(it, c, maxBubbleW)))
     .when(hasBubble, (e) => e.child(bubble));
   const speakerHeading = withA11y(div().id(`spk-u-${it.id}`).w(0).h(0).overflow_hidden(), { role: "heading", level: 3, label: "You" });
-  const float = groupedWithNext && c.colW >= 37 * (globalThis.window?.rem_size?.() ?? 16);
+  const float = groupedWithNext && c.colW >= 37 * remPx(c.appearance);
   const buttons = actions(it, null, c, { align: "end", text: typedText(it, raw), float });
   const layout = float
     ? h_flex().gap(8).items_center().justify_end().child(buttons).child(stack)

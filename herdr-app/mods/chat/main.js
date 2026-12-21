@@ -4710,6 +4710,7 @@ export default class HerdrChat extends View {
           .child(h_flex().id("latest").h(24).px(7).gap(6).items_center()
             .rounded(12).bg(glass(t, t.surface)).border_1().border_color(alpha(t.border, 0.6)).shadow_sm()
             .text_size(12).font_medium().text_color(t.foreground).cursor_pointer()
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .hover((x) => x.border_color(t.border)).on_click((_e, cx) => this.control("latest", cx))
             .child(icon("chevron-down", 14).text_color(t.muted)).child("Scroll to end")
             .when(Boolean(sideWaiting), x => x.child(div().text_color(t.muted).child("· Side chat waiting")))

@@ -27,6 +27,11 @@ export const codeHeight = appearance => (appearance?.code?.size ?? 14) * 1.375;
 
 export const uiSize = (c, base) => Math.round(base * (c.appearance?.ui?.size ?? 13) / 13 * 2) / 2;
 
+// T3 Code roots `rem` at 16 layout px (scaled by interface font size); Herdr's
+// `window.rem_size()` is `ui_font_size * zoom` (13 at default), which would shrink
+// rem-based layout metrics and double-scale under UI zoom.
+export const remPx = (appearance) => 16 * (appearance?.ui?.size ?? 13) / 13;
+
 export function diffTheme(t, appearance, dark) {
   return appearance?.diff === "blue-orange" ? { ...t, diffAdd: dark ? "#51a2ff" : "#155dfc", diffDelete: dark ? "#ff8904" : "#f54900" } : t;
 }

@@ -1,8 +1,9 @@
 import { alpha } from "./util.js";
+import { remPx } from "./appearance.js";
 
-export function proseStyle(t, { surface = "assistant", appearance } = {}) {
+export function proseStyle(t, { surface = "assistant", appearance = /** @type {any} */ (undefined) } = {}) {
   const size = appearance?.prose?.size ?? 14;
-  const rem = globalThis.window?.rem_size?.() ?? 16;
+  const rem = remPx(appearance);
   const ink = surface === "user" || appearance?.contrast ? t.foreground : alpha(t.foreground, .9);
   const scale = n => Math.round(n * size / 14 * 2) / 2;
   return {
