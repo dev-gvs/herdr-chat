@@ -162,7 +162,7 @@ test("a retained code card wraps by its own rows, and a press maps to the line a
   const v = new (CodeView as any)();
   const code = "alpha beta gamma\nxy";
   v.init({ owner: "vw", key: "w1:0", lang: "text", code, lines: null }, { focus_handle: () => ({ focus() {} }) });
-  v.viewW = 24 + 10 * 7.5; // ten columns
+  v.viewW = 28.8 + 10 * 7.5; // ten columns
   v.colW = 7.5;
   const body = v.body(code.split("\n").map((l: string) => [{ text: l }]), code.split("\n"), true, T) as Node;
   const content = all(body).find((n) => n._on.on_mouse_down && n._on.on_mouse_move)!;
@@ -170,9 +170,9 @@ test("a retained code card wraps by its own rows, and a press maps to the line a
   assert.equal(rowsEl._children.length, 3, "alpha beta | gamma | xy");
   assert.deepEqual(rowsEl._children.map((r) => r._texts.join("")), ["alpha ", "beta gamma", "xy"]);
   v.focus = { focus() {} };
-  content._on.on_mouse_down!({ local_position: { x: 12 + 2 * 7.5, y: 8 + 1 * 19 + 5 }, click_count: 1 }, fakeCx());
+  content._on.on_mouse_down!({ local_position: { x: 14.4 + 2 * 7.5, y: 12.8 + 1.5 * 19.25 }, click_count: 1 }, fakeCx());
   assert.deepEqual(v.sel.a, { r: 0, c: 8 });
-  content._on.on_mouse_move!({ local_position: { x: 12 + 1 * 7.5, y: 8 + 2 * 19 + 5 } }, fakeCx());
+  content._on.on_mouse_move!({ local_position: { x: 14.4 + 1 * 7.5, y: 12.8 + 2.5 * 19.25 } }, fakeCx());
   assert.equal(v.selected(code.split("\n")), "ta gamma\nx");
 });
 

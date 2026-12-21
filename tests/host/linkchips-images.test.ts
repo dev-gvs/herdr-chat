@@ -21,6 +21,11 @@ test("file and external chips use T3 borderless inline styles, bundled icons and
   assert.equal(chips[2].prefix, "herdr-file://");
   assert.equal(chips[3].icon, "data/b.png");
   assert.equal(chips[5].icon_color, t.accent);
+  const web = prose("web", "[web](https://b.com/x)", null, null, null, null,
+    { t: { ...t, info: "#50a2ff" }, appearance: { prose: { size: 18 } } });
+  const chip = web._link_chip[0][0];
+  assert.equal(chip.color, "#50a2ff");
+  assert.equal(chip.icon_size, 14);
 });
 
 function views(node: any): any[] {

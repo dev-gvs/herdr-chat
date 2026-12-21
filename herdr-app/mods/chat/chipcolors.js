@@ -39,7 +39,7 @@ const cache = new Map();
 export function chipInk(t, glyph, user) {
   const kind = glyph.slice(6);
   const accent = Object.hasOwn(accents, kind) ? kind : "mention";
-  const key = [accent, user, t.background, t.surface, t.raised, t.foreground].join("/");
+  const key = [accent, user, t.background, t.surface, t.raised, t.foreground, t.message].join("/");
   if (cache.has(key)) return cache.get(key);
   const brightness = hex => /^#[\da-f]{6}/i.test(hex) ? luminance([1,3,5].map(i => parseInt(hex.slice(i,i+2),16))) : null;
   const surfaces = [t.background, t.surface, t.raised].map(brightness).filter(x => x != null);

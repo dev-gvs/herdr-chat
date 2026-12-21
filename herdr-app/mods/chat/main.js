@@ -67,7 +67,7 @@ import { syncShine } from "./shine.js";
 import { CodeView, owners } from "./codeview.js";
 import { Viewer, readSvgSize } from "./viewer.js";
 import { blockImages, gallery, mediaSource } from "./mdimages.js";
-import { reducedMotion } from "./platform.js";
+import { PLATFORM, reducedMotion } from "./platform.js";
 import { MediaMenu, saveAttachment } from "./mediamenu.js";
 import { FileLinkMenu } from "./linkmenu.js";
 import { isExternalUrl, parseFileTarget } from "./mdlinks.js";
@@ -88,7 +88,7 @@ import { blocking, solid, topFade, fileDragOverlay } from "./overlay.js";
 import { PlanCards } from "./plancard.js";
 import { McpCards } from "./mcpcard.js";
 import { SecretCards } from "./secretcard.js";
-import { MOD, PROVIDERS, PROVIDER_NAMES, alpha, glass, alertGlass, chatGrain, baseName, count, hexId, homeRel, icon, message, monoFont, plural, providerIcon, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
+import { MOD, PROVIDERS, PROVIDER_NAMES, alpha, glass, alertGlass, chatGrain, baseName, count, hexId, homeRel, icon, message, plural, providerIcon, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
 
 const WIDTHS = { comfortable: 736, wide: 1152, full: Infinity };
 // The composer floats over the timeline (T3 Code's composer overlay): OVERLAY_TOP is the
@@ -4142,7 +4142,7 @@ export default class HerdrChat extends View {
   }
 
   pad() {
-    return this.width && this.width < 640 ? 12 : 48;
+    return this.width && this.width < 640 ? 12 : 20;
   }
 
   // The answers' left edge in the chat, layout px.
@@ -4286,7 +4286,7 @@ export default class HerdrChat extends View {
       decimal: this.store.state.calendar?.decimal,
       clock: this.appearance?.clock === "locale" ? this.store.state.calendar ?? "locale" : this.appearance?.clock,
       messageFocus: this.messageFocus, messageOrder: [], chevrons: this.chevrons, workFocus: this.workFocus, workPointer: this.workPointer, workOrder: [], workKey: (id, action, cx) => this.workKey(id, action, cx),
-      t, width: this.width, appearance: this.appearance, mono: this.appearance?.code?.family ?? monoFont(), tasks: this.tasks, expanded: this.expanded, full: this.full, cwd: this.cwd, colW: this.colW(), viewH: this.timeline.viewH || 800, now: Date.now(), clockOffset: this.clockOffset,
+      t, width: this.width, appearance: this.appearance, mono: this.appearance?.code?.family ?? PLATFORM.mono, tasks: this.tasks, expanded: this.expanded, full: this.full, cwd: this.cwd, colW: this.colW(), viewH: this.timeline.viewH || 800, now: Date.now(), clockOffset: this.clockOffset,
       workScroll: this.workScroll, onGroupScroll: () => { this.saveReadingPosition(); this.debug.mark(); },
       desktopIcons: this.desktopIcons, siteIcons: this.siteIcons, codeBg: t.background, line: alpha(t.border, 0.7), hover: this.hover, activity: this.activity(),
       codeView: (key) => this.codeViews.get(key)?.entity ?? null,
@@ -4659,7 +4659,7 @@ export default class HerdrChat extends View {
           .when(this.loadingOlder, x => x.children([75, 52, 64].map(w => div().h(10).w(w + "%").rounded(4).bg(t.hover))))
           .when(Boolean(this.historyFailure), x => x.cursor_pointer().tooltip(this.historyFailure)
             .on_click((_, cx) => { if (!this.loadingOlder) this.fetchOlder(cx); cx.notify(); }).child("Couldn't load work. Click to retry."))))
-        .when(!banner, (e) => e.child(topFade(t)))
+        .when(!banner && this.timeline.top > 0, (e) => e.child(topFade(t)))
         .children([this.find.bar(t, Math.min(360, Math.max(200, (this.width || 400) - 24)))].filter(Boolean).map((bar) => div().absolute().top(12).right(12).child(bar)))
         .children([this.minimap.view(t, { gutter: this.colLeft(), viewH: this.timeline.viewH, header: Math.max(0, this.heightPt / uiScale() - this.timeline.viewH) })].filter(Boolean))
         .children([this.selection.view(t, { left: this.colLeft(), bottom: overlayH, sideChat: !this.sideReason() })].filter(Boolean))

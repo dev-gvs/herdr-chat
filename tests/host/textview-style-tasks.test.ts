@@ -38,7 +38,7 @@ test("prose typography, table dividers and user code contrast", () => {
   assert.equal(proseStyle(t, { surface: "user" }).inline_code.bg, "#ffffff1a");
   assert.deepEqual(style.table, {
     scroll_x: true, outer_border: false, vertical_borders: false, row_border_color: "#33333399",
-    header_bg: "transparent", header_color: t.foreground, cell_px: 12, cell_py: 7.2, cell_max_w: 384, flush_outer_padding: true,
+    header_bg: "transparent", header_color: "#ffffffe6", cell_px: 12, cell_py: 7.2, cell_max_w: 384, flush_outer_padding: true,
   });
 });
 

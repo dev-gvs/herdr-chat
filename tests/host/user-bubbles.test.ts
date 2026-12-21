@@ -9,7 +9,7 @@ test("only neighboring ordinary messages share corners and a 4px gap", () => {
     .map((fields, i) => ({ kind: "user", id: String(i), ts: i, text: "hi", ...fields }));
   const rows = space(buildRows(items, { phase: "idle", cwd: "/" }));
   assert.deepEqual(rows.map((r: any) => [r.groupedWithPrevious, r.groupedWithNext, r.gap]), [
-    [false, true, 8], [true, true, 4], [true, false, 4], ...Array(6).fill([false, false, 28]),
+    [false, true, 16], [true, true, 4], [true, false, 4], ...Array(6).fill([false, false, 28]),
   ]);
   assert.deepEqual(SPACE.bubble, { x: 12, y: 12, r: 16 });
   const calls: number[] = [];

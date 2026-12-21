@@ -79,7 +79,7 @@ function rowBody(r, c) {
         .on_click((_e, cx) => c.openSource(r.source ?? r.target, cx)))
       .child(icon(glyph, 14)).child(label);
   }
-  if (r.kind === "footer") return actions(r.answer, r.footer, c, { pinned: true });
+  if (r.kind === "footer") return div().px(4).child(actions(r.answer, r.footer, c, { pinned: true }));
   if (r.kind === "activity") return activity(c);
   if (r.kind === "fold") return fold(r, c);
   if (r.kind === "working") return workingRow(r, c);
@@ -159,9 +159,9 @@ function messageCopy(it, c, text, link = false) {
 function actions(it, footer, c, { align = "start", text, float = false, pinned = false } = {}) {
   const t = c.t;
   const on = it && (pinned || c.hover === it.id || c.messageFocus?.get(it.id)?.is_focused());
-  const btn = (id, ic, tip, fn) => h_flex().id(id).h(22).w(24).items_center().justify_center().rounded(6).cursor_pointer()
-    .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(fn).child(icon(ic, 12.5));
-  const timestamp = it && tabular(div()).id(`ts-${it.id}`).px(4).text_size(uiSize(c, 12)).text_color(t.dim)
+  const btn = (id, ic, tip, fn) => h_flex().id(id).h(24).w(24).items_center().justify_center().rounded(6).cursor_pointer()
+    .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(fn).child(icon(ic, 12));
+  const timestamp = it && tabular(div()).id(`ts-${it.id}`).line_height("16px").text_size(uiSize(c, 12)).text_color(t.dim)
     .tooltip([formatChatTimestampTooltip(it.ts, c.clock ?? c.appearance?.clock),
       footer?.model && c.modelName?.(footer.model), footer?.ms && duration(footer.ms),
       footer?.output && `${count(footer.input)} in · ${count(footer.output)} out`,
@@ -328,7 +328,7 @@ function user(it, c, row = { groupedWithPrevious: false, groupedWithNext: false 
   const layout = float
     ? h_flex().gap(8).items_center().justify_end().child(buttons).child(stack)
     : v_flex().items_end().gap(4).child(stack).child(div().pr(4).child(buttons));
-  const bubbleRow = withA11y(hoverable(layout, it, c), { role: "article", label: "You" }).child(speakerHeading);
+  const bubbleRow = withA11y(hoverable(layout, it, c), { role: "article", label: "You" }).child(speakerHeading.absolute());
   const note = modelSwitchNote(it.modelSwitch, c, `ms-${it.id}`);
   return note ? v_flex().items_end().gap(4).child(bubbleRow).child(note) : bubbleRow;
 }
@@ -404,8 +404,8 @@ function assistant(it, c, footer, slot, changed, suppressEmptyResponse) {
     && !changed && !it.toolCalls?.length && !it.blocks?.length && (!it.stopReason || it.stopReason === "stop");
   const speaker = c.agentName || "Assistant";
   const speakerHeading = withA11y(div().id(`spk-a-${it.id}`).w(0).h(0).overflow_hidden(), { role: "heading", level: 3, label: speaker });
-  return withA11y(hoverable(v_flex().relative().gap(SPACE.slotGap), it, c), { role: "article", label: speaker })
-    .child(speakerHeading)
+  return withA11y(hoverable(v_flex().relative().px(4).py(2).gap(SPACE.slotGap), it, c), { role: "article", label: speaker })
+    .child(speakerHeading.absolute())
     .when(Boolean(it.autonomous), (e) => e.child(h_flex().gap(5).items_center().text_size(uiSize(c, 11)).text_color(t.dim).child(icon("rotate", 11)).child("on its own")))
     .when(Boolean(it.text?.trim()), (e) => e.child(proseBox(c).text_color(c.appearance?.contrast ? t.foreground : alpha(t.foreground, 0.9)).child(blocks(it, c))))
     .when(empty, e => e.child(div().text_size(uiSize(c, 14)).italic().text_color(t.muted).child("(empty response)")))

@@ -1,3 +1,4 @@
+import { fade } from "./overlay.js";
 import { uiSize } from "./appearance.js";
 // The composer's model picker, as T3 Code's (ModelPickerContent, ModelPickerSidebar, ModelListRow,
 // ComposerEffortColumn, ComposerPickerFooter; visual-v2.md §8): a rail of agents with Favorites on top,
@@ -22,7 +23,7 @@ const ROW_GAP = 2; // ModelListSeparator, h-0.5
 const LIST_PAD = 10; // ComboboxListVirtualized py-1 + LegendList py-1.5
 const NOTICE_H = 33;
 // Narrower than the docked pair (list and effort side by side): T3's max-sm layout, the effort column under the list.
-const STACK_BELOW = LIST_W + EFFORT_W;
+const STACK_BELOW = LIST_W + EFFORT_W + 2;
 const JUMPS = 9;
 
 export const MODEL_PICKER_CONTEXT = "HerdrChatModelPicker";
@@ -54,11 +55,10 @@ function saveFavorites(list) {
 const LEVEL_LABELS = { xhigh: "Extra high", max: "Max", off: "Off", none: "None" };
 export const levelLabel = (l) => LEVEL_LABELS[l] ?? (l ? l[0].toUpperCase() + l.slice(1) : "Default");
 
-const FADE = [0.85, 0.6, 0.35, 0.15];
 function listFade(t, edge) {
-  const steps = edge === "top" ? FADE : [...FADE].reverse();
-  return div().absolute().left(0).right(0).h(16).flex().flex_col().when(edge === "top", (e) => e.top(0)).when(edge === "bottom", (e) => e.bottom(0))
-    .children(steps.map((a) => div().h(4).w_full().bg(alpha(t.popover, a))));
+  const top = edge === "top";
+  return fade(t.popover, top ? 1 : 0, top ? 0 : 1, 16).absolute().left(0).right(0)
+    .when(top, e => e.top(0)).when(!top, e => e.bottom(0));
 }
 
 // Ctrl+1 on Linux, ⌘1 on macOS: T3's shortcut labels.
@@ -574,7 +574,7 @@ export class ModelPicker {
   view(t, actions, o = {}) {
     this.appearance = o.appearance;
     const stacked = (o.width ?? STACK_BELOW) < STACK_BELOW;
-    const width = stacked ? Math.max(120, o.width ?? LIST_W) : LIST_W + EFFORT_W;
+    const width = stacked ? Math.max(120, o.width ?? LIST_W) : STACK_BELOW;
     const room = Math.max(48, (o.height || 800) - 64);
     const compact = room < 210;
     const panel = Math.max(162, room);
@@ -582,7 +582,7 @@ export class ModelPicker {
     const effortH = compact ? panel : stacked ? Math.min(256, room - listH) : listH;
     this.budget = this.listBudget(listH);
     const rule = alpha(t.border, 0.7);
-    const muted40 = alpha(t.foreground, 0.012); // bg-muted/40: T3's muted is white at 3 % (dark)
+    const muted40 = t.secondary ? alpha(t.secondary, .4) : alpha(t.foreground, .012);
     let field = div().id("model-picker-input").key_context(MODEL_PICKER_CONTEXT);
     for (const a of [...MODEL_PICKER_ACTIONS, "herdrchat_paste"]) {
       field = field.on_action(a, (_e, cx) => {
@@ -694,7 +694,7 @@ export class ModelPicker {
       return b.child(it.id === "favorites" ? icon("star-filled", 20).text_color(t.foreground) : providerIcon(it.id, 20));
     });
     const col = v_flex().relative().w_full().p(4).gap(4).children([buttons[0], div().w_full().h(1).flex_none().bg(alpha(t.border, 0.7)), ...buttons.slice(1)]);
-    return v_flex().w(RAIL_W).h_full().flex_none().child(div().id("model-picker-rail").flex_1().min_h(0).overflow_y_scroll().bg(alpha(t.foreground, 0.009))
+    return v_flex().w(RAIL_W).h_full().flex_none().child(div().id("model-picker-rail").flex_1().min_h(0).overflow_y_scroll().bg(t.secondary ? alpha(t.secondary, .3) : alpha(t.foreground, .009))
       .child(col.when(idx >= 0, (e) => e.child(div().id("active-provider").absolute().right(4).transition("top", { duration: 200, easing: "ease-out" }).top(topOf(idx) + 8).h(20).w(3).rounded_full().bg(t.accent)))))
       .when(Boolean(this.src.manage), e => e.child(div().id("provider-settings").h(36).flex_none().flex().items_center().justify_center()
         .tooltip("Provider settings").cursor_pointer().hover(s => s.bg(t.hover)).child(icon("wrench", 16))

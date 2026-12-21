@@ -207,7 +207,7 @@ export function copyButton(id, text, c, { size = 12, label = null } = {}) {
   const t = c.t;
   const done = c.copied(id);
   return h_flex().id(`copy-${id}`).h(24).px(6).gap(5).items_center().rounded(6).cursor_pointer()
-    .text_size(uiSize(c, 11.5)).text_color(done ? t.ansi2 : t.dim).hover((s) => s.bg(t.hover).text_color(done ? t.ansi2 : t.foreground))
+    .text_size(uiSize(c, 11.5)).text_color(done ? t.accent : t.dim).hover((s) => s.bg(t.hover).text_color(done ? t.accent : t.foreground))
     .tooltip(done ? "Copied" : id.startsWith("code:") ? "Copy code" : "Copy").on_click((_e, cx) => c.copy(id, text, cx))
     .child(icon(done ? "check" : "copy", uiSize(c, size))).when(Boolean(label), (e) => e.child(done ? "Copied" : label));
 }
@@ -226,7 +226,7 @@ function previewButton(key, code, c) {
 function iconButton(id, name, tip, on, c, onClick) {
   const t = c.t;
   return h_flex().id(id).w(24).h(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
-    .text_color(on ? t.foreground : t.dim).when(on, (e) => e.bg(t.raised ?? t.hover))
+    .text_color(on ? t.foreground : t.dim).when(on, (e) => e.bg(t.secondary ?? t.hover))
     .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(onClick).child(icon(name, uiSize(c, 12)));
 }
 
@@ -291,12 +291,12 @@ export function codeCard(key, lang, code, lines, open, c, find = null, title = n
       .when(Boolean(command), (e) => e.child(runButton(key, lang, command, c)))
       .when(!open && HTML.test(lang ?? "") && Boolean(c.previewHtml), (e) => e.child(previewButton(key, code, c)))
       .child(copyButton(`code:${key}`, code, c)));
-  const cols = wrapped && c.colW ? Math.max(10, Math.floor((c.colW - 30.8) / (0.6 * (c.appearance?.code?.size ?? 12.5)))) : Infinity;
+  const cols = wrapped && c.colW ? Math.max(10, Math.floor((c.colW - 30.8) / (0.6 * (c.appearance?.code?.size ?? 14)))) : Infinity;
   const body = rendered ? div().px(12).py(8).child(rendered) : (c.codeBody ? c.codeBody(highlighted, texts, wrapped, start)
     : wrapped ? v_flex().px(14.4).py(12.8).overflow_hidden().children(wrapRows(texts, cols).map((row) =>
-        codeLine(row.c0 === 0 && row.last ? highlighted[row.r] : sliceSpans(highlighted[row.r], row.c0, row.c0 + row.len), t, t.foreground)))
-      : v_flex().px(14.4).py(12.8).overflow_hidden().children(highlighted.map((l) => codeLine(l, t, t.foreground))))
-    .font_family(c.mono).text_size(c.appearance?.code?.size ?? 12.5).line_height(`${codeHeight(c.appearance)}px`).text_color(t.foreground);
+        codeLine(row.c0 === 0 && row.last ? highlighted[row.r] : sliceSpans(highlighted[row.r], row.c0, row.c0 + row.len), t, alpha(t.foreground, .9))))
+      : v_flex().px(14.4).py(12.8).overflow_hidden().children(highlighted.map((l) => codeLine(l, t, alpha(t.foreground, .9)))))
+    .font_family(c.mono).text_size(c.appearance?.code?.size ?? 14).line_height(`${codeHeight(c.appearance)}px`).text_color(alpha(t.foreground, .9));
   const pageButton = (delta, label) => h_flex().id(`page-${key}-${delta}`).cursor_pointer().px(6)
     .hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { move(delta); cx.notify(); }).child(label);
   const foot = !rendered && n > CODE_CAP
@@ -309,7 +309,7 @@ export function codeCard(key, lang, code, lines, open, c, find = null, title = n
         .child(icon(full ? "chevron-up" : "chevron-down", 12)).child(full ? "Show less" : `Show all ${n} lines`))
     : null;
   const card = v_flex().w_full().rounded(8).overflow_hidden().border_1().border_color(alpha(t.border, dark ? 0 : .7))
-    .bg(dark ? alpha(t.input ?? t.raised ?? t.background, .32) : t.raised ?? c.codeBg);
+    .bg(t.fence ?? (dark ? alpha(t.input ?? t.raised ?? t.background, .32) : t.raised ?? c.codeBg));
   return card
     .when(!c.hideCodeHeader, e => e.child(head)).child(body).children(foot ? [foot] : []);
 }
@@ -344,8 +344,8 @@ function mermaid(key, b, c, marks) {
       .when(c.svgHover === key, (e) => e.child(div().absolute().top(8).right(8).w(26).h(26).flex().items_center().justify_center()
         .rounded(6).bg(alpha(t.popover, 0.92)).border_1().border_color(t.input).text_size(14).text_color(t.foreground).child("⤢")));
   } else {
-    body = v_flex().id(`ascii-${key}`).px(12).py(8).overflow_hidden().font_family(c.mono).text_size(c.appearance?.code?.size ?? 12.5).line_height(`${codeHeight(c.appearance)}px`)
-      .children(b.ascii.map((l) => codeLine(l, t, t.foreground)));
+    body = v_flex().id(`ascii-${key}`).px(12).py(8).overflow_hidden().font_family(c.mono).text_size(c.appearance?.code?.size ?? 14).line_height(`${codeHeight(c.appearance)}px`)
+      .children(b.ascii.map((l) => codeLine(l, t, alpha(t.foreground, .9))));
   }
   return v_flex().w_full().min_w(0).gap(4).child(head).child(body);
 
@@ -389,7 +389,7 @@ export function diffView(key, lines, c, { cap = 600, mode = "unified", wrap = fa
     const wrapped = wrapRows([text], Math.max(16, colCap));
     if (wrapped.length <= 1) return codeLine(spans, t, t.foreground);
     return v_flex().min_w(0).children(wrapped.map((row) =>
-      codeLine(row.c0 === 0 && row.last ? spans : sliceSpans(spans, row.c0, row.c0 + row.len), t, t.foreground)));
+      codeLine(row.c0 === 0 && row.last ? spans : sliceSpans(spans, row.c0, row.c0 + row.len), t, alpha(t.foreground, .9))));
   };
 
   if (mode === "split") {

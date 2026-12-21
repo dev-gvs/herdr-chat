@@ -143,7 +143,7 @@ function table(key, n, it, c, defs, marks) {
   const justify = (a, e) => (a === "center" ? e.justify_center() : a === "right" ? e.justify_end() : e);
   const row = (cells, r, head) => h_flex().w_full().items_stretch().border_b_1().border_color(alpha(t.border, 0.6))
     .children(cells.map((parts, k) => justify(n.align[k], h_flex().flex_1().min_w(0).max_w(384).items_start().pl(k ? 12 : 0).pr(k + 1 < cells.length ? 12 : 0).py(head ? 8.8 : 7.2)
-      .when(head, (e) => e.font_semibold().text_color(t.foreground)))
+      .when(head, (e) => e.font_semibold()))
       .child(cellView(`${key}-c${r}-${k}`, parts, it, c, defs, marks))));
   const id = "table-" + c.owner + "-" + key;
   const min = n.head.length * 96;
@@ -186,10 +186,10 @@ function nodes(key, list, it, c, marks, defs) {
     if (n.t === "table") return table(k, n, it, c, defs, marks);
     if (n.t !== "list") return null;
     const digits = n.items.reduce((max, { marker }) => Math.max(max, /^\d+/.exec(marker)?.[0].length ?? 0), 0);
-    const gutter = Math.max(20, (digits + 1) * (c.appearance?.prose?.size ?? 14) * 0.6);
+    const gutter = Math.max(20, (digits + 1) * (c.appearance?.prose?.size ?? 14) * .57 + 8);
     return v_flex().gap(4).min_w(0).children(n.items.map((item, j) => {
       const w = gutter;
-      const marker = div().flex_none().w(w).pr(6).text_color(t.muted).child(item.checked === undefined ? item.marker
+      const marker = div().flex_none().w(w).pr(4).text_right().child(item.checked === undefined ? item.marker
         : div().mt(3).w(13).h(13).rounded(3).border_1().border_color(item.checked ? t.accent : t.border).flex().items_center().justify_center()
           .when(item.checked, (e) => e.bg(t.accent).child(icon("check", 10).text_color(t.background))));
       const [first, ...rest] = item.nodes;

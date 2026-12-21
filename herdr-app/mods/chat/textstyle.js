@@ -2,15 +2,16 @@ import { alpha } from "./util.js";
 
 export function proseStyle(t, { surface = "assistant", appearance } = {}) {
   const size = appearance?.prose?.size ?? 14;
+  const ink = surface === "user" || appearance?.contrast ? t.foreground : alpha(t.foreground, .9);
   const scale = n => Math.round(n * size / 14 * 2) / 2;
   return {
     paragraph_gap: 10.4,
     headings: {
-      1: { size: scale(20), weight: 600 },
-      2: { size: scale(18), weight: 600 },
-      3: { size: scale(16), weight: 600 },
-      4: { size: scale(14), weight: 600 },
-      5: { size: scale(14), weight: 600 },
+      1: { size: scale(20), weight: 600, color: t.foreground },
+      2: { size: scale(18), weight: 600, color: t.foreground },
+      3: { size: scale(16), weight: 600, color: t.foreground },
+      4: { size: scale(14), weight: 600, color: t.foreground },
+      5: { size: scale(14), weight: 600, color: t.foreground },
       6: { size: scale(14), weight: 600, color: t.muted },
     },
     inline_code: {
@@ -19,11 +20,11 @@ export function proseStyle(t, { surface = "assistant", appearance } = {}) {
     },
     blockquote: { border_width: 2, border_color: alpha(t.foreground, 0.35), pl: 12.8, color: "inherit" },
     border: alpha(t.muted, 0.35),
-    list_marker: { color: t.muted },
-    link: t.accent, link_underline: "hover",
+    list_marker: { color: ink },
+    link: t.info ?? t.accent, link_underline: "hover",
     table: {
       scroll_x: true, outer_border: false, vertical_borders: false,
-      row_border_color: alpha(t.border, 0.6), header_bg: "transparent", header_color: t.foreground,
+      row_border_color: alpha(t.border, 0.6), header_bg: "transparent", header_color: ink,
       cell_px: 12, cell_py: 7.2, cell_max_w: 384, flush_outer_padding: true,
     },
   };

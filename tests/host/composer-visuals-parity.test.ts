@@ -49,11 +49,11 @@ test("column presets center the content within responsive gutters", () => {
   chat.contentWidth = "wide";
   assert.equal(chat.colW(), 1152);
   chat.contentWidth = "full";
-  assert.equal(chat.colW(), 1404);
+  assert.equal(chat.colW(), 1460);
   chat.widthPt = 639;
   assert.equal(chat.colW(), 615);
   chat.widthPt = 640;
-  assert.equal(chat.colLeft(), 48);
+  assert.equal(chat.colLeft(), 20);
 });
 
 test("scrubbing maps thumb travel to scroll range and sticks only at the end", () => {

@@ -23,7 +23,7 @@ export function font(el, style, fallback) {
   return style?.family ? el.font_family(style.family) : el;
 }
 
-export const codeHeight = appearance => Math.round((appearance?.code?.size ?? 12.5) * 1.52);
+export const codeHeight = appearance => (appearance?.code?.size ?? 14) * 1.375;
 
 export const uiSize = (c, base) => Math.round(base * (c.appearance?.ui?.size ?? 13) / 13 * 2) / 2;
 

@@ -1,4 +1,5 @@
 export function messageSurface(t) {
+  if (t.message) return t.message;
   if (![t.raised, t.foreground].every((color) => /^#[\da-f]{6}([\da-f]{2})?$/i.test(color))) return t.raised;
   return "#" + [1, 3, 5].map((i) => {
     const channel = (color) => parseInt(color.slice(i, i + 2), 16);

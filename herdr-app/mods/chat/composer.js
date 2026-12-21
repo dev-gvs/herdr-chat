@@ -677,22 +677,22 @@ export class Composer {
       if (e.key === this.held?.digit) this.held = null;
       if (CARET_KEYS.has(e.key)) cx.notify();
     }).on_mouse_up("left", (_e, cx) => cx.notify());
-    const hint = suggestion && h_flex().absolute().left(16).right(16).top(14).gap(6).items_center().text_color(t.dim)
+    const hint = suggestion && h_flex().absolute().left(16).right(16).top(16).gap(6).items_center().text_color(t.dim)
       .child(font(div().min_w(0).truncate().child(suggestion), c.appearance?.composer, 14))
       .child(div().id("accept-suggestion").flex_none().px(4).rounded(4).border_1().border_color(t.border).text_size(11)
         .cursor_pointer().on_click((_e, cx) => accept(cx)).child("Tab"));
-    if (!suggestion && !this.value) wrap = wrap.relative().child(font(div().absolute().left(16).right(16).top(14).truncate()
+    if (!suggestion && !this.value) wrap = wrap.relative().child(font(div().absolute().left(16).right(16).top(16).truncate()
       .text_color(t.dim).child(c.placeholder || this.placeholder), c.appearance?.composer, 14));
     const onlyCode = block && block.start <= 6 && !this.value.slice(block.caret).trim().replace(/^[~`]+$/, "");
     if (onlyCode) wrap = wrap.mx(10).w_auto().border_b_1().border_color(t.border).rounded_b(8).bg(t.background);
-    const style = onlyCode ? { family: c.mono, size: c.appearance?.code?.size ?? 12.5 } : c.appearance?.composer;
-    wrap = wrap.child(font(Textarea.new(this.ta).w_full().max_h(208).px(onlyCode ? 8 : 16).pt(onlyCode ? 4 : 14).pb(4), style, 14).text_color(t.foreground).bg(alpha(t.background, 0))
+    const style = onlyCode ? { family: c.mono, size: c.appearance?.code?.size ?? 14 } : c.appearance?.composer;
+    wrap = wrap.child(font(Textarea.new(this.ta).w_full().max_h(208).px(onlyCode ? 8 : 16).pt(onlyCode ? 4 : 16).pb(4), style, 14).text_color(t.foreground).bg(alpha(t.background, 0))
       .token((tok, _cx) => mdTokenEl(tok, t, c.mono, c.appearance) ?? skillPillEl(tok, t, c) ?? modelPillEl(tok, t, c) ?? c.trackChip(tok.token.id, quoteChip(tok, t)))
       .on_token_click((e, cx) => { if (this.tokenClick(e)) cx.notify(); else c.tokenClick?.(e, cx); }));
     if (hint) wrap = wrap.relative().child(hint);
     if (edit) wrap = div().mx(10).mb(6).rounded_b(8).bg(t.background)
       .child(Textarea.new(edit.field).w_full().px(10).py(8).max_h(208).font_family(c.mono)
-        .text_color(t.foreground).text_size(c.appearance?.code?.size ?? 12.5).bg(alpha(t.background, 0)));
+        .text_color(t.foreground).text_size(c.appearance?.code?.size ?? 14).bg(alpha(t.background, 0)));
     const working = c.working;
     const typed = Boolean(this.value.trim() || this.chips.length || this.pastedSecrets.count);
     const shell = Boolean(c.shell);
@@ -715,7 +715,7 @@ export class Composer {
       .on_hover((over, cx) => { if (!over) this.sendPressed = false; if (over !== this.sendHover) { this.sendHover = over; cx.notify(); } })
       .transition("width", { duration: 150, easing: "ease-out" }).transition("height", { duration: 150, easing: "ease-out" }).items_center().justify_center()
       .bg(enabled ? shell ? t.ansi2 : t.accent : alpha(t.foreground, 0.12))
-      .text_color(enabled ? t.background : t.muted).tooltip(label)
+      .text_color(enabled ? t.accent_foreground ?? "#ffffff" : t.muted).tooltip(label)
       .transition("opacity", { duration: 150, easing: "ease-out" })
       .when(!enabled, e => e.cursor_default())
       .when(enabled, e => e.cursor_pointer().shadow_xs().hover(s => s.bg(alpha(shell ? t.ansi2 : t.accent, .9))).active(s => s.border_1().border_color(alpha("#000000", .24)))

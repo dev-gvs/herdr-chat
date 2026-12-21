@@ -73,10 +73,10 @@ export function footerControls(v, t, { width }) {
   const open = v.picker?.kind === "model";
   const scale = (v.appearance?.ui?.size ?? 13) / 13;
   let trigger = h_flex().id("chip-model").h(28 * scale).px(tiny ? 6 : 8).gap(6).items_center().flex_none().rounded(8).cursor_pointer()
-    .text_size(14 * scale).font_medium().text_color(open ? t.foreground : alpha(t.foreground, 0.8))
+    .when(open, e => e.bg(alpha(t.hover, .6))).text_size(14 * scale).font_medium().text_color(open ? t.foreground : alpha(t.foreground, 0.8))
     .hover((x) => x.bg(t.hover).text_color(t.foreground))
     .on_click((_e, cx) => v.control("chip:model", cx))
-    .when(!undecided, (e) => e.child(model?.icon ? modelIcon(model.icon, provider, small ? 18 : 16) : providerIcon(provider, small ? 18 : 16)))
+    .when(!undecided, (e) => e.child(model?.icon ? modelIcon(model.icon, provider, 16) : providerIcon(provider, 16)))
     // The effort sits a word space after the name (T3's -ms-0.5 on the trigger's 6 px gap).
     .when(!tiny || undecided, (e) => e.child(h_flex().flex_none().gap(4).items_center()
       .child(div().flex_none().max_w(tier === "sm" ? 72 : tier === "md" ? 120 : 224).truncate().child(shownName))

@@ -1,16 +1,16 @@
 export const SPACE = {
-  first: 8, // above the timeline's first row
+  first: 16, // above the timeline's first row
   grouped: 4,
   turn: 28, // above a user message (from an answer, a notice, a footer, anything)
   reply: 16, // a user message → what follows it
   block: 10.4, // an answer's paragraphs, lists, code, tables, diagrams
   headingAbove: 20, // above a heading that isn't first
-  headingBelow: 8,
+  headingBelow: 10.4,
   work: 8, // tool rows, work groups and notices ↔ the prose around them
   card: 6, // between the cards of a group
-  slot: 20, // the row under a turn's answer: hover actions and the run's footer
-  slotGap: 4, // the answer → that row
-  lineH: 22, // prose line height at 14 px
+  slot: 24, // the row under a turn's answer: hover actions and the run's footer
+  slotGap: 6, // the answer → that row
+  lineH: 22.75, // prose line height at 14 px
   bubble: { x: 12, y: 12, r: 16 }, // the user's bubble
 };
 

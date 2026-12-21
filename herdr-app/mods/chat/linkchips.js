@@ -39,7 +39,7 @@ export function applyLinkChips(el, src, opts) {
     if (seen.has(base)) continue;
     seen.add(base);
     const path = homeRel(opts.favicons?.[host.toLowerCase()], appHome());
-    const style = { color: t.accent, gap: size * .2, icon_size: size, px: 0, radius: 0, underline_hover: true, ...(path ? { icon: path } : { icon: icon("globe"), icon_color: t.accent }) };
+    const style = { color: t.info ?? t.accent, gap: size * .2, icon_size: 14, px: 0, radius: 0, underline_hover: true, ...(path ? { icon: path } : { icon: icon("globe"), icon_color: t.info ?? t.accent }) };
     el.link_chip({ prefix: base + "/", ...style });
     el.link_chip({ url: base, ...style });
   }

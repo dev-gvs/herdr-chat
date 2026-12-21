@@ -17,6 +17,7 @@ const FIELD_KEYS = ["ctrl-a", "ctrl-c", "ctrl-x", "ctrl-v", "ctrl-z", "ctrl-y", 
 const fieldKeys = new Set(mac ? [] : FIELD_KEYS);
 
 export const PLATFORM = {
+  mono: mac ? "Menlo" : ["windows", "win32"].includes(os.platform()) ? "Consolas" : "Liberation Mono",
   mac,
   /** Windows: no sh, /bin/pwd or kill for exec. The runtime's name for it: "windows" as its "macos", or Node's "win32". */
   win: ["windows", "win32"].includes(os.platform()),
