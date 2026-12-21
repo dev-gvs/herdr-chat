@@ -20,7 +20,7 @@ export function proseStyle(t, { surface = "assistant", appearance } = {}) {
     blockquote: { border_width: 2, border_color: alpha(t.foreground, 0.35), pl: 12.8, color: "inherit" },
     border: alpha(t.muted, 0.35),
     list_marker: { color: t.muted },
-    link_underline: "hover",
+    link: t.accent, link_underline: "hover",
     table: {
       scroll_x: true, outer_border: false, vertical_borders: false,
       row_border_color: alpha(t.border, 0.6), header_bg: "transparent", header_color: t.foreground,

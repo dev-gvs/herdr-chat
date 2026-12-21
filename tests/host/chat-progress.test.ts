@@ -210,3 +210,12 @@ test("minimap preview separates badge alt text and preserves task states", async
   assert.equal(previewText("[![Build](a)](b)![](empty)![Ready](c)\n- [X] reviewed\n- [ ] pending"),
     "Build Ready [x] reviewed [ ] pending");
 });
+
+test("legacy Codex terminal disappearances stay out of the transcript", () => {
+  const items = ["Ended", "Failed", "Stopped"].map(status => ({
+    id: status, kind: "notice", ts: 1, source: "host", taskResult: { status },
+  }));
+  const ids = (provider: string) => buildRows(items, { provider, phase: "idle" }).map((row: any) => row.id);
+  assert.deepEqual(ids("codex"), ["Failed", "Stopped"]);
+  assert.deepEqual(ids("claude"), ["Ended", "Failed", "Stopped"]);
+});

@@ -271,6 +271,8 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
       continue;
     }
     if (it.parent) continue;
+    if (it.taskResult?.status === "Ended" && !it.taskResult.members &&
+        (state.provider === "codex" || commands.has(it.taskResult.item))) continue;
     if (it.runStart) {
       flush();
       endRun(true, false);

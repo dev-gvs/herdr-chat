@@ -58,3 +58,22 @@ test("codex: !command is thread/shellCommand: a shell card, a run the person sta
     await h.stop();
   }
 });
+
+test("polling drops vanished terminals without inventing an exit result", async () => {
+  const { CodexBackground } = await import("../../host/providers/codex/background.ts");
+  const events: any[] = [];
+  let data = ["unknown", "failed", "done"].map(id => ({ processId: id, itemId: id }));
+  const bg = new CodexBackground({
+    thread: () => "t", busy: () => true, request: async () => ({ data }),
+    emit: e => events.push(e), log() {},
+  });
+  await bg.refresh();
+  bg.completed({ id: "unknown", source: "unifiedExecStartup", status: "completed" });
+  bg.completed({ id: "failed", status: "failed", exitCode: 3 });
+  bg.completed({ id: "done", status: "completed", exitCode: 0 });
+  data = [];
+  await bg.refresh();
+  assert.deepEqual(events.filter(e => e.type === "task_finished").map(e => [e.task, e.status]),
+    [["failed", "Failed"], ["done", "Finished"]]);
+  assert.deepEqual(events.at(-1), { type: "background", tasks: [] });
+});

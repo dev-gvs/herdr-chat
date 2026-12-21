@@ -85,8 +85,11 @@ export class CodexBackground {
     if (task.callId) this.outcomes.delete(task.callId);
     this.seen.delete(task.id);
     const stopped = this.stopped.delete(task.id);
+    // Foreground commands also appear in a poll. Disappearance alone
+    // doesn't establish an outcome or even that the command ran in background.
+    if (!result && !stopped) return;
     this.h.emit({ type: "task_finished", task: task.id, callId: task.callId, label: task.command || "Background command",
-      status: stopped || result?.status === "interrupted" ? "Stopped" : result?.status === "failed" || result?.exitCode ? "Failed" : result ? "Finished" : "Ended",
+      status: stopped || result?.status === "interrupted" ? "Stopped" : result?.status === "failed" || result?.exitCode ? "Failed" : "Finished",
       ...(typeof result?.exitCode === "number" ? { exitCode: result.exitCode } : {}) });
   }
 
