@@ -45,6 +45,7 @@ export function rememberTimelinePosition(key, pos) {
     offsetWithinRow: Number.isFinite(pos.offsetWithinRow) ? Math.max(0, Math.round(pos.offsetWithinRow)) : 0,
     scrollOffset: Number.isFinite(pos.scrollOffset) ? Math.max(0, Math.round(pos.scrollOffset)) : 0,
     atEnd: Boolean(pos.atEnd),
+    ...(pos.spaceFor ? { spaceFor: pos.spaceFor, pinned: Boolean(pos.pinned) } : {}),
     expanded: Array.isArray(pos.expanded) ? pos.expanded.slice(0, 200) : [],
     groups: Array.isArray(pos.groups) ? pos.groups.slice(0, 200) : [],
     groupScrolls: Array.isArray(pos.groupScrolls) ? pos.groupScrolls.slice(0, 100) : [],

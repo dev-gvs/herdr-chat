@@ -4,26 +4,27 @@ export function proseStyle(t, { surface = "assistant", appearance } = {}) {
   const size = appearance?.prose?.size ?? 14;
   const scale = n => Math.round(n * size / 14 * 2) / 2;
   return {
+    paragraph_gap: 10.4,
     headings: {
       1: { size: scale(20), weight: 600 },
       2: { size: scale(18), weight: 600 },
       3: { size: scale(16), weight: 600 },
       4: { size: scale(14), weight: 600 },
-      5: { size: scale(14), weight: 500 },
-      6: { size: scale(14), weight: 500, color: t.muted },
+      5: { size: scale(14), weight: 600 },
+      6: { size: scale(14), weight: 600, color: t.muted },
     },
     inline_code: {
-      font_size: Math.round(size * 0.85), radius: 4, px: scale(4), py: scale(1),
+      font_size: size * 0.85, radius: 4, px: size * 0.85 * 0.35, py: size * 0.85 * 0.1, border: "#00000000",
       bg: alpha(t.foreground, 0.10), color: t.foreground,
     },
-    blockquote: { border_width: 2, border_color: alpha(t.foreground, 0.35), pl: 13, color: "inherit" },
+    blockquote: { border_width: 2, border_color: alpha(t.foreground, 0.35), pl: 12.8, color: "inherit" },
     border: alpha(t.muted, 0.35),
     list_marker: { color: t.muted },
     link_underline: "hover",
     table: {
       scroll_x: true, outer_border: false, vertical_borders: false,
       row_border_color: alpha(t.border, 0.6), header_bg: "transparent", header_color: t.foreground,
-      cell_px: 10, cell_py: 7, cell_max_w: 384, flush_outer_padding: true,
+      cell_px: 12, cell_py: 7.2, cell_max_w: 384, flush_outer_padding: true,
     },
   };
 }

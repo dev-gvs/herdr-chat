@@ -141,8 +141,8 @@ function cellView(key, parts, it, c, defs, marks) {
 function table(key, n, it, c, defs, marks) {
   const t = c.t;
   const justify = (a, e) => (a === "center" ? e.justify_center() : a === "right" ? e.justify_end() : e);
-  const row = (cells, r, head) => h_flex().w_full().items_stretch().when(r > 0, (e) => e.border_t_1().border_color(alpha(t.border, 0.6)))
-    .children(cells.map((parts, k) => justify(n.align[k], h_flex().flex_1().min_w(0).max_w(384).items_start().pl(k ? 10 : 0).pr(k + 1 < cells.length ? 10 : 0).py(7)
+  const row = (cells, r, head) => h_flex().w_full().items_stretch().border_b_1().border_color(alpha(t.border, 0.6))
+    .children(cells.map((parts, k) => justify(n.align[k], h_flex().flex_1().min_w(0).max_w(384).items_start().pl(k ? 12 : 0).pr(k + 1 < cells.length ? 12 : 0).py(head ? 8.8 : 7.2)
       .when(head, (e) => e.font_semibold().text_color(t.foreground)))
       .child(cellView(`${key}-c${r}-${k}`, parts, it, c, defs, marks))));
   const id = "table-" + c.owner + "-" + key;
@@ -175,17 +175,20 @@ function table(key, n, it, c, defs, marks) {
 
 function nodes(key, list, it, c, marks, defs) {
   const t = c.t;
-  return v_flex().min_w(0).gap(8).children(list.map((n, i) => {
+  return v_flex().min_w(0).gap(10.4).children(list.map((n, i) => {
     const k = `${key}-${i}`;
     if (n.t === "md") return markdown(`md-${k}`, n.text + defs, null, { appearance: c.appearance, streaming: c.streaming, marks, tasks: c.tasks, chunk: k, favicons: c.favicons, owner: c.owner, t: c.t, onLink: c.openLink, onLinkMenu: c.openLinkMenu });
     if (n.t === "images") return imagesRow(k, n, it, c);
     if (n.t === "inline") return inlineRun(k, n.parts, it, c, defs, null, marks);
     if (n.t === "quote") return h_flex().items_stretch().min_w(0)
-      .child(div().flex_none().w(2).rounded(1).bg(t.border))
-      .child(div().flex_1().min_w(0).pl(12).text_color(t.muted).child(nodes(k, n.nodes, it, c, marks, defs)));
+      .child(div().flex_none().w(2).bg(alpha(t.foreground, 0.35)))
+      .child(div().flex_1().min_w(0).pl(12.8).child(nodes(k, n.nodes, it, c, marks, defs)));
     if (n.t === "table") return table(k, n, it, c, defs, marks);
-    if (n.t === "list") return v_flex().gap(4).min_w(0).children(n.items.map((item, j) => {
-      const w = item.marker === "•" && item.checked === undefined ? 16 : 22;
+    if (n.t !== "list") return null;
+    const digits = n.items.reduce((max, { marker }) => Math.max(max, /^\d+/.exec(marker)?.[0].length ?? 0), 0);
+    const gutter = Math.max(20, (digits + 1) * (c.appearance?.prose?.size ?? 14) * 0.6);
+    return v_flex().gap(4).min_w(0).children(n.items.map((item, j) => {
+      const w = gutter;
       const marker = div().flex_none().w(w).pr(6).text_color(t.muted).child(item.checked === undefined ? item.marker
         : div().mt(3).w(13).h(13).rounded(3).border_1().border_color(item.checked ? t.accent : t.border).flex().items_center().justify_center()
           .when(item.checked, (e) => e.bg(t.accent).child(icon("check", 10).text_color(t.background))));
@@ -197,7 +200,6 @@ function nodes(key, list, it, c, marks, defs) {
       return h_flex().items_start().min_w(0).child(marker)
         .child(div().flex_1().min_w(0).child(nodes(`${k}-${j}`, item.nodes, it, c, marks, defs)));
     }));
-    return null;
   }).filter(Boolean));
 }
 

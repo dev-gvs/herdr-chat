@@ -1,0 +1,17 @@
+{
+  "description": "Markdown layout, list and table spacing and a dotfile fence",
+  "prompts": [
+    {
+      "match": "Check the release notes",
+      "steps": [
+        {
+          "assistant": {
+            "text": "## Release notes\n\nUse `npm run build` before publishing. See **Changes** for details.\n\n> Keep your local changes.\n\n9. Review the patch\n10. Run the tests\n\n| File | Status |\n| --- | --- |\n| index.ts | Ready |\n| README.md | Updated |\n\n```text .gitignore\ndist/\n```",
+            "chunk": 1000,
+            "every": 1
+          }
+        }
+      ]
+    }
+  ]
+}

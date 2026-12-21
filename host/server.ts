@@ -228,7 +228,7 @@ export class ChatServer implements Sink {
         // A chat opened or reloaded tries its failed images again, as a page reload does in T3 Code.
         if (client.kind === "mod") this.chat.retryMedia();
         this.clients.add(client);
-        client.send({ t: "welcome", v: PROTOCOL_VERSION, chat: this.chat.opts.chat, host: { pid: process.pid, ...hostBuild(), startedAt: Math.round(performance.timeOrigin) } });
+        client.send({ t: "welcome", serverTime: Date.now(), v: PROTOCOL_VERSION, chat: this.chat.opts.chat, host: { pid: process.pid, ...hostBuild(), startedAt: Math.round(performance.timeOrigin) } });
         this.sendSnapshot(client);
         return;
       }

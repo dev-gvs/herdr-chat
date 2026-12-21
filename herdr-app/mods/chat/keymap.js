@@ -44,7 +44,7 @@ function install(cx) {
   cx.bind_keys(modelPickerBindings());
   cx.bind_keys(Object.entries({ up: "up", down: "down", enter: "restore", "ctrl-backspace": "delete" })
     .map(([keystroke, action]) => ({ keystroke, action: `herdrchat_stash_${action}`, context: "HerdrChatStash" })));
-  cx.bind_keys(Object.entries({ enter: "toggle", space: "toggle", escape: "leave", up: "prev", down: "next", tab: "next", "shift-tab": "prev" })
+  cx.bind_keys(Object.entries({ enter: "toggle", space: "toggle", escape: "leave", up: "prev", down: "next", home: "first", end: "last", tab: "next", "shift-tab": "prev" })
     .map(([keystroke, action]) => ({ keystroke, action: `herdrchat_work_${action}`, context: "HerdrChatWork" })));
   cx.bind_keys(["HerdrChatBackground", "HerdrChatRewind"].map((context) => ({ keystroke: "escape", action: "herdrchat_modal_close", context })));
   cx.bind_keys(Object.entries({ enter: "accept", tab: "next", "shift-tab": "prev", left: "prev", right: "next" })

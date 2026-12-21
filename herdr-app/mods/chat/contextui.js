@@ -165,6 +165,21 @@ export class ChipPopover {
     this.close(cx);
   }
 
+  trackChip(token, trigger) {
+    const open = this.open;
+    if (!trigger || !open || open.source || open.token !== token || !trigger.on_window_mouse_move) return trigger;
+    // The editor needs its own focus scope outside the textarea. A wrapped chip
+    // can change lines even if the composer's overall height stays the same.
+    return trigger.id("anchor-" + token).on_window_mouse_move(({ bounds }, cx) => {
+      if (!bounds || this.open !== open) return;
+      const prev = open.bounds;
+      if (prev && ["x", "y", "width", "height"].every(k => Math.abs(prev[k] - bounds[k]) < .5)) return;
+      open.bounds = bounds;
+      open.anchor = null;
+      cx.notify();
+    });
+  }
+
   view(t, root, timeline, overlay = 0) {
     const o = this.open;
     if (!o) return null;

@@ -61,7 +61,7 @@ export function cardLive(card, children) {
   return kids.filter((k) => k.kind === "tool").slice(-1);
 }
 
-const isWorkRow = (r) => r.kind === "group" || (r.kind === "item" && WORK.has(r.item.kind) && r.item.detail?.type !== "agent" && !r.item.shell);
+const isWorkRow = (r) => r.kind === "group" || r.commandDone || (r.kind === "item" && WORK.has(r.item.kind) && r.item.detail?.type !== "agent" && !r.item.shell);
 
 // Indexes of the messages written on the way to a later one. A run the agent
 // starts on its own opens with a host notice and no user message, so the answer
@@ -194,13 +194,16 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
   const rows = [];
   rows.children = childrenOf(items);
   if (state.forkSource) rows.push({ id: "fork-source", kind: "fork", source: state.forkSource });
+  const commands = new Set(items.filter(it => it.kind === "tool" && it.detail?.type === "bash").map(it => it.id));
+  const commandDone = it => it.taskResult?.status === "Finished" && !it.taskResult.exitCode &&
+    (commands.has(it.taskResult.item) || it.taskResult.exitCode === 0);
   let group = null;
   let turn = null;
   const turns = [];
   const notified = new Set();
   const flush = () => {
     if (!group) return;
-    if (group.length === 1) rows.push({ id: group[0].id, kind: "item", item: group[0] });
+    if (group.length === 1) rows.push({ id: group[0].id, kind: "item", item: group[0], ...(commandDone(group[0]) ? { commandDone: true } : {}) });
     else rows.push({ id: `g-${group[0].id}`, kind: "group", items: group });
     group = null;
   };
@@ -267,6 +270,13 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
       rows.push({ id: it.id, kind: "session" });
       continue;
     }
+    if (it.parent) continue;
+    if (it.runStart) {
+      flush();
+      endRun(true, false);
+      turn = null;
+      run = { assistants: [], from: rows.length, user: it.id, start: it.ts, end: it.ts };
+    }
     if (it.kind === "user") {
       flush();
       if (it.steer && run) {
@@ -281,7 +291,10 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
       }
       run = { continued: it.steer, assistants: [], from: rows.length, stopped: it.stopped, user: it.id, durationMs: it.durationMs, start: it.ts, end: it.ts + (it.durationMs ?? 0) };
     }
-    if (it.parent) continue;
+    if (run && commandDone(it)) {
+      if (visibility === "showAll") (group ??= []).push(it);
+      continue;
+    }
     if (run && it.kind === "tool" && !it.shell) (run.tools ??= []).push(it);
     if (run && !it.shell && typeof it.ts === "number" && (WORK.has(it.kind) || it.kind === "assistant")) {
       const end = it.completedAt ?? it.ts + (WORK.has(it.kind) ? it.durationMs ?? 0 : 0);
@@ -347,11 +360,12 @@ export function buildRows(items, state, isOpen = (_id) => false, visibility = "s
   // As t3code: "Working for Ns" under the active turn's message, the live tail at the end.
   if (working) {
     let u = -1;
-    for (let i = rows.length - 1; i >= 0; i--) if (rows[i].kind === "item" && rows[i].item.kind === "user") { u = i; break; }
+    for (let i = rows.length - 1; i >= 0; i--) if (rows[i].kind === "item" && (rows[i].item.kind === "user" || rows[i].item.runStart)) { u = i; break; }
     const compacting = state.phase === "compacting";
     const start = compacting ? items.findLast(it => it.source === "compaction" && !it.compaction)?.ts : rows[u]?.item.ts;
     const active = new Set((state.background ?? []).map(task => task.item));
-    const agents = items.filter(it => it.detail?.type === "agent" && (active.has(it.id) || state.foreground?.[it.toolCallId] || ["pending", "running"].includes(it.status)));
+    const agents = items.filter(it => it.detail?.type === "agent" && !it.taskOutcome &&
+      (active.has(it.id) || state.foreground?.[it.toolCallId] || ["pending", "running"].includes(it.status)));
     rows.splice(u + 1, 0, { id: "working", kind: "working", since: start ?? null, compacting, agents });
   }
   if (state.pendingHandoff && isAgentSwitch(state.pendingHandoff)) {
@@ -391,7 +405,7 @@ function footerOf(list) {
 }
 
 const VERB = {
-  bash: ["Ran", "command"], read: ["read", "file"], edit: ["edited", "file"], write: ["wrote", "file"],
+  completion: ["finished", "background command"], bash: ["Ran", "command"], read: ["read", "file"], edit: ["edited", "file"], write: ["wrote", "file"],
   search: ["searched", "time"], web: ["made", "web lookup"], agent: ["ran", "agent"], generic: ["called", "tool"],
 };
 
@@ -423,7 +437,7 @@ export function groupSummary(items) {
       if (it.streaming) running = true;
       continue;
     }
-    const type = it.detail?.type ?? "generic";
+    const type = it.taskResult ? "completion" : it.detail?.type ?? "generic";
     const k = VERB[type] ? type : "generic";
     if (paths[k] && it.detail?.path) paths[k].add(it.detail.path);
     n[k] = (n[k] ?? 0) + 1;

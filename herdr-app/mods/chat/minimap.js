@@ -48,11 +48,19 @@ export function hitStrip(gutter) {
 
 export const railHeight = (n, viewH) => Math.min(Math.max(1, (n - 1) * SPACING), Math.max(64, viewH - RAIL_ROOM));
 
+export function previewText(text) {
+  const badges = text.replace(/\[!\[([^\]]*)\]\([^)]*\)\]\([^)]*\)/g, "![$1](badge)")
+    .replace(/(?:!\[[^\]]*\]\([^)]*\))+/g, group =>
+      [...group.matchAll(/!\[([^\]]*)\]/g)].map(m => m[1]).filter(Boolean).join(" "));
+  return plainLine(badges.replace(/^\s*\[\^[^\]]+\]:.*$/gm, "").replace(/\[\^[^\]]+\]/g, "")
+    .replace(/^\s*(?:[-*+]|\d+[.)])\s+\[X\]/gm, "[x]"));
+}
+
 function userLine(text) {
   const env = unwrapHc(text);
-  if (env.from) return plainLine(env.text);
+  if (env.from) return previewText(env.text);
   const sent = parseSent(text);
-  return plainLine(sent.parts.map(partText).join(" "));
+  return previewText(sent.parts.map(partText).join(" "));
 }
 
 function answerLines(text) {
@@ -238,6 +246,17 @@ export class Minimap {
         this.v.focusInput();
       })
       .children(strips);
+    if (this.pressed && typeof rail.on_window_mouse_move === "function") {
+      rail = rail.on_window_mouse_move((e, cx) => {
+        if (!this.pressed) return;
+        if (e.pressed_button !== "left") return this.release(cx);
+        const i = this.pointerAt(e);
+        if (i == null || i === this.active) return;
+        this.active = i;
+        this.v.timeline.reveal(this.list[i].id, 0, TARGET);
+        cx.notify();
+      });
+    }
     if (this.focus) {
       rail = rail.track_focus(this.focus).tab_stop(true);
       for (const action of new Set(Object.values(ACTIONS))) rail = rail.on_action(`herdrchat_minimap_${action}`, (_e, cx) => this.key(action, cx));
@@ -258,7 +277,9 @@ export class Minimap {
     const card = turn ? (() => {
       const y = NAV + 6 + topPct(active, n) * height;
       const user = userLine(turn.item.text ?? "") || "User message";
-      const answer = turn.answer ? clampLines(TextView.markdown(`map-${turn.id}`, turn.answer), 3, () => answerLines(turn.answer)) : null;
+      const summary = previewText(turn.answer ?? "");
+      const escaped = summary.replace(/[\\`*_\[\]<>#~|]/g, "\\$&");
+      const answer = summary ? clampLines(TextView.markdown(`map-${turn.id}`, escaped), 3, () => answerLines(summary)) : null;
       return div().absolute().left(HIT_LEFT).top(clamp(y - 100, NAV + 6 - top - header, Math.max(NAV + 6 - top - header, viewH - header - top + NAV + 6 - 200))).h(Math.min(200, viewH)).overflow_hidden().w(Math.min(CARD_W, Math.max(96, (this.v.width || 400) - hit.left - HIT_LEFT - 12))).flex().flex_col().justify_center()
         .child(v_flex().p(12).rounded(12).border_1().border_color(glassBorder(t)).bg(glass(t, t.popover, true)).shadow_lg()
           .child(div().text_size(uiSize(this.v, 14)).line_height("20px").font_medium().text_color(t.foreground).truncate().child(user))

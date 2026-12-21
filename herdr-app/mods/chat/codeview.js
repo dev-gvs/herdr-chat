@@ -21,7 +21,7 @@ import { sliceSpans, wrapRows } from "./codeactions.js";
 export const owners = new Map(); // owner id → the chat view (main.js)
 
 const COPY = "herdrchat_code_copy", CLEAR = "herdrchat_code_clear";
-const PAD_X = 12, PAD_Y = 8;
+const PAD_X = 14.4, PAD_Y = 12.8;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const before = (a, b) => a.r < b.r || (a.r === b.r && a.c <= b.c);
 const WORD = /[\p{L}\p{N}_$]/u;
@@ -167,7 +167,7 @@ export class CodeView extends View {
     if (p.markdown != null) {
       const chat = () => owners.get(p.owner);
       return markdown(p.id, p.markdown, p.item ? (view, s) => chat()?.selection.changed(p.item, view, s) : undefined, {
-        owner: p.owner, appearance: p.appearance, t: theme(), tasks: chat()?.tasks, chunk: p.key, favicons: p.favicons,
+        owner: p.owner, appearance: p.appearance, t: theme(), desktopIcons: chat()?.desktopIcons, tasks: chat()?.tasks, chunk: p.key, favicons: p.favicons,
         onLink: (url, cx) => chat()?.openLink(url, cx),
         onLinkMenu: (url, pos, cx) => chat()?.openLinkMenu(url, pos, cx),
       });

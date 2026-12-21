@@ -687,7 +687,7 @@ export class Composer {
     if (onlyCode) wrap = wrap.mx(10).w_auto().border_b_1().border_color(t.border).rounded_b(8).bg(t.background);
     const style = onlyCode ? { family: c.mono, size: c.appearance?.code?.size ?? 12.5 } : c.appearance?.composer;
     wrap = wrap.child(font(Textarea.new(this.ta).w_full().max_h(208).px(onlyCode ? 8 : 16).pt(onlyCode ? 4 : 14).pb(4), style, 14).text_color(t.foreground).bg(alpha(t.background, 0))
-      .token((tok, _cx) => mdTokenEl(tok, t, c.mono, c.appearance) ?? skillPillEl(tok, t, c) ?? modelPillEl(tok, t, c) ?? quoteChip(tok, t))
+      .token((tok, _cx) => mdTokenEl(tok, t, c.mono, c.appearance) ?? skillPillEl(tok, t, c) ?? modelPillEl(tok, t, c) ?? c.trackChip(tok.token.id, quoteChip(tok, t)))
       .on_token_click((e, cx) => { if (this.tokenClick(e)) cx.notify(); else c.tokenClick?.(e, cx); }));
     if (hint) wrap = wrap.relative().child(hint);
     if (edit) wrap = div().mx(10).mb(6).rounded_b(8).bg(t.background)

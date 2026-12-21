@@ -164,6 +164,7 @@ export default class HerdrChat extends View {
     this.questionFocus = cx.focus_handle();
     this.messageFocus = new Map();
     this.workFocus = new Map();
+    this.workPointer = {};
     this.chevrons = new Map();
     this.queueFocus = new Map();
     this.desktopIcons = new Map();
@@ -1087,6 +1088,8 @@ export default class HerdrChat extends View {
 
   onRecord(rec, cx) {
     if (rec.t === "welcome") {
+      const skew = rec.serverTime - Date.now();
+      this.clockOffset = Number.isFinite(skew) && Math.abs(skew) > 1000 ? skew : 0;
       cx.spawn(async (cx) => {
         const note = await this.updater.onWelcome(rec, this.healing?.oldPid);
         if (note) this.flash(note, cx);
@@ -1108,7 +1111,10 @@ export default class HerdrChat extends View {
           this.expanded = new Set(saved.expanded ?? []);
           this.groups = new Map(saved.groups ?? []);
           this.workScroll.restore(saved.groupScrolls ?? []);
-          this.timeline.restorePosition(saved);
+          const latest = this.store.items.findLast(it => !it.parent && (it.kind === "user" || it.runStart));
+          const stale = saved.pinned && (latest?.id !== saved.spaceFor ||
+            this.store.items.slice(this.store.index.get(saved.spaceFor) + 1).some(it => !it.parent && (it.kind === "tool" || it.kind === "thinking")));
+          this.timeline.restorePosition(stale ? null : saved);
         } else {
           this.workScroll.restore([]);
           this.timeline.toBottom();
@@ -1131,6 +1137,7 @@ export default class HerdrChat extends View {
           if ((b.type === "code" || b.type === "mermaid") && prev?.blocks?.[i]?.type !== b.type) fresh.push(it.id + ":" + i);
         });
       }
+      const inserted = (rec.upsert ?? []).filter(it => !it.parent && !this.store.index.has(it.id));
       if (!this.store.patch(rec)) {
         this.log(`seq gap at ${rec.seq} (had ${this.store.seq}): resync`);
         this.conn.resync();
@@ -1146,17 +1153,19 @@ export default class HerdrChat extends View {
           for (const key of fresh) this.blockFades.delete(key);
         });
       }
-      if (this.pendingAnchor && rec.upsert?.length) {
-        const sent = rec.upsert.find((it) => it.kind === "user" && !it.parent);
-        if (sent) {
-          this.pendingAnchor = false;
-          this.timeline.anchorTurn(sent.id);
+      if (!this.store.held) {
+        for (const it of inserted) {
+          if (it.kind === "user" || it.runStart) {
+            const follow = this.timeline.sticky || this.timeline.turnAnchor;
+            if (it.kind === "user" && !it.steer && (this.pendingAnchor || (follow && it.source === "queued"))) {
+              this.timeline.anchorTurn(it.id);
+            } else if (follow && this.timeline.turnAnchor) this.timeline.toBottom();
+            if (it.kind === "user") this.pendingAnchor = false;
+          } else if (this.timeline.turnAnchor && this.store.working() && !it.shell &&
+              (it.kind === "thinking" || it.kind === "tool")) {
+            this.timeline.toBottom();
+          }
         }
-      }
-      const pinned = this.timeline.turnAnchor;
-      if (pinned && this.store.working() && rec.upsert?.some(it => !it.parent && (it.kind === "thinking" || it.kind === "tool")
-          && this.store.index.get(it.id) > this.store.index.get(pinned.id))) {
-        this.timeline.toBottom();
       }
       if (rec.state) this.afterState(cx);
       if (rec.upsert?.some((it) => it.kind === "secret_request") || rec.remove?.length) this.secretCards.sync(this.store.items, cx);
@@ -1447,12 +1456,7 @@ export default class HerdrChat extends View {
     const sent = this.quotes.wrap(text, this.composer);
     this.quotes.clear();
     this.composer.clear();
-    if (!this.store.working() && mode !== "followUp") {
-      this.pendingAnchor = true;
-    } else {
-      this.pendingAnchor = false;
-      this.timeline.toBottom();
-    }
+    this.pendingAnchor = !this.store.working();
     // As T3 Code: sending while an approval waits declines it, and the message redirects the agent.
     const decline = redirect;
     // A failed send's draft goes back to the composer (a rejection after the host answered `pending`
@@ -1464,6 +1468,7 @@ export default class HerdrChat extends View {
         await this.req("send", { text: sent, ...(freshSession ? { freshSession } : {}), ...(compactFirst ? { compactFirst } : {}), ...(images.length ? { images } : {}), mode, ...(decline ? { decline: true } : {}) }, cx, { timeout: sendTimeout });
         if (freshSession) this.freshSession = false;
       } catch (e) {
+        this.pendingAnchor = false;
         const changed = Boolean(this.composer.value.trim() || this.composer.chips.length);
         if (e instanceof NotTaken) this.failedDelivery = {
           id: "failed-" + Date.now(), ts: Date.now(), steer: steering, text: draft.text || draft.images.map(i => baseName(i.path)).join(", "),
@@ -4036,7 +4041,7 @@ export default class HerdrChat extends View {
       widgetsOpen: this.prefs.widgetsOpen, themeSent: Boolean(this.themeSent), themeOk: this.themeOk ?? null,
       enlarged: this.enlarged ?? null, svgHover: this.svgHover ?? null, svgSizes: Object.fromEntries(this.svgSizes),
       heightsSeen: this.timeline.heightsSeen?.dump() ?? null, thumbsSeen: this.thumbsSeen?.dump() ?? null,
-      blocks: this.store.items.filter((it) => it.kind === "assistant" && it.blocks?.length).map((it) => ({ id: it.id, types: it.blocks.map((b) => b.type + (b.open ? "*" : "")) })),
+      blocks: this.store.items.filter((it) => it.kind === "assistant" && it.blocks?.length).map((it) => ({ id: it.id, types: it.blocks.map((b) => b.type + (b.open ? "*" : "")), titles: it.blocks.map(b => b.title).filter(Boolean) })),
       renderError: this.renderError ?? null,
       limits: s.limits ?? null, limitStop: s.limitStop ?? null, limitBanner: recoveryWords(this), limitsOpen: Boolean(this.limitsOpen), limitsLoading: Boolean(this.limitsLoading), limitsError: this.limitsError ?? null,
       planCards: this.planCards.dump(), mcpCards: this.mcpCards.dump(), secretCards: this.secretCards.dump(),
@@ -4202,7 +4207,7 @@ export default class HerdrChat extends View {
     if (this.modalOpen()) return;
     if (action === "toggle") return this.toggle(id, cx);
     const offset = action === "prev" ? -1 : 1;
-    const next = this.workOrder[this.workOrder.indexOf(id) + offset];
+    const next = action === "first" ? this.workOrder[0] : action === "last" ? this.workOrder.at(-1) : this.workOrder[this.workOrder.indexOf(id) + offset];
     if (action === "leave" || !next) this.focusInput();
     else this.workFocus.get(next)?.focus();
     this.debug.mark();
@@ -4215,6 +4220,7 @@ export default class HerdrChat extends View {
       approvals,
       owner: this.uid,
       tokenClick: (e, cx) => this.chipPopover.tokenClick(e, cx),
+      trackChip: (id, trigger) => this.chipPopover.trackChip(id, trigger),
       blockFades: this.blockFades, tableScrolls: this.tableScrolls,
       shineViews: this.shineViews, shineLabels: new Map(),
       noteJump: this.noteJump,
@@ -4252,6 +4258,7 @@ export default class HerdrChat extends View {
         cx.notify();
       }),
       background: this.store.state.background ?? [],
+      limitStop: this.store.state.limitStop,
       recoverAccount: this.sub ? null : cx => this.pickerSource().manage(cx),
       canRetry: this.store.state.capabilities?.shell && !this.store.working(),
       retryCommand: (command, cx) => {
@@ -4278,8 +4285,8 @@ export default class HerdrChat extends View {
       queueFocus: this.queueFocus, queueOrder: [],
       decimal: this.store.state.calendar?.decimal,
       clock: this.appearance?.clock === "locale" ? this.store.state.calendar ?? "locale" : this.appearance?.clock,
-      messageFocus: this.messageFocus, messageOrder: [], chevrons: this.chevrons, workFocus: this.workFocus, workOrder: [], workKey: (id, action, cx) => this.workKey(id, action, cx),
-      t, width: this.width, appearance: this.appearance, mono: this.appearance?.code?.family ?? monoFont(), tasks: this.tasks, expanded: this.expanded, full: this.full, cwd: this.cwd, colW: this.colW(), viewH: this.timeline.viewH || 800, now: Date.now(),
+      messageFocus: this.messageFocus, messageOrder: [], chevrons: this.chevrons, workFocus: this.workFocus, workPointer: this.workPointer, workOrder: [], workKey: (id, action, cx) => this.workKey(id, action, cx),
+      t, width: this.width, appearance: this.appearance, mono: this.appearance?.code?.family ?? monoFont(), tasks: this.tasks, expanded: this.expanded, full: this.full, cwd: this.cwd, colW: this.colW(), viewH: this.timeline.viewH || 800, now: Date.now(), clockOffset: this.clockOffset,
       workScroll: this.workScroll, onGroupScroll: () => { this.saveReadingPosition(); this.debug.mark(); },
       desktopIcons: this.desktopIcons, siteIcons: this.siteIcons, codeBg: t.background, line: alpha(t.border, 0.7), hover: this.hover, activity: this.activity(),
       codeView: (key) => this.codeViews.get(key)?.entity ?? null,

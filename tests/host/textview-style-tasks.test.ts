@@ -31,14 +31,14 @@ const t = { foreground: "#ffffff", muted: "#aaaaaa", border: "#333333" };
 test("prose typography, table dividers and user code contrast", () => {
   const style = proseStyle(t);
   assert.deepEqual(Object.values(style.headings).map(h => [h.size, h.weight]),
-    [[20,600], [18,600], [16,600], [14,600], [14,500], [14,500]]);
+    [[20,600], [18,600], [16,600], [14,600], [14,600], [14,600]]);
   assert.equal(style.headings[6].color, t.muted);
-  assert.deepEqual(style.blockquote, { border_width: 2, border_color: "#ffffff59", pl: 13, color: "inherit" });
-  assert.deepEqual(style.inline_code, { font_size: 12, radius: 4, px: 4, py: 1, bg: "#ffffff1a", color: t.foreground });
+  assert.deepEqual(style.blockquote, { border_width: 2, border_color: "#ffffff59", pl: 12.8, color: "inherit" });
+  assert.deepEqual(style.inline_code, { font_size: 11.9, radius: 4, px: 11.9 * .35, py: 11.9 * .1, border: "#00000000", bg: "#ffffff1a", color: t.foreground });
   assert.equal(proseStyle(t, { surface: "user" }).inline_code.bg, "#ffffff1a");
   assert.deepEqual(style.table, {
     scroll_x: true, outer_border: false, vertical_borders: false, row_border_color: "#33333399",
-    header_bg: "transparent", header_color: t.foreground, cell_px: 10, cell_py: 7, cell_max_w: 384, flush_outer_padding: true,
+    header_bg: "transparent", header_color: t.foreground, cell_px: 12, cell_py: 7.2, cell_max_w: 384, flush_outer_padding: true,
   });
 });
 

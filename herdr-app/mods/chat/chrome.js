@@ -318,7 +318,7 @@ export function queueChips(v, s, t, c) {
       }
       return v_flex().id(key).flex_none().max_w(v.colW()).items_end().gap(4)
         .on_hover((on, cx) => { if (on || v.queueHover === key) { v.queueHover = on ? key : null; cx.notify(); } })
-        .child(bubble).child(controls.child(div().tooltip("Queued " + (i + 1) + " of " + rows.length + " · Not sent").child(label)));
+        .child(bubble).child(controls.child(div().id(key + "-status").tooltip(steer ? "Waiting for the agent to read this. It reads steers between steps, after a running command finishes." : "Queued " + (i + 1) + " of " + rows.length + " · Not sent").child(label)));
     }))
     .when(rows.length > 3, e => e.child(div().id("queue-expand").pr(4).text_size(12).text_color(t.muted)
       .cursor_pointer().on_click((_e, cx) => { v.queueOpen = !v.queueOpen; cx.notify(); })

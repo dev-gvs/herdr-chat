@@ -83,7 +83,7 @@ export type ToolItem = Nested & {
   /** A `!command` the person ran (protocol v3.8). */
   shell?: true;
 };
-export type NoticeItem = Nested & { id: string; kind: "notice"; ts: number; delivery?: { text: string; steer: boolean }; taskResult?: { members?: import("./providers/types.ts").WorkflowMember[]; item?: string; status: string; exitCode?: number }; compaction?: { outcome: string; before?: number; after?: number; error?: string }; level: "info" | "warning" | "error"; source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan" | "session"; text: string; spans?: Span[] };
+export type NoticeItem = Nested & { id: string; kind: "notice"; ts: number; runStart?: true; delivery?: { text: string; steer: boolean }; taskResult?: { members?: import("./providers/types.ts").WorkflowMember[]; item?: string; status: string; exitCode?: number }; compaction?: { outcome: string; before?: number; after?: number; error?: string }; level: "info" | "warning" | "error"; source: "notify" | "retry" | "compaction" | "extension_error" | "host" | "queue" | "plan" | "session"; text: string; spans?: Span[] };
 export type CustomItem = Nested & { id: string; kind: "custom"; ts: number; customType: string; text: string };
 export type PlanStep = { text: string; status: "pending" | "in_progress" | "completed" };
 /** A list of steps: the agent's plan (chat state, shown above the composer), or a subagent's card. */

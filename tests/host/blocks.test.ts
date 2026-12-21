@@ -213,3 +213,12 @@ test("open fences reuse completed highlights and replace the partial line", asyn
   assert.ok(next[1]!.some(s => s.fg));
   assert.deepEqual(first[1], [{ text: "con" }]);
 });
+
+test("fence labels prefer named files to bare dotfiles", () => {
+  for (const [meta, title] of [["text .gitignore", ".gitignore"], ["csharp .NET app.cs", "app.cs"],
+    ["text .env.local", ".env.local"], ["js ../путь/код.js", "../путь/код.js"], ["text .123", undefined]]) {
+    const [block] = splitBlocks("```" + meta + "\nexample\n```", false);
+    assert.ok(block?.type === "code");
+    assert.equal(block.title, title);
+  }
+});

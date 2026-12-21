@@ -162,6 +162,7 @@ export class Timeline {
   anchorTurn(id) {
     this.motion = null;
     if (!id) return;
+    this.anchor = null;
     this.turnAnchor = { id };
     // Manual navigation stops positioning but still needs the same scroll range.
     this.spaceFor = id;
@@ -178,16 +179,18 @@ export class Timeline {
       offsetWithinRow: off !== undefined ? Math.max(0, this.top - off) : 0,
       scrollOffset: this.top,
       atEnd: this.atEnd,
+      ...(this.spaceFor ? { spaceFor: this.spaceFor, pinned: Boolean(this.turnAnchor) } : {}),
     };
   }
 
   // Restore a previously remembered reading position.
   restorePosition(pos) {
     this.motion = null;
+    if (pos?.pinned && pos.spaceFor) return this.anchorTurn(pos.spaceFor);
     if (!pos || pos.atEnd) return this.toBottom();
     this.sticky = false;
     this.turnAnchor = null;
-    this.spaceFor = null;
+    this.spaceFor = pos.spaceFor ?? null;
     this.extraPad = 0;
     if (pos.rowId) {
       this.want = { id: pos.rowId, frac: 0, at: -(pos.offsetWithinRow ?? 0), frames: 0, fallbackTop: pos.scrollOffset ?? 0 };

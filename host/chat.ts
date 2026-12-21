@@ -1184,7 +1184,9 @@ export class Chat {
     } else {
       this.timeline.autonomous = true;
       this.autonomousCause = null;
-      this.autonomousNotice = this.timeline.addNotice("info", "host", `${this.agent} started a run on its own.`).id;
+      const start = this.timeline.addNotice("info", "host", `${this.agent} started a run on its own.`);
+      start.runStart = true;
+      this.autonomousNotice = start.id;
       // Already under way: a boundary, so its edits aren't counted as the person's.
       if (this.state.checkpoints.available) void this.checkpoints.capture("run");
     }

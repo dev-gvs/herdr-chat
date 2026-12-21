@@ -4,9 +4,10 @@
 // The host splits and highlights (protocol.md v2 `Block`, `syn:` spans);
 // without blocks a message is one markdown block, as in v1.
 
+import { fileColor, fenceGlyph } from "./fileicons.js";
 import { codeHeight, uiSize } from "./appearance.js";
 import { div, image } from "gpui-kit";
-import { appHome } from "herdr";
+import { appHome, settings } from "herdr";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { alpha, codeLine, homeRel, icon, plural, spinner } from "./util.js";
 import { proseStyle, taskSource, taskToggle } from "./textstyle.js";
@@ -17,7 +18,7 @@ import { readExtra, extraView, nestedBlocks } from "./mdextras.js";
 import { treeView } from "./mdtree.js";
 import { splitTables } from "./mdtable.js";
 import { tableWithMenu } from "./tablemenu.js";
-import { codePage, fenceIcon, maskMarkdownFrontmatter, isWrapped, runInTerminal, runnableCommand, sliceSpans, toggleWrap, wrapRows } from "./codeactions.js";
+import { codePage, maskMarkdownFrontmatter, isWrapped, runInTerminal, runnableCommand, sliceSpans, toggleWrap, wrapRows } from "./codeactions.js";
 import { owners } from "./codeview.js";
 import { linkifyMarkdownFiles } from "./mdlinks.js";
 import { applyIgnoreWhitespace, applyIntraLine, buildSplitRows } from "./diffmath.js";
@@ -276,9 +277,11 @@ export function codeCard(key, lang, code, lines, open, c, find = null, title = n
   // A closing fence consumes the final newline in splitBlocks.
   const command = runnableCommand(lang, code + "\n", open || streaming);
   const label = title || lang || "text";
-  const head = h_flex().h(30).pl(12).pr(6).gap(8).items_center().text_color(t.dim)
-    .child(icon(fenceIcon(lang, title), uiSize(c, 14)))
-    .child(div().id(`lang-${key}`).flex_1().min_w(0).truncate().text_size(uiSize(c, 11.5)).tooltip(label).child(label))
+  const dark = settings()?.dark !== false;
+  const glyph = fenceGlyph(lang, title);
+  const head = h_flex().h(30).pt(6).pl(12).pr(6).gap(6).items_center().text_color(alpha(t.foreground, .72))
+    .when(!!glyph, el => el.child(icon(glyph, uiSize(c, 14)).text_color(fileColor(glyph, dark) ?? t.muted)))
+    .child(div().id(`lang-${key}`).flex_1().min_w(0).truncate().font_family(c.mono).text_size(uiSize(c, 11)).tooltip(label).child(label))
     .when(Boolean(open), (e) => e.child(spinner(11, t.dim)))
     .child(h_flex().flex_none().gap(2).items_center()
       .when(!open && !streaming && /^(md|markdown)$/i.test(lang), e => e.child(iconButton(`md-preview-${key}`,
@@ -288,11 +291,11 @@ export function codeCard(key, lang, code, lines, open, c, find = null, title = n
       .when(Boolean(command), (e) => e.child(runButton(key, lang, command, c)))
       .when(!open && HTML.test(lang ?? "") && Boolean(c.previewHtml), (e) => e.child(previewButton(key, code, c)))
       .child(copyButton(`code:${key}`, code, c)));
-  const cols = wrapped && c.colW ? Math.max(10, Math.floor((c.colW - 26) / (0.6 * (c.appearance?.code?.size ?? 12.5)))) : Infinity;
+  const cols = wrapped && c.colW ? Math.max(10, Math.floor((c.colW - 30.8) / (0.6 * (c.appearance?.code?.size ?? 12.5)))) : Infinity;
   const body = rendered ? div().px(12).py(8).child(rendered) : (c.codeBody ? c.codeBody(highlighted, texts, wrapped, start)
-    : wrapped ? v_flex().px(12).py(8).overflow_hidden().children(wrapRows(texts, cols).map((row) =>
+    : wrapped ? v_flex().px(14.4).py(12.8).overflow_hidden().children(wrapRows(texts, cols).map((row) =>
         codeLine(row.c0 === 0 && row.last ? highlighted[row.r] : sliceSpans(highlighted[row.r], row.c0, row.c0 + row.len), t, t.foreground)))
-      : v_flex().px(12).py(8).overflow_hidden().children(highlighted.map((l) => codeLine(l, t, t.foreground))))
+      : v_flex().px(14.4).py(12.8).overflow_hidden().children(highlighted.map((l) => codeLine(l, t, t.foreground))))
     .font_family(c.mono).text_size(c.appearance?.code?.size ?? 12.5).line_height(`${codeHeight(c.appearance)}px`).text_color(t.foreground);
   const pageButton = (delta, label) => h_flex().id(`page-${key}-${delta}`).cursor_pointer().px(6)
     .hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { move(delta); cx.notify(); }).child(label);
@@ -305,7 +308,8 @@ export function codeCard(key, lang, code, lines, open, c, find = null, title = n
         .on_click((_e, cx) => { reset(); c.toggle(`code:${key}`, cx); })
         .child(icon(full ? "chevron-up" : "chevron-down", 12)).child(full ? "Show less" : `Show all ${n} lines`))
     : null;
-  const card = v_flex().w_full().rounded(8).overflow_hidden().border_1().border_color(t.border).bg(c.codeBg);
+  const card = v_flex().w_full().rounded(8).overflow_hidden().border_1().border_color(alpha(t.border, dark ? 0 : .7))
+    .bg(dark ? alpha(t.input ?? t.raised ?? t.background, .32) : t.raised ?? c.codeBg);
   return card
     .when(!c.hideCodeHeader, e => e.child(head)).child(body).children(foot ? [foot] : []);
 }
@@ -331,7 +335,7 @@ function mermaid(key, b, c, marks) {
   if (src) body = codeCard(`${key}:src`, "mermaid", b.source ?? "", null, false, { ...c, hideCodeHeader: true }, find);
   else if (rel) {
     // Fit the column: the SVG's own aspect ratio once known (else a guess).
-    const w = Math.min(c.colW - 26, size?.w ?? 600);
+    const w = Math.min(c.colW - 30.8, size?.w ?? 600);
     const h = size ? Math.round((w * size.h) / size.w) : 260;
     // On hover a ⤢ at the top right says a click opens the zoomable viewer (the click is the body's).
     body = div().id(`svg-${key}`).relative().p(12).flex().justify_center().cursor_pointer().on_click((_e, cx) => c.enlarge(b.svg, size, cx))

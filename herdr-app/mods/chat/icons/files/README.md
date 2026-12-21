@@ -1,0 +1,1 @@
+File icons and filename associations from @pierre/trees 1.0.0 (Apache 2.0) and T3 Code 3d6064f98 (MIT), including Lucide (ISC), Simple Icons (CC0) and Pierre VS Code icons. Converted sprite symbols to standalone SVGs with GPUI tinting. See the accompanying licenses and notices.

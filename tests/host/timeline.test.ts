@@ -239,3 +239,28 @@ test("one wheel step moves a short new turn only by its delta, even as the reply
   assert.equal(tl.sticky, true);
   assert.equal(tl.top, tl.contentTotal - tl.viewH);
 });
+
+test("resuming a short turn preserves reading space without re-pinning a reader", async () => {
+  const { readTimelinePosition, rememberTimelinePosition } = await import("../../herdr-app/mods/chat/scrollmem.js");
+  const rows = [{ id: "previous", kind: "assistant" }, { id: "sent", kind: "user" }];
+  function make() {
+    const tl = new Timeline("resume", () => 1);
+    tl.viewPt = 800;
+    tl.heights.set("previous", 1200);
+    tl.heights.set("sent", 80);
+    return tl;
+  }
+  for (const scroll of [0, 50]) {
+    const tl = make();
+    tl.anchorTurn("sent");
+    tl.view(rows, () => ({}), { pad: 150 });
+    tl.scrollBy(scroll);
+    rememberTimelinePosition("short", tl.snapshotPosition());
+    const resumed = make();
+    resumed.restorePosition(readTimelinePosition("short"));
+    resumed.view(rows, () => ({}), { pad: 150 });
+    assert.equal(resumed.top, tl.top);
+    assert.equal(resumed.extraPad, tl.extraPad);
+    assert.equal(Boolean(resumed.turnAnchor), !scroll);
+  }
+});

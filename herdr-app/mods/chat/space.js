@@ -1,15 +1,11 @@
-// The timeline's spacing, on one scale (4, 6, 8, 12, 16, 20, 28): the gaps
-// between rows (turns, prose, work) and inside an answer (blocks, headings).
-// cards.js and rich.js read these; nothing else spells them out.
-
 export const SPACE = {
   first: 8, // above the timeline's first row
   grouped: 4,
   turn: 28, // above a user message (from an answer, a notice, a footer, anything)
   reply: 16, // a user message → what follows it
-  block: 12, // an answer's paragraphs, lists, code, tables, diagrams
+  block: 10.4, // an answer's paragraphs, lists, code, tables, diagrams
   headingAbove: 20, // above a heading that isn't first
-  headingBelow: 6,
+  headingBelow: 8,
   work: 8, // tool rows, work groups and notices ↔ the prose around them
   card: 6, // between the cards of a group
   slot: 20, // the row under a turn's answer: hover actions and the run's footer

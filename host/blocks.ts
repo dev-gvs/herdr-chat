@@ -42,15 +42,16 @@ function dedent(line: string, n: number): string {
 }
 
 function fenceInfo(info: string) {
-  const filename = /^(?:[\w@][\w@./-]*\.[a-z0-9]+|Dockerfile|Makefile|Gemfile|Procfile)$/i;
+  const filename = /^(?:(?:\/|(?:\.{1,2}\/)*)[\p{L}\p{N}_@][\p{L}\p{M}\p{N}_@./-]*\.[a-z0-9]+|Dockerfile|Makefile|Gemfile|Procfile)$/iu;
+  const dotfile = /^(?:\/|(?:\.{1,2}\/)*)\.[\p{L}][\p{L}\p{M}\p{N}_.-]*$/u;
   const tokens = info.trim().split(/\s+/);
   const first = tokens[0]!;
-  const lang = filename.test(first) || /^(?:title|file(?:name)?)=/i.test(first) ? null : langOf(info);
+  const lang = filename.test(first) || dotfile.test(first) || /^(?:title|file(?:name)?)=/i.test(first) ? null : langOf(info);
   for (const m of info.matchAll(/(?:^|\s)(?:title|file(?:name)?)=(?:"([^"]*)"|'([^']*)'|([^\s"']\S*))/gi)) {
     const title = (m[1] ?? m[2] ?? m[3])?.trim();
     if (title) return { lang, title };
   }
-  const title = tokens.find(token => filename.test(token));
+  const title = tokens.find(token => filename.test(token)) ?? tokens.find(token => dotfile.test(token));
   return title ? { lang, title } : { lang };
 }
 

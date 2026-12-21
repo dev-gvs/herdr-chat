@@ -170,3 +170,43 @@ test("live work follows the bottom unless the reader left the new turn", async (
     if (scrolled) assert.equal(timeline.top, 570);
   }
 });
+
+test("queued turns respect the reader and dismiss only for new top-level work", async () => {
+  const { Store } = await import("../../herdr-app/mods/chat/store.js");
+  for (const following of [true, false]) {
+    const timeline = new Timeline("chat", () => 1);
+    timeline.sticky = following;
+    const store = new Store();
+    store.state.phase = "working";
+    const chat = Object.assign(Object.create(Chat.prototype), {
+      timeline, store, syncIcons() {}, sessionKey() {}, providerName() {},
+      activity() {}, announcer: { observe() {} },
+    });
+    const patch = (...upsert: object[]) => chat.onRecord({ t: "patch", upsert }, {});
+    patch({ id: "q", kind: "user", source: "queued" });
+    patch({ id: "q", kind: "user", source: "queued" }, { id: "nested", parent: "prev", kind: "tool" });
+    assert.equal(timeline.turnAnchor?.id, following ? "q" : undefined);
+    patch({ id: "step", kind: "thinking" });
+    assert.equal(timeline.turnAnchor, null);
+    assert.equal(timeline.sticky, following);
+  }
+});
+
+test("a wake begins a new work segment and finished commands fold without hiding failures", () => {
+  const rows = buildRows([
+    { id: "u", kind: "user", ts: 1 }, { id: "a", kind: "assistant", text: "first", ts: 10 },
+    { id: "n", kind: "notice", source: "host", runStart: true, ts: 1000 },
+    { id: "b", kind: "tool", detail: { type: "bash" }, ts: 1100 },
+    { id: "ok", kind: "notice", ts: 1200, taskResult: { item: "b", status: "Finished" } },
+    { id: "err", kind: "notice", ts: 1300, taskResult: { status: "Failed", exitCode: 1 } },
+  ], { phase: "working" });
+  assert.deepEqual(rows.map((r: any) => r.id), ["u", "a", "n", "working", "g-b", "err", "activity"]);
+  assert.equal(rows[3].since, 1000);
+  assert.deepEqual(rows[4].items.map((i: any) => i.id), ["b", "ok"]);
+});
+
+test("minimap preview separates badge alt text and preserves task states", async () => {
+  const { previewText } = await import("../../herdr-app/mods/chat/minimap.js");
+  assert.equal(previewText("[![Build](a)](b)![](empty)![Ready](c)\n- [X] reviewed\n- [ ] pending"),
+    "Build Ready [x] reviewed [ ] pending");
+});

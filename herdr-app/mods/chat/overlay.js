@@ -44,8 +44,8 @@ export function fileDragOverlay(t) {
   frame = typeof frame.inset === "function" ? frame.inset(8) : frame.top(8).bottom(8).left(8).right(8);
   frame = typeof frame.border_2 === "function" ? frame.border_2() : frame.border_1();
   if (typeof frame.border_dashed === "function") frame = frame.border_dashed();
-  return frame.rounded(16).border_color(alpha(t.accent, 0.6)).bg(alpha(t.accent, 0.04))
+  return frame.rounded(16).border_color(alpha(t.accent, 0.6)).bg(alpha(t.accent, 0.035))
     .flex().items_center().justify_center()
-    .child(h_flex().items_center().gap(8).px(14).py(8).rounded_full().bg(t.popover).border_1().border_color(t.border)
-      .child(icon("paperclip", 15).text_color(t.accent)).child("Drop files to attach"));
+    .child(h_flex().items_center().gap(8).px(16).py(10).rounded_full().bg(alpha(t.background, 0.95)).border_1().border_color(alpha(t.accent, 0.25)).shadow_lg().text_size(14).font_medium().text_color(t.foreground)
+      .child(icon("paperclip", 16).text_color(t.accent)).child("Drop files to attach"));
 }
