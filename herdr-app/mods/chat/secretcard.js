@@ -280,7 +280,7 @@ export class SecretCards {
       .child("Decline");
 
     // T3 Code button order & grouping: Save securely first, ghost Decline second.
-    const actions = h_flex().ml_auto().gap(4).items_center().child(saveBtn).child(declineBtn);
+    const actions = () => h_flex().ml_auto().gap(4).items_center().child(saveBtn).child(declineBtn);
 
     const sourceSelect = h_flex().id(`sec-src-${it.id}`).h(32).px(10).gap(6).items_center().rounded(7).cursor_pointer()
       .border_1().border_color(t.input).bg(t.surface).text_color(t.foreground).text_size(12.5)
@@ -408,20 +408,20 @@ export class SecretCards {
     if (st.source === "manual") {
       if (multiple) {
         body.child(v_flex().gap(8).children((it.vars ?? []).map((v) => manualGroup(v))));
-        body.child(h_flex().gap(6).flex_wrap().items_center().child(sourceSelect).child(actions));
+        body.child(h_flex().gap(6).flex_wrap().items_center().child(sourceSelect).child(actions()));
       } else {
         const v0 = it.vars?.[0];
         body.child(h_flex().gap(6).flex_wrap().items_center()
           .child(sourceSelect)
           .children(v0 ? [manualGroup(v0)] : [])
-          .child(actions));
+          .child(actions()));
       }
     } else if (st.bwStatus === "loading") {
       body.child(h_flex().gap(6).flex_wrap().items_center()
         .child(sourceSelect)
         .child(h_flex().flex_1().min_w(160).gap(6).px(4).items_center().text_size(12).text_color(t.muted)
           .child(spinner(12, t.muted)).child("Checking vault…"))
-        .child(actions));
+        .child(actions()));
     } else if (st.bwStatus === "locked") {
       const unlockInput = h_flex().flex_1().min_w(200).h(32).rounded(7).border_1().border_color(t.input).bg(t.surface).items_center()
         .child(h_flex().px(8).items_center().text_color(t.dim).child(icon("lock", 13)))
@@ -457,7 +457,7 @@ export class SecretCards {
         const matches = filterBwItems(st.bwItems, vs.searchField.value(), 6);
         body.child(v_flex().gap(6).child(bwSearchGroup(v, matches)).child(bwPickerExtras(v, matches)));
       }
-      body.child(h_flex().gap(6).flex_wrap().items_center().child(sourceSelect).child(actions));
+      body.child(h_flex().gap(6).flex_wrap().items_center().child(sourceSelect).child(actions()));
     } else {
       const v0 = it.vars?.[0];
       const vs0 = v0 ? st.vars.get(v0.name) : null;
@@ -465,7 +465,7 @@ export class SecretCards {
       body.child(h_flex().gap(6).flex_wrap().items_center()
         .child(sourceSelect)
         .children(v0 ? [bwSearchGroup(v0, matches)] : [])
-        .child(actions));
+        .child(actions()));
       if (v0) body.child(bwPickerExtras(v0, matches));
     }
 
