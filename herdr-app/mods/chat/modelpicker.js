@@ -148,7 +148,7 @@ export class ModelPicker {
     if (cur?.legacy && !cur.fav) this.expandedLegacy.add(agent);
     const i = this.rows().findIndex((r) => r.type === "model" && r.key === cur?.key);
     this.sel = Math.max(0, i);
-    this.top = null;
+    this.top = 0;
     this.follow();
   }
 
@@ -534,7 +534,6 @@ export class ModelPicker {
 
   follow(budget = this.budget ?? HEIGHT - SEARCH_H - 2 * LIST_PAD) {
     const rows = this.rows();
-    if (this.top == null) this.top = Math.max(0, this.sel - 3);
     if (this.sel < this.top) this.top = this.sel;
     for (;;) {
       const { end } = this.windowOf(rows, budget);

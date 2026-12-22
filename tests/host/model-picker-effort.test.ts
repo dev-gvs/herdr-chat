@@ -252,3 +252,15 @@ test("clicking another model on the same connected agent updates Effort optimist
   assert.equal(fired.length, 2);
   assert.deepEqual([fired[1]?.op, fired[1]?.args], ["set_thinking", { level: "xhigh" }]);
 });
+
+test("a fifth selected model leaves all five choices visible when they fit", () => {
+  const list = ["opus", "fable", "sonnet", "haiku", "claude-opus-5-5"].map(id => ({ id, provider: "anthropic", name: id }));
+  const picker = new ModelPicker({
+    agents: () => [{ id: "claude", name: "Claude Code" }],
+    models: () => ({ list }),
+    active: () => ({ agent: "claude", model: "anthropic/claude-opus-5-5" }),
+    locked: () => "claude",
+  });
+  assert.equal(picker.sel, 4);
+  assert.deepEqual(picker.windowOf(picker.rows(), 270), { start: 0, end: 5 });
+});

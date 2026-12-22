@@ -2,7 +2,7 @@
 // ($CLAUDE_CONFIG_DIR instead of ~/.claude), and the CLI's live-process registry
 // ~/.claude/sessions/<pid>.json.
 import { readdirSync, statSync, readFileSync, realpathSync, openSync, readSync, closeSync, existsSync } from "node:fs";
-import { join, basename } from "node:path";
+import { join, basename, isAbsolute } from "node:path";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import type { SessionInfo, SessionScope } from "../types.ts";
@@ -65,16 +65,12 @@ export function readTranscript(path: string): Rec[] {
   return out;
 }
 
-/**
- * The model and effort of a transcript's last answer. Claude Code doesn't
- * restore them on --resume; a chat should come back as it was left.
- */
-export function lastPicks(path: string): { model?: string; effort?: string } {
+function* recentRecords(path: string, marker: string): Generator<Rec> {
   let size: number;
   try {
     size = statSync(path).size;
   } catch {
-    return {};
+    return;
   }
   const n = Math.min(size, 4 * 1024 * 1024);
   const buf = Buffer.alloc(n);
@@ -87,13 +83,51 @@ export function lastPicks(path: string): { model?: string; effort?: string } {
   const lines = buf.toString("utf8").split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!;
-    if (!line.includes('"assistant"')) continue;
-    let r: Rec;
+    if (!line.includes(marker)) continue;
     try {
-      r = JSON.parse(line);
-    } catch {
-      continue;
+      yield JSON.parse(line);
+    } catch {}
+  }
+}
+
+export function transcriptFolder(file: string, fallback: string): string {
+  const id = sessionIdOf(file);
+  if (sessionPath(fallback, id) === file) return fallback;
+  for (const r of recentRecords(file, '"relocated"')) {
+    if (r?.type !== "relocated" || r.sessionId !== id) continue;
+    const cwd = r.relocatedCwd;
+    if (typeof cwd === "string" && isAbsolute(cwd) && sessionPath(cwd, id) === file) return cwd;
+  }
+  return fallback;
+}
+
+// Claude moves the transcript on EnterWorktree, even when Herdr launched it in the parent checkout.
+export function relocatedSession(file: string, cwd: string): string {
+  if (existsSync(file)) return file;
+  const id = sessionIdOf(file);
+  if (!/^[a-f0-9-]{36}$/i.test(id)) return file;
+  const original = sessionPath(cwd, id);
+  if (existsSync(original)) return original;
+  for (const dir of subdirs(join(configDir(), "projects"))) {
+    const candidate = join(dir, basename(file));
+    if (!existsSync(candidate)) continue;
+    for (const r of recentRecords(candidate, '"worktree-state"')) {
+      if (r?.type !== "worktree-state" || r.sessionId !== id) continue;
+      const wt = r.worktreeSession;
+      if (wt && (wt.originalCwd === cwd || wt.preEnterOriginalCwd === cwd) &&
+          typeof wt.worktreePath === "string" && sessionPath(wt.worktreePath, id) === candidate) return candidate;
+      break;
     }
+  }
+  return file;
+}
+
+/**
+ * The model and effort of a transcript's last answer. Claude Code doesn't
+ * restore them on --resume; a chat should come back as it was left.
+ */
+export function lastPicks(path: string): { model?: string; effort?: string } {
+  for (const r of recentRecords(path, '"assistant"')) {
     const model = r?.type === "assistant" ? r.message?.model : undefined;
     if (typeof model !== "string" || model.startsWith("<")) continue;
     return { model, ...(typeof r.effort === "string" ? { effort: r.effort } : {}) };

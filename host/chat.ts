@@ -545,6 +545,7 @@ export class Chat {
     this.expectRun = 0;
     this.set({ background: [], foreground: {}, fallback: null, mcpIssues: [] });
     this.ready = new Promise((r) => (this.readyResolve = r));
+    if (sessionFile) sessionFile = this.adapter.resolveSession?.(sessionFile) ?? sessionFile;
     const conflict = sessionFile ? this.findConflict(sessionFile, opts.agentGuard !== false) : null;
     if (conflict) {
       this.enterConflict(sessionFile!, conflict);
@@ -791,7 +792,7 @@ export class Chat {
       const event = events[i];
       if (event?.type === "tool_ended" && event.activeCwd) return this.followFolder(event.activeCwd);
     }
-    this.followFolder(this.opts.cwd);
+    this.followFolder(this.adapter.sessionCwd ?? this.opts.cwd);
   }
 
   private loadHistory(events: NormalizedEvent[]): void {

@@ -16,7 +16,7 @@ import { agentEnv } from "../env.ts";
 import { CHAT_INSTRUCTIONS, withAppendedPrompt } from "../instructions.ts";
 import type { Priority } from "./mapper.ts";
 import { historyEvents, hasMessages, forkPoints } from "./history.ts";
-import { sessionPath, sessionIdOf, sessionFiles, describeSession, liveHolder, readUserSettings, lastPicks, codeModeSession } from "./sessions.ts";
+import { relocatedSession, transcriptFolder, sessionPath, sessionIdOf, sessionFiles, describeSession, liveHolder, readUserSettings, lastPicks, codeModeSession } from "./sessions.ts";
 import type {
   ProviderAdapter, AdapterHost, AdapterOptions, Capabilities, StartInfo, NormalizedEvent, AskAnswer, ImageBlock, ModelInfo,
   AgentCommand, AgentModel, SessionSource, UsageInfo, Prompt, Disposition, PermissionMode, PermissionChoice, ForkPoint, Question,
@@ -52,7 +52,11 @@ const POLL_MS = () => num(process.env.HERDR_CHAT_CLAUDE_POLL_MS, 1_000);
 /** A model without its context suffix: `opus[1m]` → `opus`, `claude-opus-5-5[1m]` → `claude-opus-5-5`. */
 const withoutContext = (model: string) => model.replace(/\[[^\]]+\]$/, "");
 /** A supportedModels entry's name as the chip and picker show it: "Sonnet 5.5 (recommended)" → "Sonnet 5.5". */
-const displayName = (m: Rec) => String(m.displayName ?? m.value).replace(/\s*\(recommended\)\s*$/i, "");
+function displayName(m: Rec): string {
+  const name = String(m.displayName ?? m.value).replace(/\s*\(recommended\)\s*$/i, "");
+  const versioned = String(m.description ?? "").split(" · ")[0];
+  return versioned?.startsWith(name + " ") && / \d+\.\d+$/.test(versioned) ? versioned : name;
+}
 /** Claude Code's alias that runs Opus in plan mode and Sonnet otherwise (supportedModels may not list it). */
 const OPUSPLAN = "opusplan";
 
@@ -154,6 +158,12 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   // ---------------------------------------------------------------- lifecycle
 
+  sessionCwd?: string;
+
+  resolveSession(file: string): string {
+    return relocatedSession(file, this.opts.cwd);
+  }
+
   async start(session: string | null, host: AdapterHost): Promise<StartInfo> {
     this.host = host;
     this.canPrepare = false;
@@ -209,8 +219,10 @@ export class ClaudeAdapter implements ProviderAdapter {
     const env = agentEnv({ CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" });
     delete env.NODE_OPTIONS; // the inspector or ESM loaders break the CLI (as the SDK does)
     this.emit({ type: "session", id, file: this.file, ...(resume || fork ? {} : { name: null }) });
+    const cwd = resume ? transcriptFolder(this.file, this.opts.cwd) : this.opts.cwd;
+    this.sessionCwd = cwd;
     const spawn = (args: string[]) => {
-      const p = new ClaudeProcess({ command: this.opts.command, args, cwd: this.opts.cwd, env });
+      const p = new ClaudeProcess({ command: this.opts.command, args, cwd, env });
       this.bindProcess(p, host);
       return p;
     };
@@ -476,6 +488,14 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   private forward(ev: NormalizedEvent): void {
     if (ev.type === "tool_ended") {
+      if (ev.activeCwd && this.sessionId) {
+        this.sessionCwd = ev.activeCwd;
+        const file = sessionPath(ev.activeCwd, this.sessionId);
+        if (file !== this.file && existsSync(file)) {
+          this.file = file;
+          this.emit({ type: "session", file });
+        }
+      }
       this.stopPolling(ev.callId);
       this.recipients.delete(ev.callId);
       const launch = this.resumedCalls.get(ev.callId) ?? ev.callId;

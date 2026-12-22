@@ -3,9 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, renameSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { startClaude } from "../fake-claude/host.ts";
 import { startHost, idle, sleep } from "./harness.ts";
 import type { ChatClient } from "../../host/client.ts";
@@ -127,8 +127,23 @@ test("Claude follows the worktree through resume, branch changes and exit", asyn
     await turn(c, "failed");
     assert.equal(c.state.activeCwd, wt);
     await c.req("handoff");
+    const source = c.state.sessionFile;
+    const sessionId = basename(source, ".jsonl");
+    const project = join(h.configDir, "projects", wt.replace(/[^A-Za-z0-9]/g, "-"));
+    mkdirSync(project, { recursive: true });
+    const moved = join(project, sessionId + ".jsonl");
+    renameSync(source, moved);
+    appendFileSync(moved, [
+      { type: "relocated", sessionId, relocatedCwd: wt },
+      { type: "worktree-state", sessionId, worktreeSession: { originalCwd: cwd, worktreePath: wt } },
+    ].map(r => JSON.stringify(r) + "\n").join(""));
     await c.req("resume");
     await c.waitFor(x => idle(x) && branchIs("topic")(x), 5000, "resumed in topic");
+    assert.equal(c.state.sessionFile, moved);
+    assert.ok(c.items.some(i => i.text === "Entered."));
+    const launch = h.inputs().filter(r => r.type === "_start").at(-1);
+    assert.equal(launch.cwd, wt);
+    assert.ok(launch.argv.includes("--resume"));
     git(wt, "checkout", "-qb", "renamed");
     await c.waitFor(branchIs("renamed"), 3000);
     await turn(c, "leave");

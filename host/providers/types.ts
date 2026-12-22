@@ -383,6 +383,8 @@ export interface ProviderAdapter {
   /** The agent process is up. */
   readonly alive: boolean;
 
+  resolveSession?(file: string): string;
+  readonly sessionCwd?: string;
   /**
    * Spawn the agent on `session` (null = a new one). Emits `version`,
    * `session`, `model` and `thinking` events as they become known. Resolves

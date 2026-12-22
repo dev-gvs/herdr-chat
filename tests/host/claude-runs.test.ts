@@ -359,7 +359,7 @@ test("claude: opusplan from the settings when Claude Code doesn't list it; a pro
 test("claude: listModels reflects real CLI availability (non-alias ids like claude-fable-5-2[1m], overflow as disabled)", async () => {
   const scenarioModels = [
     { value: "default", resolvedModel: "claude-opus-5-5", displayName: "Default (recommended)", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
-    { value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
+    { value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus", description: "Opus 5.5 · For complex work", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
     { value: "claude-fable-5-2[1m]", resolvedModel: "claude-fable-5-2", displayName: "Fable", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
     { value: "sonnet", resolvedModel: "claude-sonnet-5-5", displayName: "Sonnet", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
     { value: "haiku", resolvedModel: "claude-haiku-5-5", displayName: "Haiku", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
@@ -373,7 +373,7 @@ test("claude: listModels reflects real CLI availability (non-alias ids like clau
     assert.deepEqual(
       models.map((m: any) => ({ id: m.id, name: m.name, enabled: m.enabled })),
       [
-        { id: "opus", name: "Opus", enabled: true },
+        { id: "opus", name: "Opus 5.5", enabled: true },
         { id: "claude-fable-5-2[1m]", name: "Fable", enabled: true },
         { id: "sonnet", name: "Sonnet", enabled: true },
         { id: "haiku", name: "Haiku", enabled: true },
