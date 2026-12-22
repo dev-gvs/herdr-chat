@@ -107,9 +107,15 @@ test("same records: the WebSocket client gets what the JSONL client gets, and it
     assert.equal(res.ok, true, JSON.stringify(res));
     assert.equal(res.data.disposition, "started");
     await tcp.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "tool"), 15_000, "the turn ends");
-    const wsTurnOf = () => withoutPings(ws!.records.slice(wsFrom)).filter((r) => r.t !== "res");
-    const tcpTurn = withoutPings(tcp.records.slice(tcpFrom));
-    await ws.until(() => wsTurnOf().length >= tcpTurn.length, 5000, "the WebSocket client catches up");
+    // Usage updates can arrive after idle on either socket while the other is catching up.
+    const throughIdle = (records: Rec[]) => {
+      const turn = withoutPings(records).filter((r) => r.t !== "res");
+      const end = turn.findIndex((r) => r.state?.phase === "idle");
+      return turn.slice(0, end + 1);
+    };
+    const tcpTurn = throughIdle(tcp.records.slice(tcpFrom));
+    const wsTurnOf = () => throughIdle(ws!.records.slice(wsFrom));
+    await ws.until(() => wsTurnOf().length > 0, 5000, "the WebSocket client reaches idle");
     const wsTurn = wsTurnOf();
     const kinds = wsTurn.flatMap((r) => (r.upsert ?? []).map((i: Rec) => i.kind));
     assert.ok(kinds.includes("tool") && kinds.at(-1) === "assistant", `the turn's items came over the WebSocket: ${kinds}`);
