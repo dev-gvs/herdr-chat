@@ -509,6 +509,8 @@ export class Timeline {
     this.dirty.add(item.id);
   }
 
+  private backgroundTools = new WeakSet<ToolItem>();
+
   private static finished(t: ToolItem): boolean {
     return t.status === "done" || t.status === "error" || t.status === "declined";
   }
@@ -542,6 +544,10 @@ export class Timeline {
         const item = ev.callId ? this.toolsByCall.get(ev.callId) : undefined;
         const target = item && this.get(item);
         if (target && target.kind === "tool" && target.detail.type === "agent") {
+          if (this.backgroundTools.has(target)) {
+            if (typeof ev.output === "string" && ev.output) this.setToolOutput(target, ev.output);
+            target.durationMs = Math.max(0, now - target.ts);
+          }
           target.taskOutcome = ev.status;
           target.status = ev.status === "Failed" ? "error" : ev.status === "Stopped" ? "declined" : "done";
           this.touch(target.id);
@@ -630,6 +636,7 @@ export class Timeline {
         const known = this.toolsByCall.has(ev.callId);
         const t = this.toolItem(ev.callId, ev.name, ev.args, now);
         if (Timeline.finished(t)) return true; // late or duplicate
+        if (ev.backgroundTask) this.backgroundTools.add(t);
         if (known && t.status === "running" && ev.args === undefined && !ev.art) return true; // nothing new
         if (ev.args !== undefined) this.setToolArgs(t, ev.args);
         if (ev.art) t.art = { ...t.art, ...ev.art };
@@ -758,8 +765,8 @@ export class Timeline {
       } else if (it.kind === "proposed_plan" && it.streaming) {
         it.streaming = false;
         this.dirty.add(it.id);
-      } else if (it.kind === "tool" && (it.status === "pending" || it.status === "running") && !(it.shell && reason !== "exited")) {
-        // A `!command` runs beside the agent's runs: only the agent's exit ends it.
+      } else if (it.kind === "tool" && (it.status === "pending" || it.status === "running") && !((it.shell || this.backgroundTools.has(it)) && reason !== "exited")) {
+        // Shell commands and background tasks can outlast the turn.
         it.status = "error";
         const note = reason === "exited" ? `${agent} exited before this tool finished.` : reason === "aborted" ? "Aborted." : "This tool did not report a result.";
         this.setToolOutput(it, (this.fullOutput.get(it.id) ?? it.output) + (it.output ? "\n" : "") + note);

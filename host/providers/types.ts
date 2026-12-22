@@ -210,7 +210,7 @@ export type NormalizedEvent = Common &
     /** The call is complete; not running yet. */
     | { type: "tool_call"; art?: import("../tool-art.ts").ToolArt; index?: number; callId: string; name: string; args: unknown }
     /** `shell`: a `!command` the person ran, not the agent's call. */
-    | { type: "tool_started"; art?: import("../tool-art.ts").ToolArt; callId: string; name: string; args?: unknown; shell?: true }
+    | { type: "tool_started"; backgroundTask?: string; art?: import("../tool-art.ts").ToolArt; callId: string; name: string; args?: unknown; shell?: true }
     /** `output` is the whole output so far, not a delta. */
     | { type: "tool_progress"; callId: string; name: string; args?: unknown; output?: string }
     /**
@@ -238,7 +238,7 @@ export type NormalizedEvent = Common &
     | { type: "foreground"; callId: string; task: string | null }
     | { type: "fallback"; from: string; to: string; reason?: string }
     | { type: "mcp_issue"; server: string; status: string }
-    | { type: "task_finished"; members?: WorkflowMember[]; callId?: string; task: string; label: string; status: "Finished" | "Failed" | "Stopped" | "Ended"; exitCode?: number }
+    | { type: "task_finished"; output?: string; members?: WorkflowMember[]; callId?: string; task: string; label: string; status: "Finished" | "Failed" | "Stopped" | "Ended"; exitCode?: number }
     /** Every task the agent has running in the background now; it replaces the last list. */
     | { type: "background"; tasks: BackgroundTask[] }
 

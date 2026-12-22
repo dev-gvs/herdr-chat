@@ -118,3 +118,61 @@ test("claude: the TUI's own ! rows in a transcript become shell cards, not messa
   assert.deepEqual(ended.map((e) => [e.args.command, e.output, e.result.exitCode, e.shell]), [["ls", "a.ts\nb.ts", 0, true], ["false", "", 1, true]]);
   assert.deepEqual(evs.filter((e) => e.type === "user_message").map((e: any) => e.text), ["now fix it"]);
 });
+
+test("claude: a launch receipt leaves the agent running across turns until its report arrives", async () => {
+  const h = await startClaude({ name: "claude-agent-receipt", scenario: { turns: [{
+    match: "review", steps: [
+      { subagent: { description: "Review", background: "outlives", steps: [{ sleep: 1800 }], report: "Reviewed." } },
+      { text: "Working." },
+    ],
+  }] } });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("send", { text: "review" });
+    await c.waitFor(x => idle(x) && x.state.background?.length === 1, 10_000);
+    const agent = () => c.items.find(i => i.detail?.type === "agent");
+    assert.equal(agent()?.status, "running");
+    await c.waitFor(() => agent()?.status === "done", 10_000);
+    assert.equal(agent()?.output, "Reviewed.");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("claude: replay respects agent outcomes, including a delivered handback without a notification", async t => {
+  const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { historyEvents } = await import("../../host/providers/claude/history.ts");
+  const { Timeline } = await import("../../host/timeline.ts");
+  const { CLAUDE_TOOLS } = await import("../../host/providers/claude/tools.ts");
+  const dir = mkdtempSync(join(tmpdir(), "claude-reports-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "s.jsonl");
+  const sub = join(dir, "s", "subagents");
+  mkdirSync(sub, { recursive: true });
+  const rows = [
+    { type: "assistant", uuid: "a", message: { content: [{ type: "tool_use", name: "Agent", id: "call", input: {} }] } },
+    { type: "user", uuid: "ack", parentUuid: "a", toolUseResult: { agentId: "worker", status: "async_launched" },
+      message: { content: [{ type: "tool_result", tool_use_id: "call", content: "Launched" }] } },
+  ];
+  function replay(status?: string) {
+    const records = status ? [...rows, { type: "system", subtype: "task_notification", task_id: "worker", status, uuid: "n", parentUuid: "ack" }] : rows;
+    writeFileSync(file, records.map(r => JSON.stringify(r)).join("\n"));
+    const tl = new Timeline(dir, null, CLAUDE_TOOLS);
+    tl.load(historyEvents(file));
+    tl.closeOpen("settled", "Claude");
+    return tl.items.find(i => i.kind === "tool" && i.name === "Agent") as any;
+  }
+  assert.equal(replay().status, "running");
+  assert.equal(replay("failed").status, "error");
+  assert.equal(replay("stopped").status, "declined");
+  writeFileSync(join(sub, "agent-worker.jsonl"), [
+    { type: "assistant", message: { content: [{ type: "tool_use", name: "SubagentHandback", id: "report", input: { message: "Delivered" } }] } },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "report", content: "ok" }] } },
+  ].map(r => JSON.stringify(r)).join("\n"));
+  assert.equal(replay().output, "Delivered");
+  assert.equal(replay().status, "done");
+  assert.equal(replay("failed").status, "error");
+});

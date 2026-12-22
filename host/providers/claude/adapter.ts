@@ -500,6 +500,16 @@ export class ClaudeAdapter implements ProviderAdapter {
       this.recipients.delete(ev.callId);
       const launch = this.resumedCalls.get(ev.callId) ?? ev.callId;
       for (const [task, call] of this.foreground) if (call === launch) this.endForeground(task);
+      const receipt = ev.result as Rec | undefined;
+      if ((ev.name === "Agent" || ev.name === "Task") && !ev.isError && !ev.declined && receipt?.status === "async_launched") {
+        const id = receipt.agentId ?? receipt.agent_id;
+        if (typeof id === "string") {
+          this.launches.set(id, launch);
+          this.backgroundTasks.set(id, { callId: launch, label: receipt.description || ev.name });
+          this.emit({ type: "tool_started", name: ev.name, callId: ev.callId, parent: ev.parent, backgroundTask: id });
+          return;
+        }
+      }
       const live = this.liveOutput.get(ev.callId);
       this.liveOutput.delete(ev.callId);
       // An interrupted Bash ends with only the CLI's rejection: keep the output the card showed above it, as Pi and Codex do.
@@ -566,7 +576,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         clearTimeout(this.missingTasks.get(task.id));
         this.missingTasks.delete(task.id);
         task.members = task.id === id ? members : this.workflows.update({ task_id: task.id });
-        this.backgroundTasks.set(task.id, { callId: task.callId, label: task.description || task.kind });
+        this.backgroundTasks.set(task.id, { callId: task.callId ?? this.launches.get(task.id), label: task.description || task.kind });
       }
       if (rec.subtype === "background_tasks_changed") {
         const live = new Set(bg.tasks.map(t => t.id));
@@ -593,7 +603,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       const status = this.workflows.stopping.has(id) && reported !== "completed" ? "stopped" : reported;
       const exit = rec.exit_code ?? rec.patch?.exit_code;
       this.workflows.finish(id, task.callId);
-      this.emit({ type: "task_finished", task: id, ...task, members, status: status === "failed" ? "Failed" :
+      this.emit({ type: "task_finished", task: id, ...task, members, output: rec.result ?? rec.summary, status: status === "failed" ? "Failed" :
         status === "stopped" || status === "killed" ? "Stopped" : "Finished",
         ...(typeof exit === "number" ? { exitCode: exit } : {}) });
     }
@@ -853,7 +863,13 @@ export class ClaudeAdapter implements ProviderAdapter {
   async history(): Promise<NormalizedEvent[]> {
     if (this.file && existsSync(this.file)) {
       this.launches.clear();
-      return this.mapper.resume(historyEvents(this.file, undefined, this.launches));
+      const events = this.mapper.resume(historyEvents(this.file, undefined, this.launches));
+      for (const ev of events) {
+        if (ev.type === "tool_started" && ev.backgroundTask && !this.backgroundTasks.has(ev.backgroundTask)) {
+          this.backgroundTasks.set(ev.backgroundTask, { callId: ev.callId, label: ev.name });
+        }
+      }
+      return events;
     }
     if (this.forked && this.forked.file === this.file) return this.mapper.resume(historyEvents(this.forked.fromFile, this.forked.at, this.launches));
     return [];

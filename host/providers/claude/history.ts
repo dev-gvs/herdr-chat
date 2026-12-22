@@ -3,6 +3,7 @@
 // The active branch is the parentUuid chain back from the last record;
 // compaction boundaries continue through logicalParentUuid, so what came
 // before a compaction stays visible (with a compaction notice), as live.
+import { eachLine } from "../../jsonl.ts";
 import { existsSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
 import { Workflows } from "./workflow.ts";
@@ -47,7 +48,90 @@ function localStdout(text: string): string | null {
 }
 
 /** `shell`: the TUI's `!command` whose output row is the next record. */
-type Ctx = { launches?: Map<string, string>; visited: Set<string>; names: Map<string, string>; out: NormalizedEvent[]; sessionDir: string; shell?: { id: string; command: string } };
+type Outcome = { status: string; output: string; ts?: number };
+
+function replayRecords(path: string): Rec[] {
+  // Large tool outputs and request snapshots can push the final report past the session picker's read limit.
+  const records: Rec[] = [];
+  try {
+    eachLine(path, head => !/^\{"type":"api-request/.test(head), line => {
+      try {
+        const r = JSON.parse(line);
+        if (r && typeof r === "object" && !String(r.type).startsWith("api-request")) records.push(r);
+      } catch {}
+    });
+  } catch { return []; }
+  return records;
+}
+
+function taskOutcomes(branch: Rec[]): Map<string, Outcome> {
+  const outcomes = new Map<string, Outcome>();
+  for (const r of branch) {
+    let id, status, output;
+    if (r.type === "system" && r.subtype === "task_notification") {
+      id = r.task_id;
+      status = r.status;
+      output = r.result ?? r.summary;
+    } else if (r.type === "user" && r.origin?.kind === "task-notification") {
+      const text = textOf(r.message?.content);
+      id = /<task-id>([^<]+)<\/task-id>/.exec(text)?.[1];
+      status = /<status>([^<]+)<\/status>/.exec(text)?.[1];
+      output = /<result>([\s\S]*?)<\/result>/.exec(text)?.[1] ?? /<summary>([\s\S]*?)<\/summary>/.exec(text)?.[1];
+    }
+    if (typeof id === "string" && ["completed", "failed", "stopped", "killed"].includes(status)) {
+      outcomes.set(id, { status, output: typeof output === "string" ? output.trim() : "", ts: tsOf(r) });
+    }
+  }
+  return outcomes;
+}
+
+// Claude can append a parallel launch receipt as a sibling of the next assistant block.
+function restoreLaunches(records: Rec[], branch: Rec[]): Rec[] {
+  const calls = new Map<string, Rec>();
+  for (const r of branch) {
+    if (!Array.isArray(r.message?.content)) continue;
+    for (const b of r.message.content) {
+      if (r.type === "assistant" && b?.type === "tool_use" && ["Agent", "Task"].includes(b.name)) calls.set(b.id, r);
+      if (r.type === "user" && b?.type === "tool_result") calls.delete(b.tool_use_id);
+    }
+  }
+  if (!calls.size) return branch;
+  const receipts = new Map<Rec, Rec[]>();
+  for (const r of records) {
+    if (r.type !== "user" || r.isSidechain || r.toolUseResult?.status !== "async_launched" || !Array.isArray(r.message?.content)) continue;
+    for (const b of r.message.content) {
+      const call = b?.type === "tool_result" && calls.get(b.tool_use_id);
+      if (!call || (r.sourceToolAssistantUUID ?? r.parentUuid) !== call.uuid) continue;
+      const list = receipts.get(call) ?? [];
+      list.push({ ...r, message: { content: [b] } });
+      receipts.set(call, list);
+      calls.delete(b.tool_use_id);
+    }
+  }
+  const result: Rec[] = [];
+  let pending: Rec[] = [];
+  for (const r of branch) {
+    if (pending.length && r.type !== "assistant") {
+      result.push(...pending);
+      pending = [];
+    }
+    result.push(r);
+    pending.push(...(receipts.get(r) ?? []));
+  }
+  return result.concat(pending);
+}
+
+function handback(sub: Rec[]): Outcome | undefined {
+  const last = sub.at(-1);
+  if (last?.type !== "user") return;
+  const result = last.message.content.find((b: Rec) => b.type === "tool_result" && !b.is_error);
+  const blocks = sub.at(-2)?.message?.content;
+  if (!result || !Array.isArray(blocks)) return;
+  const report = blocks.find((b: Rec) => b.name === "SubagentHandback" && b.id === result.tool_use_id);
+  if (typeof report?.input?.message === "string") return { status: "completed", output: report.input.message, ts: tsOf(last) };
+}
+
+type Ctx = { outcomes: Map<string, Outcome>; launches?: Map<string, string>; visited: Set<string>; names: Map<string, string>; out: NormalizedEvent[]; sessionDir: string; shell?: { id: string; command: string } };
 
 function flushShell(ctx: Ctx): void {
   if (ctx.shell) ctx.out.push(...shellEvents(ctx.shell.id, { command: ctx.shell.command, stdout: "", stderr: "", code: null, notRun: "No result was recorded." }));
@@ -173,26 +257,38 @@ function emitRecords(records: Rec[], ctx: Ctx, parent?: string): void {
         if (b?.type !== "tool_result") continue;
         const declined = r.permissionDecision?.decision === "reject" || r.toolDenialKind === "permission-rule";
         const name = ctx.names.get(String(b.tool_use_id)) ?? "tool";
-        ctx.out.push({ ...toolEnded(b, name, r.toolUseResult, declined, parent), ...t });
+        const end = { ...toolEnded(b, name, r.toolUseResult, declined, parent), ...t };
         // A subagent's own steps live in their own file, nested under its card.
         const agentId = r.toolUseResult?.agentId ?? r.toolUseResult?.agent_id ??
           /(?:^|\n)agentId:\s*([\w-]+)/.exec(textOf(b.content))?.[1];
         if ((name === "Agent" || name === "Task") && typeof agentId === "string" && /^[\w-]+$/.test(agentId)) {
-          if (ctx.visited.has(agentId)) continue;
+          const asyncLaunch = r.toolUseResult?.status === "async_launched" && !end.isError && !declined;
+          let outcome = ctx.outcomes.get(agentId);
+          const visited = ctx.visited.has(agentId);
           ctx.visited.add(agentId);
           ctx.launches?.set(agentId, String(b.tool_use_id));
           const file = join(ctx.sessionDir, "subagents", `agent-${agentId}.jsonl`);
-          if (existsSync(file)) {
-            const sub = readTranscript(file).filter((x) => x.type === "assistant" || (x.type === "user" && Array.isArray(x.message?.content) && x.message.content.some((b: Rec) => b?.type === "tool_result")));
+          if (!visited && existsSync(file)) {
+            const sub = replayRecords(file).filter((x) => x.type === "assistant" || (x.type === "user" && Array.isArray(x.message?.content) && x.message.content.some((b: Rec) => b?.type === "tool_result")));
+            const report = handback(sub);
+            if (report && (!outcome || outcome.status === "completed" || (report.ts ?? 0) > (outcome.ts ?? 0))) outcome = report;
             // The subagent's final report is the Agent card's output; live it isn't sent as a message.
             while (sub.length && sub.at(-1)!.type === "assistant" && !sub.at(-1)!.message?.content?.some((b: Rec) => b?.type === "tool_use")) sub.pop();
-            const at = ctx.out.length - 1;
-            const nested: Ctx = { ...ctx, out: [] };
-            emitRecords(sub, nested, String(b.tool_use_id));
-            // Nested steps come before the card ends, as live.
-            ctx.out.splice(at, 0, ...nested.out);
+            emitRecords(sub, ctx, String(b.tool_use_id));
+          }
+          if (asyncLaunch) {
+            if (!outcome) {
+              ctx.out.push({ type: "tool_started", name, callId: end.callId, parent, backgroundTask: agentId, ...t });
+              continue;
+            } else {
+              end.output = outcome.output;
+              end.isError = outcome.status === "failed";
+              end.declined = outcome.status === "stopped" || outcome.status === "killed";
+              if (ts !== undefined && outcome.ts !== undefined) end.durationMs = Math.max(0, outcome.ts - ts);
+            }
           }
         }
+        ctx.out.push(end);
       }
       continue;
     }
@@ -218,10 +314,11 @@ function emitRecords(records: Rec[], ctx: Ctx, parent?: string): void {
 
 /** `upTo`: the record the branch ends at (a fork's `--resume-session-at`), else the last one. */
 export function historyEvents(path: string, upTo?: string, launches?: Map<string, string>): NormalizedEvent[] {
-  const records = readTranscript(path);
+  const records = replayRecords(path);
   if (!records.length) return [];
-  const ctx: Ctx = { launches, visited: new Set(), names: new Map(), out: [], sessionDir: join(dirname(path), basename(path).replace(/\.jsonl$/, "")) };
-  const branch = activeBranch(records, upTo);
+  const active = activeBranch(records, upTo);
+  const ctx: Ctx = { outcomes: taskOutcomes(active), launches, visited: new Set(), names: new Map(), out: [], sessionDir: join(dirname(path), basename(path).replace(/\.jsonl$/, "")) };
+  const branch = upTo ? active : restoreLaunches(records, active);
   if (launches) {
     const calls = new Set<string>();
     for (const r of branch) {
