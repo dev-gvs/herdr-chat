@@ -654,6 +654,7 @@ export class Chat {
   private bootedAt = Date.now();
 
   private async boot(gen: number, sessionFile: string | null): Promise<void> {
+    const startupIndex = this.timeline.items.length;
     for (const t of this.startupTimers) clearTimeout(t);
     this.startupTimers = [
       setTimeout(() => {
@@ -712,14 +713,14 @@ export class Chat {
       try {
         const events = await this.adapter.history();
         if (gen !== this.generation) return;
-        this.loadHistory(events);
+        this.loadHistory(events, startupIndex);
       } catch (e) {
         if (gen !== this.generation) return;
         // What a client kept from before is no longer this timeline: it takes this one.
         this.replaceTimeline(this.timeline, { historyPending: false });
         this.notice("warning", `Could not load the session history: ${errText(e)}`);
       }
-    } else if (this.opts.segments?.active) this.loadHistory([]);
+    } else if (this.opts.segments?.active) this.loadHistory([], startupIndex);
     else if (this.state.historyPending) this.set({ historyPending: false });
     if (info.streaming && !this.runActive) {
       this.runActive = true;
@@ -801,13 +802,13 @@ export class Chat {
     this.followFolder(this.adapter.sessionCwd ?? this.opts.cwd);
   }
 
-  private loadHistory(events: NormalizedEvent[]): void {
+  private loadHistory(events: NormalizedEvent[], startupIndex: number): void {
     this.restoreFolder(events);
     const t = this.newTimeline();
     t.load(this.historyWithSkills(events));
     this.withSegments(t);
-    // Keep what arrived during startup (extension notices) after the history.
-    const keep = this.timeline.items.filter((i) => i.kind === "notice");
+    // On resume the previous timeline is still visible until replay finishes.
+    const keep = this.timeline.items.filter((i, index) => i.kind === "notice" && (index >= startupIndex || i.source === "host"));
     for (const it of keep) {
       t.items.push(it);
       t.byId.set(it.id, it);

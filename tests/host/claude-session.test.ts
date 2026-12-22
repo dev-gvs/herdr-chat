@@ -367,6 +367,7 @@ test("claude: /compact, an image prompt, sessions + switch + new, and the TUI ha
     assert.equal(c.state.phase, "handoff");
     await c.req("resume");
     await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "Red."), 5000, "back from the TUI");
+    assert.equal(c.items.filter((i) => i.source === "compaction").length, 1, "resume shows each compaction once");
 
     await c.req("new_session");
     await c.waitFor((x) => idle(x) && x.state.sessionFile !== first, 5000);
