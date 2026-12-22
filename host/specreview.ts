@@ -21,6 +21,16 @@ export type ReviewSection = Heading & {
   change: ReviewChange;
   /** The section's changed lines with a little context; absent when nothing changed or there is no base. */
   diff?: DiffLine[];
+  /** On a requirement under "MODIFIED Requirements": what it does to the text it replaces. */
+  replaces?: Replaces;
+};
+export type Replaces = {
+  /** Where the replaced text is; null when no spec has this requirement. */
+  from: { kind: "spec" } | { kind: "change"; name: string } | null;
+  /** Other active changes with this requirement. */
+  also: string[];
+  /** The requirement and its scenarios against that text, with the scenarios it drops. Empty when `from` is null. */
+  sections: ReviewSection[];
 };
 export type ReviewDoc = { path: string; change: ReviewChange; sections: ReviewSection[] };
 
@@ -203,6 +213,10 @@ function shown(all: Line[]): DiffLine[] {
 
 /** One file as sections, each with its own part of the diff against `before` (null: no base; "": a new file). */
 export async function compare(path: string, before: string | null, after: string | null): Promise<ReviewDoc> {
+  // Git takes a last line without a line break as a changed one.
+  const ended = (s: string | null) => s && !s.endsWith("\n") ? `${s}\n` : s;
+  before = ended(before);
+  after = ended(after);
   const now = sections(after ?? "");
   if (before === null || before === after) return { path, change: "same", sections: now.map((s) => ({ ...s, change: "same" })) };
   const newAt = new Map(now.map((s) => [s.line, s]));
@@ -244,6 +258,82 @@ export async function compare(path: string, before: string | null, after: string
   return { path, change: after === null ? "removed" : before === "" ? "new" : "changed", sections: out };
 }
 
+type Requirement = { delta: string; name: string; text: string };
+
+function requirements(text: string): Requirement[] {
+  const lines = text.split("\n");
+  const hs = headings(text);
+  return hs.flatMap((h, i) => {
+    const name = /^Requirement:\s*(.+)$/i.exec(h.heading)?.[1];
+    if (!name) return [];
+    const end = hs.slice(i + 1).find((x) => x.level <= h.level)?.line ?? lines.length + 1;
+    return [{ delta: (h.path[h.path.length - 2] ?? "").replace(/ Requirements$/i, "").toUpperCase(), name, text: lines.slice(h.line - 1, end - 1).join("\n").trimEnd() }];
+  });
+}
+
+/** The name a renamed requirement had, by its new one. */
+function oldNames(text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  let from: string | null = null;
+  for (const l of text.split("\n")) {
+    const m = /^\s*[-*]\s+(FROM|TO):\s*`?#{3}\s+Requirement:\s*(.+?)`?\s*$/i.exec(l);
+    if (!m) continue;
+    if (m[1]!.toUpperCase() === "FROM") from = m[2]!;
+    else if (from) { out.set(m[2]!, from); from = null; }
+  }
+  return out;
+}
+
+const textAt = (path: string): string | null => {
+  try {
+    return readFileSync(path, "utf8").replace(/\r\n/g, "\n");
+  } catch {
+    return null;
+  }
+};
+
+/** The active changes that `dir` can be written on top of, the latest first: a change can modify what an unarchived one adds. */
+function earlierChanges(dir: string): string[] {
+  const created = (d: string) => /^created:\s*["']?(\d{4}-\d\d-\d\d)/m.exec(textAt(join(d, ".openspec.yaml")) ?? "")?.[1] ?? "";
+  const mine = created(dir);
+  return readdirSync(dirname(dir), { withFileTypes: true })
+    .filter((e) => e.isDirectory() && e.name !== "archive" && e.name !== basename(dir))
+    .map((e) => ({ name: e.name, at: created(join(dirname(dir), e.name)) }))
+    .filter((x) => !mine || x.at <= mine)
+    .sort((a, b) => b.at.localeCompare(a.at) || b.name.localeCompare(a.name))
+    .map((x) => x.name);
+}
+
+/** Adds `replaces` to the modified requirements of a delta spec. A delta repeats the whole requirement, so alone it doesn't show what is new. */
+async function addReplaced(dir: string, file: ReviewFile, doc: ReviewDoc): Promise<void> {
+  const modified = requirements(file.text).filter((r) => r.delta === "MODIFIED");
+  if (!modified.length) return;
+  const spec = requirements(textAt(join(dirname(dirname(dir)), file.path)) ?? "");
+  const others = earlierChanges(dir).map((name) => ({ name, all: requirements(textAt(join(dirname(dir), name, file.path)) ?? "").filter((r) => r.delta === "ADDED" || r.delta === "MODIFIED") }));
+  const old = oldNames(file.text);
+  for (const r of modified) {
+    const names = [r.name, old.get(r.name)];
+    const by = <T extends { name: string }>(all: T[]) => all.find((x) => x.name === names[0]) ?? all.find((x) => x.name === names[1]);
+    const changes = others.flatMap((o) => { const found = by(o.all); return found ? [{ ...found, name: o.name }] : []; })
+      .sort((a, b) => Number(a.delta === "ADDED") - Number(b.delta === "ADDED"));
+    const current = by(spec);
+    const base = current?.text ?? changes[0]?.text;
+    const live = doc.sections.filter((s) => s.change !== "removed");
+    const at = live.findIndex((s) => s.path.length === 2 && /^MODIFIED Requirements$/i.test(s.path[0]!) && s.heading.replace(/^Requirement:\s*/i, "") === r.name);
+    const head = live[at];
+    if (!head) continue;
+    const from: Replaces["from"] = current ? { kind: "spec" } : changes[0] ? { kind: "change", name: changes[0].name } : null;
+    let k = at;
+    const parts = base === undefined ? [] : (await compare(file.path, base, r.text)).sections.map((s): ReviewSection => {
+      const { change, diff } = s;
+      if (change !== "removed") return { ...live[k++]!, change, diff };
+      const path = [...head.path, ...s.path.slice(1)];
+      return { ...s, path, key: `removed: ${path.join(" > ")}` };
+    });
+    head.replaces = { from, also: changes.map((c) => c.name).filter((n) => from?.kind !== "change" || n !== from.name), sections: parts };
+  }
+}
+
 /** The change request as the gate question's answer. */
 export function changeRequest(r: { change: string; gate: ReviewGate } | null, comments: ReviewComment[], stale: string[]): string {
   const where = (c: ReviewComment) => c.file ? `${c.file}${c.line ? `:${c.line}` : ""}${c.heading ? ` — ${c.heading}` : ""}` : "The whole change";
@@ -283,6 +373,7 @@ export class SpecReviews {
       const after = new Map(read.files.map((f) => [f.path, f.text]));
       const files = await Promise.all([...new Set([...after.keys(), ...before.keys()])]
         .map((p) => compare(p, base ? before.get(p) ?? "" : null, after.get(p) ?? null)));
+      for (const f of read.files) if (f.path.startsWith("specs/")) await addReplaced(dir, f, files.find((x) => x.path === f.path)!);
       const prev = this.open.get(id)?.read;
       const edited = prev ? editedFiles(prev, read) : [];
       this.open.set(id, { gate: m.gate, dir, read });

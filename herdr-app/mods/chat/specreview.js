@@ -89,6 +89,8 @@ export function orphanOf(row, rows, i) {
   return headingParts({ heading: parent }).name;
 }
 
+const sourceName = (from) => (!from ? "nothing" : from.kind === "spec" ? "the current spec" : from.name);
+
 const outlined = (row, rows, i) => {
   const s = row.section;
   if (!s.level || DELTA.test(s.heading)) return false;
@@ -101,15 +103,23 @@ const guess = (row, perLine) => {
   return 56 + 24 * text.split("\n").reduce((n, l) => n + Math.ceil(l.length / perLine), 0);
 };
 
-// The text, in order: each file's header, then its sections. "changes" leaves the unchanged
-// ones out.
-export function reviewRows(review, mode) {
+const at = (file, s) => `${file.path}\0${s.key}`;
+
+// The text, in order: each file's header, then its sections. "changes" leaves the unchanged ones out. In "full" a
+// modified requirement is its difference from the text it replaces (`row.against`), unless `whole` has it.
+export function reviewRows(review, mode, whole = new Set()) {
   const rows = [];
   for (const f of review?.files ?? []) {
     if (mode === "changes" && f.change === "same") continue;
     rows.push({ kind: "file", file: f });
+    let covered = 0; // the next sections that a modified requirement's rows already show
     for (const s of f.sections) {
-      if (mode === "changes" ? s.change !== "same" : s.change !== "removed") rows.push({ kind: "section", file: f, section: s });
+      if (mode === "changes" ? s.change === "same" : s.change === "removed" || covered-- > 0) continue;
+      covered = 0;
+      const parts = mode === "full" && !whole.has(at(f, s)) ? s.replaces?.sections ?? [] : [];
+      if (!parts.length) { rows.push({ kind: "section", file: f, section: s, replaces: mode === "full" ? s.replaces : null }); continue; }
+      parts.forEach((p, i) => { if (!i || p.change !== "same") rows.push({ kind: "section", file: f, section: p, against: true, replaces: i ? null : s.replaces }); });
+      covered = parts.filter((p) => p.change !== "removed").length - 1;
     }
   }
   return rows;
@@ -133,6 +143,7 @@ export class SpecReviewPanel {
     this.editing = null; // the target (file, key…) whose comment is being written
     this.comments = [];
     this.mode = null;
+    this.whole = new Set(); // the modified requirements shown as their full text
     this.list = []; // the rows on screen order (rows())
     this.above = null; // how many rows of the conversation are above them
     this.outlineOpen = false;
@@ -229,6 +240,12 @@ export class SpecReviewPanel {
   setMode(mode, cx) {
     this.mode = mode;
     this.v.timeline.reveal(this.rowId("head"), 0, 0);
+    this.changed(cx);
+  }
+
+  toggleWhole(row, cx) {
+    const k = at(row.file, row.section);
+    if (!this.whole.delete(k)) this.whole.add(k);
     this.changed(cx);
   }
 
@@ -372,11 +389,12 @@ export class SpecReviewPanel {
     if (what === "dismiss") return this.v.answer("cancel", null, cx);
     const pick = /^pick:(\d+):(\d+)$/.exec(what);
     if (pick) return this.form?.pick(+pick[1], +pick[2], cx);
-    const m = /^(comment|go):([^:]+):(.*)$/.exec(what);
-    const rows = reviewRows(this.review(), this.mode);
+    const m = /^(comment|go|whole):([^:]+):(.*)$/.exec(what);
+    const rows = this.texts();
     const i = m ? rows.findIndex((r) => r.file.path === m[2] && (r.section?.heading ?? "") === m[3]) : -1;
     if (i < 0) return this.v.log(`review: nothing for ${what}`);
     if (m[1] === "go") return this.go(i, cx);
+    if (m[1] === "whole") return this.toggleWhole(rows[i], cx);
     this.go(i, cx);
     this.edit(this.target(rows[i]), cx);
   }
@@ -391,7 +409,7 @@ export class SpecReviewPanel {
 
   texts() {
     const r = this.review();
-    return r?.status === "ready" ? reviewRows(r, this.mode) : [];
+    return r?.status === "ready" ? reviewRows(r, this.mode, this.whole) : [];
   }
 
   rowId(k) {
@@ -463,7 +481,7 @@ export class SpecReviewPanel {
           .when(ready, (e) => e.tooltip(`${r.branch ?? "detached HEAD"}\n${r.dir}`)))
         .when(ready && Boolean(r.base) && !this.hasChanges(r), (e) => e.child(div().id("review-same").flex_none().text_size(uiSize(c, 12)).text_color(t.muted).tooltip(`Since ${since}`).child("No changes")))
         .when(ready && this.hasChanges(r), (e) => e.child(h_flex().flex_none().gap(2)
-          .child(tab("changes", "Changes", `Since ${since}`)).child(tab("full", "Full text", "Everything, with the changes marked")))))
+          .child(tab("changes", "Changes", `Since ${since}`)).child(tab("full", "All", "The whole change, with what is new since then marked")))))
       .children((r.warnings ?? []).map((w, i) => this.note(`review-warning-${i}`, w, t.ansi3, t, c)))
       .when(r.status === "error", (e) => e.child(this.note("review-error", r.error, t.ansi1, t, c)));
   }
@@ -551,7 +569,7 @@ export class SpecReviewPanel {
     const target = this.target(row);
     const { kind, name } = headingParts(s);
     const scenario = kind === "Scenario";
-    const diff = this.mode === "changes" && s.change === "changed";
+    const diff = (this.mode === "changes" || row.against) && s.change === "changed";
     const before = rows[i - 1];
     const under = this.mode === "changes" ? orphanOf(row, rows, i) : null;
     const delta = DELTA.exec(s.heading);
@@ -565,8 +583,24 @@ export class SpecReviewPanel {
       .children(under ? [div().text_size(uiSize(c, 12)).text_color(t.muted).child(under)] : [])
       .when(s.level > 0, (e) => e.child(h_flex().gap(8).items_center().child(heading)
         .when(Boolean(word), (b) => b.child(div().flex_none().text_size(uiSize(c, 12)).text_color(t.muted).child(word)))))
+      .children(row.replaces ? [this.replaced(row, i, t, c)] : [])
       .children(diff ? [this.changes(row, i, width, t, c)] : s.body.trim() ? [div().when(s.change === "removed", (e) => e.opacity(0.6)).child(this.body(row, i, t, c))] : [])
       .children(this.thread(target, `s${i}`, t, c)));
+  }
+
+  // Under a modified requirement: what it is compared with, and the way to its full text.
+  replaced(row, i, t, c) {
+    const { from, also, sections } = row.replaces;
+    const kept = sections.filter((s) => s.change === "same" && headingParts(s).kind === "Scenario").length;
+    const line = !from ? "No earlier text found"
+      : !row.against ? "Full text"
+      : [sections.every((s) => s.change === "same") ? `Same as ${sourceName(from)}` : `Compared with ${sourceName(from)}`, ...(kept ? [`${plural(kept, "unchanged scenario")} hidden`] : [])].join(" · ");
+    return v_flex().gap(4).text_size(uiSize(c, 12)).text_color(t.muted)
+      .child(h_flex().gap(10).items_center()
+        .child(div().id(`review-from-${i}`).min_w(0).truncate().when(!from, (e) => e.text_color(t.ansi3)).tooltip(from ? line : "Neither openspec/specs nor another active change has this requirement").child(line))
+        .when(Boolean(from), (e) => e.child(div().id(`review-whole-${i}`).flex_none().cursor_pointer().text_color(t.foreground).hover((s) => s.underline())
+          .on_click((_e, cx) => this.toggleWhole(row, cx)).child(row.against ? "Show full text" : "Show changes"))))
+      .children(also.length ? [this.note(`review-also-${i}`, `Also changed in ${also.join(", ")}`, t.ansi3, t, c)] : []);
   }
 
   body(row, i, t, c) {
@@ -702,7 +736,7 @@ export class SpecReviewPanel {
     return {
       status: r.status, error: r.error ?? null, gate: r.gate ?? null, change: r.change ?? null, dir: r.dir ?? null, branch: r.branch ?? null, mode: this.mode,
       base: r.base ?? null, warnings: r.warnings ?? [], edited: r.edited ?? [], reading: this.reading(), outline: this.outlineOpen,
-      rows: r.status === "ready" ? reviewRows(r, this.mode).map((x) => (x.section ? `${x.file.path} · ${x.section.heading} · ${x.section.change}` : `${x.file.path} · ${x.file.change}`)) : [],
+      rows: r.status === "ready" ? this.texts().map((x) => (x.section ? `${x.file.path} · ${x.section.heading} · ${x.section.change}${x.replaces ? ` · ${sourceName(x.replaces.from)}` : ""}` : `${x.file.path} · ${x.file.change}`)) : [],
       comments: this.comments, editing: this.editing ? { ...this.editing, text: this.field.value() } : null, blocked: this.blocked(),
       decisions: this.form?.debugState() ?? null,
     };

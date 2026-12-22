@@ -204,11 +204,46 @@ test("skip_specs shows the proposal alone; other questions are untouched; a brok
   }
 });
 
+test("a modified requirement is compared with the current spec, or with the active change that adds it", async () => {
+  const r = repo();
+  const req = (name: string, text: string, ...scenarios: string[]) => `### Requirement: ${name}\n${text}\n\n${scenarios.join("\n")}`;
+  const open = scenario("Open", "it opens"), close = scenario("Close", "it closes"), swipe = "#### Scenario: Swipe\n- **WHEN** the user swipes it down\n- **THEN** it hides\n";
+  r.put("../../specs/shop/panel/spec.md", `## Purpose\n\nThe panel.\n\n## Requirements\n\n${req("Panel", "It SHALL show the sum.", open, close)}\n${req("Old name", "It SHALL stay.", open)}`);
+  const other = (name: string, created: string, text: string) => {
+    r.put(`../${name}/.openspec.yaml`, `schema: spec-driven\ncreated: ${created}\n`);
+    r.put(`../${name}/specs/shop/panel/spec.md`, text);
+  };
+  other("new-0-base", "2026-12-01", `## ADDED Requirements\n\n${req("Badge", "It SHALL count items.", open)}\n## MODIFIED Requirements\n\n${req("Panel", "It SHALL show two sums.", open, close)}`);
+  other("new-2-later", "2026-12-30", `## MODIFIED Requirements\n\n${req("Badge", "Written on top of this change.", open)}`);
+  r.put("proposal.md", PROPOSAL);
+  r.put("specs/shop/panel/spec.md", ["## RENAMED Requirements\n\n- FROM: `### Requirement: Old name`\n- TO: `### Requirement: New name`\n\n## MODIFIED Requirements\n",
+    req("Panel", "It SHALL show the total.", open, swipe), req("Badge", "It SHALL count clinics.", open), req("New name", "It SHALL stay.", open), req("Typo", "Nobody has it.", open)].join("\n"));
+  const h = await start("spec-review-modified", r, [step("gate", `openspec-review:spec:${r.dir}`)]);
+  try {
+    const d = await ask(h, "gate");
+    const sections = d.review.files[1].sections;
+    const of = (name: string) => sections.find((s: any) => s.heading === `Requirement: ${name}`).replaces;
+    const seen = (name: string) => of(name).sections.map((s: any) => `${s.heading.replace(/^\w+: /, "")}:${s.change}`);
+    assert.deepEqual([of("Panel").from, of("Panel").also], [{ kind: "spec" }, ["new-0-base"]]);
+    assert.deepEqual(seen("Panel"), ["Panel:changed", "Open:same", "Close:removed", "Swipe:new"]);
+    const swiped = sections.find((s: any) => s.heading === "Scenario: Swipe");
+    assert.deepEqual([of("Panel").sections[3].line, of("Panel").sections[3].key], [swiped.line, swiped.key], "a comment on the difference is on the file's own line");
+    assert.deepEqual([of("Badge").from, of("Badge").also, seen("Badge")], [{ kind: "change", name: "new-0-base" }, [], ["Badge:changed", "Open:same"]]);
+    assert.deepEqual([of("New name").from, seen("New name")], [{ kind: "spec" }, ["New name:changed", "Open:same"]]);
+    assert.deepEqual(of("Typo"), { from: null, also: [], sections: [] });
+    await h.client.req("dialog_answer", approve(d));
+  } finally {
+    await h.stop();
+    r.done();
+  }
+});
+
 test("sections: headings in fences don't count, a renamed scenario is one change, a new or deleted file is whole", async () => {
   assert.deepEqual(headings("# A\n~~~\n## no\n```\n~~~\n## B ##\n").map((h) => [h.heading, h.line]), [["A", 1], ["B", 6]]);
   const of = (d: Awaited<ReturnType<typeof compare>>) => d.sections.map((s) => `${s.heading}:${s.change}`);
   assert.deepEqual(of(await compare("a.md", "## A\n\nx\n\n## B\n\ny\n", "## A\n\nx\n\n## C\n\ny\n")), ["A:same", "C:changed"]);
   assert.deepEqual(of(await compare("a.md", "## A\n\nx\n", "## A\n\nx\n\n## B\n\ny\n")), ["A:same", "B:new"]);
+  assert.deepEqual(of(await compare("a.md", "## A\n\nx", "## A\n\nx\n\n## B\n\ny")), ["A:same", "B:new"], "a missing last line break is no change");
   assert.deepEqual(of(await compare("a.md", "", "## A\n\nx\n")), ["A:new"]);
   assert.deepEqual(of(await compare("a.md", "## A\n\nx\n\n## B\n\ny", null)), ["A:removed", "B:removed"]);
   assert.deepEqual(of(await compare("a.md", "intro\n\n## A\n", "intro!\n\n## A\n")), [":changed", "A:same"]);

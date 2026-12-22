@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Scene: an OpenSpec change is reviewed in the chat. The spec gate shows the change in the conversation, from its
-# start, Enter approves nothing, unsent comments survive a dismissed question and a reload, they go back to Claude
+# start, a modified requirement as its difference from the current spec, Enter approves nothing, unsent comments survive a dismissed question and a reload, they go back to Claude
 # Code with what the composer says, the second review shows the diff, an edit on disk stops the approval, and the
 # plan gate keeps its decision questions.
 #   tests/box/box scene <item> tests/box/scenes/spec-review.sh --run after
@@ -59,6 +59,47 @@ The total SHALL come from `total_price`.
 - **WHEN** no item is checked
 - **THEN** the total reads «0 ₽» and checkout is disabled
 MD
+    mkdir -p "$PROJ/openspec/specs/shop/panel" "$DIR/specs/shop/panel"
+    cat > "$PROJ/openspec/specs/shop/panel/spec.md" <<'MD'
+## Purpose
+
+The cart panel over the showcase.
+
+## Requirements
+
+### Requirement: Cart panel
+The panel SHALL show the number of tests and the sum, and SHALL stay above the navigation bar while the list scrolls.
+
+#### Scenario: Tests in the cart
+- **WHEN** the cart has 3 tests for 1 500 ₽
+- **THEN** the panel reads «3 анализа» and «1 500 ₽»
+
+#### Scenario: Empty cart
+- **WHEN** the cart is empty
+- **THEN** the panel is hidden
+
+#### Scenario: Swipe down
+- **WHEN** the user swipes the panel down
+- **THEN** the panel is hidden until the next change of the cart
+MD
+    cat > "$DIR/specs/shop/panel/spec.md" <<'MD'
+## MODIFIED Requirements
+
+### Requirement: Cart panel
+The panel SHALL show the number of tests and the total price, and SHALL stay above the navigation bar while the list scrolls.
+
+#### Scenario: Tests in the cart
+- **WHEN** the cart has 3 tests for 1 500 ₽
+- **THEN** the panel reads «3 анализа» and «Итого 1 500 ₽»
+
+#### Scenario: Empty cart
+- **WHEN** the cart is empty
+- **THEN** the panel is hidden
+
+#### Scenario: Open the cart
+- **WHEN** the user taps the panel
+- **THEN** the cart screen opens
+MD
     cat > "$DIR/design.md" <<'MD'
 ## Context
 
@@ -98,6 +139,14 @@ JSON
     for _ in 1 2 3; do app key Return; sleep 0.15; done
     app key Escape; sleep 0.2
     app dbg "(d.get('review') or {}).get('status')" > /home/box/out/after-enter
+    panel="' | '.join(x.split(' · ', 1)[1] for x in d['review']['rows'] if 'shop/panel' in x)"
+    app dbg "$panel" > /home/box/out/modified
+    app do 'chat.click:review:go:specs/shop/panel/spec.md:Requirement: Cart panel' >/dev/null
+    sleep 0.6; shot 1b-modified
+    app do 'chat.click:review:whole:specs/shop/panel/spec.md:Requirement: Cart panel' >/dev/null
+    sleep 0.6; shot 1c-modified-full
+    app dbg "$panel" > /home/box/out/modified-full
+    app do 'chat.click:review:whole:specs/shop/panel/spec.md:Requirement: Cart panel' >/dev/null
     app do 'chat.click:review:comment:specs/shop/cart/spec.md:Scenario: Place not chosen' >/dev/null
     sleep 0.4
     app type "Say the city too"
@@ -164,6 +213,8 @@ JSON
     o=/home/box/out
     [ ! -e $o/scene-fail ] || { cat $o/scene-fail; exit 1; }
     grep -q ready $o/after-enter || { echo "FAIL Enter or Esc closed the review"; exit 1; }
+    [ "$(cat $o/modified)" = "same | MODIFIED Requirements · same | Requirement: Cart panel · changed · the current spec | Scenario: Tests in the cart · changed | Scenario: Swipe down · removed | Scenario: Open the cart · new" ] || { echo "FAIL the modified requirement: $(cat $o/modified)"; exit 1; }
+    grep -q "Scenario: Empty cart" $o/modified-full && ! grep -q removed $o/modified-full || { echo "FAIL its full text: $(cat $o/modified-full)"; exit 1; }
     grep -q "Request changes" $o/approve-with-comment || { echo "FAIL Approve is possible with an unsent comment"; exit 1; }
     grep -q "Say the city too" $o/changes-answer && grep -q "Scenario: Place not chosen" $o/changes-answer || { echo "FAIL the comment lost its text or heading: $(cat $o/changes-answer)"; exit 1; }
     grep -q "And keep it short" $o/changes-answer || { echo "FAIL the composer's text was not sent with the comments: $(cat $o/changes-answer)"; exit 1; }

@@ -41,7 +41,8 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
   `/tui` continues the session there.
 - **OpenSpec review** - when a skill asks you to approve a change, the chat opens
   its proposal and specs (or design and tasks). Comment on sections, send the
-  comments together, and see only what changed the next time.
+  comments together, and see only what changed the next time. A modified
+  requirement shows as a diff against the text it replaces.
 - **`/fork`** - a new session up to any earlier message, with that message
   back in the composer.
 - **Continue as chat** - right-click a running Pi, Claude Code, Codex or

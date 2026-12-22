@@ -1242,6 +1242,12 @@ openspec-review:<gate>:<absolute path of openspec/changes/<name>>
 ready review has the files cut into sections by heading, each with its `change` (`same`, `changed`, `new`,
 `removed`) and `diff`, the `base` it was compared with, `warnings`, and `revision`, a hash of the text shown.
 
+A requirement under `## MODIFIED Requirements` repeats its whole text, so it also has `replaces`: its sections
+against the text it replaces, with the scenarios it drops. `from` is where that text is: `openspec/specs/`, or, for
+a requirement not there yet, the latest other active change that has it and wasn't `created` after this one. A name from
+`RENAMED Requirements` is followed. `from: null` means no earlier text was found. `also` names other such changes with
+the same requirement. The hash doesn't include the replaced text.
+
 ### Ops
 
 `dialog_answer` for such a dialog needs `review`; without it the host refuses the answer (`cancelled` still works).
@@ -1259,8 +1265,9 @@ Either decision saves the shown text as the snapshot of this gate and folder in 
 
 The change is a card at the end of the conversation, in the chat's own column, and the timeline scrolls to its start
 when the question arrives. Its rows are ordinary timeline rows, so only those on screen are built. A section's
-comment button shows while the pointer is over it. `Changes` shows only the changed sections, `Full text`
-everything with the changes marked in the margin. The card is gone once the question is answered.
+comment button shows while the pointer is over it. `Changes` shows only the sections changed since `base`, `All`
+everything with those changes marked in the margin. In `All` a modified requirement is its difference from the text it
+replaces; `Show full text` under its name shows it whole. The card is gone once the question is answered.
 
 A card above the composer has the contents menu, named after the file being read, and the two decisions. What the
 composer sends meanwhile is a comment on the whole change: Enter requests changes with it and the section comments.
