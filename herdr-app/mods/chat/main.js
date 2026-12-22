@@ -187,7 +187,7 @@ export default class HerdrChat extends View {
     this.planCards = new PlanCards(this);
     this.mcpCards = new McpCards(this);
     this.secretCards = new SecretCards(this);
-    this.specReview = new SpecReviewPanel(this, cx);
+    this.specReview = new SpecReviewPanel(this);
     this.picker = null;
     this.catalogs = new Map(); // agent → its model catalog (catalog.js), for the picker while the agent is still open
     this.catalogScopes = new Map(); // agent → envCommand catalog scope (null when unscoped)
@@ -503,10 +503,6 @@ export default class HerdrChat extends View {
   }
 
   modalOpen() {
-    return this.coveringModal() || Boolean(this.specReview?.shown());
-  }
-
-  coveringModal() {
     return Boolean(this.mcpCards?.active || this.planCards?.save || this.rewindAsk || this.bgWork?.open);
   }
 
@@ -514,8 +510,8 @@ export default class HerdrChat extends View {
     const me = this.myPane();
     if (me && focused()?.tab !== me.tab) return; // never take the keyboard from another tab
     if (this.planCards?.save) this.planCards.save.field.focus();
-    else if (this.coveringModal()) this.modalFocus.focus();
-    else if (this.specReview.shown()) { if (this.specReview.field) this.specReview.field.focus(); else this.specReview.focus.focus(); }
+    else if (this.modalOpen()) this.modalFocus.focus();
+    else if (this.specReview.dialog() && this.specReview.field) this.specReview.field.focus();
     else if (this.chipPopover.field) this.chipPopover.field.focus();
     else if (this.picker) this.picker.focus();
     else if (this.dialog.form && !this.dialog.form.collapsed) {
@@ -1482,6 +1478,7 @@ export default class HerdrChat extends View {
         return;
       }
     }
+    if (this.visibleDialog()?.review && this.conn.status === "connected") return this.specReview.send(this.quotes.wrap(text, this.composer), images, cx);
     if (this.conn.status !== "connected") {
       this.editingQueued = editing;
       return this.sendWarning("Not connected: message not sent", "Reconnecting to the environment. Try again once it is connected.", cx);
@@ -2790,7 +2787,7 @@ export default class HerdrChat extends View {
     else if (a === "herdrchat_escape") {
       if (m) this.composer.menu = null;
       else if (this.editingQueued?.id) this.finishRevision(cx, "cancel");
-      else if (dlg?.review) this.specReview.setOpen(true, cx);
+      else if (dlg?.review) return; // its comments took time: only its own ✕ closes it
       else if (this.visibleDialog()) this.answer("cancel", null, cx);
       else if (this.store.working()) this.abort(cx);
       else if (this.peekMode) return this.closePeek();
@@ -2840,10 +2837,10 @@ export default class HerdrChat extends View {
     this.dialog.responding = true;
     if (this.dialog.form) this.dialog.form.disabled = true;
     this.fire("dialog_answer", args, cx, undefined, () => {
-      if (this.dialog.id === d.id) { this.dialog.responding = false; this.focusInput(); }
+      if (this.dialog.id === d.id) { this.dialog.responding = false; this.specReview.failed(); this.focusInput(); }
     });
     cx.notify();
-    if (!d.review) this.composer.focus();
+    this.composer.focus();
   }
 
   toggle(id, cx) {
@@ -4495,11 +4492,7 @@ export default class HerdrChat extends View {
         const t = theme();
         el = h_flex().size_full().bg(t.background).child(div().flex_1().min_w(0).h_full().child(el)).child(detailsCard(this, t));
       }
-      if (this.specReview.shown()) {
-        const t = diffTheme(theme(), this.appearance, settings()?.dark !== false);
-        el = div().relative().size_full().child(el).child(blocking(this.specReview.view(t, this.ctx(t), this.heightPt / uiScale())));
-      }
-      if (this.coveringModal()) {
+      if (this.modalOpen()) {
         const t = theme(), c = this.ctx(t), height = this.heightPt / uiScale();
         const signIn = this.mcpCards?.active;
         const content = signIn ? div().w(Math.min(440, this.width - 32)).max_h(height - 32).overflow_y_scroll().id("signin-dialog")
@@ -4563,6 +4556,7 @@ export default class HerdrChat extends View {
     if (this.find.open && rows.length) rows[0].gap = Math.max(56, rows[0].gap ?? 0);
     this.children = rows.children;
     const c = this.ctx(t);
+    rows.push(...this.specReview.rows(rows.length, c));
     const empty = this.isEmpty();
     const banner = this.banner(t);
     const widgets = s.capabilities?.extensionUi === false ? [] : s.widgets;
@@ -4599,7 +4593,7 @@ export default class HerdrChat extends View {
       busy: this.sending || Boolean(this.stopPhase), held: Boolean(this.heldSend) || Date.now() < this.stopGuardUntil, updating: Boolean(this.editingQueued?.id),
       suggestion: !this.store.working() && !this.visibleDialog() && !this.editingQueued && this.store.state.suggestion,
       acceptSuggestion: text => text === this.store.state.suggestion && !this.store.working() && !this.visibleDialog(),
-      placeholder: this.visibleDialog()?.method === "permission" ? "Redirect the agent or give feedback…" : this.undecided() ? "Choose a model to start…" : null,
+      placeholder: this.visibleDialog()?.method === "permission" ? "Redirect the agent or give feedback…" : this.visibleDialog()?.review ? "Say what should change…" : this.undecided() ? "Choose a model to start…" : null,
       resumable: !shell && this.canResume(), canSteer: s.capabilities?.steer, queue: cx => this.send(cx, "followUp"),
       followUp: this.editingQueued?.lane === "followUp" || (working && !s.capabilities?.steer),
       stopPhase: this.stopPhase, guardSend: () => Date.now() < this.stopGuardUntil, promptLengthError: this.promptTooLong, editing: Boolean(this.editingQueued), action: (a, cx) => this.action(a, cx), attach: (cx, folder) => this.pickAttachments(cx, folder), securePastedSecrets: (cx) => this.securePastedSecrets(cx) }))
@@ -4756,7 +4750,7 @@ export default class HerdrChat extends View {
     if (banner) root = root.child(div().flex_none().pt(10).child(this.column(div().child(banner))));
     const overlayH = this.overlayH();
     if (overlayH + CLEAR !== this.timeline.pad) this.debug.mark();
-    const timeline = this.timeline.view(rows, (r) => this.column(row(r, c)), {
+    const timeline = this.timeline.view(rows, (r) => this.column(r.kind === "review" ? this.specReview.rowView(r, t, c) : row(r, c)), {
       onNearTop: () => this.wantOlder(),
       thumb: settings()?.dark === false ? "#d9d9d9" : alpha("#ffffff", 0.36),
       thumbHover: settings()?.dark === false ? "#bfbfbf" : alpha("#ffffff", 0.45),
@@ -4810,7 +4804,7 @@ export default class HerdrChat extends View {
   // and no field there is open.
   typeToComposer(e, cx) {
     const ch = typedChar(e);
-    if (!ch || this.composer.fenceEdit || this.chipPopover.open || this.composer.focused || this.picker || this.find.open || this.modalOpen() || this.store.state.dialog) return;
+    if (!ch || this.composer.fenceEdit || this.chipPopover.open || this.composer.focused || this.picker || this.find.open || this.modalOpen() || (this.store.state.dialog && !this.store.state.dialog.review) || this.specReview.typing()) return;
     if (this.composer?.pastedSecrets?.editor || this.planCards.save || [...this.mcpCards.flows.values()].some((f) => f?.field) || this.secretCards?.hasFocusField() || Boolean(this.composer?.pastedSecrets?.openId)) return;
     cx.stop_propagation();
     this.composer.focus();

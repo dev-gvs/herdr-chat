@@ -26,7 +26,7 @@ export function restoreDraft(id, composer, draft) {
 }
 
 export function blocked(chat) {
-  return Boolean(chat.modalOpen() || chat.store.state.dialog || chat.picker || chat.find.open ||
+  return Boolean(chat.modalOpen() || (chat.store.state.dialog && !chat.store.state.dialog.review) || chat.specReview?.typing() || chat.picker || chat.find.open ||
     chat.composer.menu?.items?.length || chat.chipPopover.open || chat.stash.open ||
     chat.fileMenu.open || chat.media.open || chat.detailsOpen || chat.relatedOpen ||
     chat.limitsOpen || chat.statusesOpen || chat.planCards.menu || chat.planCards.save ||

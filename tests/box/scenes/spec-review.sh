@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Scene: an OpenSpec change is reviewed in the chat. The spec gate opens over the pane by itself, Enter approves
-# nothing, unsent comments survive a dismissed question and a reload, they go back to Claude Code, the second
-# review shows the diff, an edit on disk stops the approval, and the plan gate keeps its decision question.
+# Scene: an OpenSpec change is reviewed in the chat. The spec gate shows the change in the conversation, from its
+# start, Enter approves nothing, unsent comments survive a dismissed question and a reload, they go back to Claude
+# Code with what the composer says, the second review shows the diff, an edit on disk stops the approval, and the
+# plan gate keeps its decision questions.
 #   tests/box/box scene <item> tests/box/scenes/spec-review.sh --run after
 set -euo pipefail
 app() { /opt/box/app.sh "$@"; }
@@ -92,10 +93,11 @@ JSON
   play)
     app type "the spec gate"; app key Return
     want 'd["review"]["status"]' ready
-    want 'd["review"]["open"]' true
     sleep 0.6; shot 1-spec-gate
+    want 'd["review"]["reading"]' 0
     for _ in 1 2 3; do app key Return; sleep 0.15; done
-    app dbg "(d.get('review') or {}).get('open')" > /home/box/out/after-enter
+    app key Escape; sleep 0.2
+    app dbg "(d.get('review') or {}).get('status')" > /home/box/out/after-enter
     app do 'chat.click:review:comment:specs/shop/cart/spec.md:Scenario: Place not chosen' >/dev/null
     sleep 0.4
     app type "Say the city too"
@@ -104,9 +106,9 @@ JSON
     want 'len(d["review"]["comments"])' 1
     sleep 0.3; shot 3-comment-saved
     app dbg "d['review']['blocked']" > /home/box/out/approve-with-comment
-    app key Escape
-    want 'd["review"]["open"]' false
-    sleep 0.3; shot 4-hidden
+    app do chat.click:review:outline >/dev/null
+    sleep 0.4; shot 4-outline
+    app do chat.click:review:outline >/dev/null
     app do chat.click:review:dismiss >/dev/null
     want 'd["phase"]' idle
     app type "the spec gate"; app key Return
@@ -125,9 +127,12 @@ JSON
     sleep 0.3; shot 4b-reloaded
     app key Escape
     want 'd["review"]["editing"]' null
+    app type "And keep it short"
+    sleep 0.3; shot 4c-composer
     app do chat.click:review:send >/dev/null
     want 'd["phase"]' idle
     app dbg "d['lastAnswer']" > /home/box/out/changes-answer
+    want 'd["composer"]' ""
     sed -i 's/и «Доступно в 48 клиниках»/и «Доступно в 48 клиниках Москвы»/; s/and «Доступно в 48 клиниках»/and «Доступно в 48 клиниках Москвы»/' "$DIR/specs/shop/cart/spec.md"
     app type "the spec gate again"; app key Return
     want 'd["review"]["status"]' ready
@@ -158,9 +163,10 @@ JSON
   check)
     o=/home/box/out
     [ ! -e $o/scene-fail ] || { cat $o/scene-fail; exit 1; }
-    grep -qi true $o/after-enter || { echo "FAIL Enter closed the review"; exit 1; }
+    grep -q ready $o/after-enter || { echo "FAIL Enter or Esc closed the review"; exit 1; }
     grep -q "Request changes" $o/approve-with-comment || { echo "FAIL Approve is possible with an unsent comment"; exit 1; }
     grep -q "Say the city too" $o/changes-answer && grep -q "Scenario: Place not chosen" $o/changes-answer || { echo "FAIL the comment lost its text or heading: $(cat $o/changes-answer)"; exit 1; }
+    grep -q "And keep it short" $o/changes-answer || { echo "FAIL the composer's text was not sent with the comments: $(cat $o/changes-answer)"; exit 1; }
     [ "$(cat $o/rereview)" = "changes specs/shop/cart/spec.md · changed | specs/shop/cart/spec.md · Scenario: Place not chosen · changed" ] || { echo "FAIL the second review: $(cat $o/rereview)"; exit 1; }
     [ "$(cat $o/approved)" = approve ] || { echo "FAIL not approved: $(cat $o/approved)"; exit 1; }
     grep -q "decision questions" $o/plan-blocked || { echo "FAIL the plan can be approved without its decisions: $(cat $o/plan-blocked)"; exit 1; }

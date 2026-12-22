@@ -60,7 +60,7 @@ export class Timeline {
   }
 
   h(r) {
-    return this.heights.get(r.id) ?? EST[r.kind === "item" ? r.item.kind : r.kind] ?? 60;
+    return this.heights.get(r.id) ?? r.est ?? EST[r.kind === "item" ? r.item.kind : r.kind] ?? 60;
   }
 
   // The wheel over the timeline, or over the composer floating on it (main.js `blocking`).

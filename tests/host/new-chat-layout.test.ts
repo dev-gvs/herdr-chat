@@ -124,6 +124,7 @@ test("empty-state starting banner renders as an absolute overlay so the centered
     groupAnims: new Map(),
     codeViews: new Map(),
     planCards: {},
+    specReview: { rows: () => [] },
     mcpCards: {},
     media: {},
     picker: null,

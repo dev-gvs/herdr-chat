@@ -1,11 +1,12 @@
-// The review of an OpenSpec change behind a gate question (a questions dialog with `review`, host/specreview.ts):
-// the change's files over the whole pane, comments on their sections, and the two decisions in a pinned footer.
-// Neither decision has a key: Enter only ever types or answers a decision question.
+// The review of an OpenSpec change behind a gate question (a questions dialog with `review`, host/specreview.ts).
+// The change's files are rows at the end of the conversation, drawn as one card like a proposed plan's, with
+// comments on their sections. The decisions are in a card above the composer, and what the composer sends
+// meanwhile is a comment on the whole change. No key approves.
 
 import { uiSize } from "./appearance.js";
 import { div } from "gpui-kit";
-import { v_flex, h_flex, ScrollHandle, TextareaState, Textarea } from "gpui-base";
-import { alpha, glass, icon, plural } from "./util.js";
+import { v_flex, h_flex, Popover, TextareaState, Textarea } from "gpui-base";
+import { alertGlass, alpha, icon, plural } from "./util.js";
 import { PLATFORM } from "./platform.js";
 import { QuestionsForm } from "./questions.js";
 import { proseBox } from "./cards.js";
@@ -13,13 +14,10 @@ import { diffView, markdown } from "./rich.js";
 import { intraLineRanges } from "./diffmath.js";
 import { DraftStore } from "./draftstore.js";
 
-const GATE = { spec: "Spec review", plan: "Plan review", amend: "Spec amendment" };
-const WHOLE = { file: null, key: "", heading: "", line: null };
+const GATE = { spec: ["Spec", "Spec review"], plan: ["Plan", "Plan review"], amend: ["Amendment", "Spec amendment"] };
+const TOP = 12; // the card's top border is this far under its first row's top: clear of the timeline's fade
+const READ_AT = 72; // the row this far under the timeline's top is the one being read
 const DELTA = /^(ADDED|MODIFIED|REMOVED|RENAMED) Requirements$/i;
-const READING = 720; // the text's widest, layout px
-const MARGIN = 28;
-const RAIL = 212;
-const RAIL_FROM = 900; // the pane width that has room for the outline
 const same = (a, b) => a.file === b.file && a.key === b.key;
 
 // "Requirement: X" and "Scenario: Y" as a kind and a name.
@@ -97,7 +95,13 @@ const outlined = (row, rows, i) => {
   return headingParts(s).kind === "Scenario" ? Boolean(orphanOf(row, rows, i)) : s.level <= 3;
 };
 
-// What the scroll area shows, in order: each file's header, then its sections. "changes" leaves the unchanged
+// About how tall a section is, layout px, until it is drawn once.
+const guess = (row, perLine) => {
+  const text = row.section?.body ?? "";
+  return 56 + 24 * text.split("\n").reduce((n, l) => n + Math.ceil(l.length / perLine), 0);
+};
+
+// The text, in order: each file's header, then its sections. "changes" leaves the unchanged
 // ones out.
 export function reviewRows(review, mode) {
   const rows = [];
@@ -115,11 +119,8 @@ const drafts = new DraftStore("review"); // by gate and change folder
 
 export class SpecReviewPanel {
   // v: the view (main.js).
-  constructor(v, cx) {
+  constructor(v) {
     this.v = v;
-    this.focus = cx.focus_handle();
-    this.scroll = ScrollHandle.new();
-    this.railScroll = ScrollHandle.new();
     this.id = null;
     this.reset();
   }
@@ -131,15 +132,16 @@ export class SpecReviewPanel {
     this.form = null;
     this.editing = null; // the target (file, key…) whose comment is being written
     this.comments = [];
-    this.open = false;
     this.mode = null;
-    this.at = 0;
+    this.list = []; // the rows on screen order (rows())
+    this.above = null; // how many rows of the conversation are above them
+    this.outlineOpen = false;
     this.hover = null;
-    this.heights = [];
-    this.following = false;
+    this.before = ""; // the composer's text when the review came
     this.draftKey = null;
     this.draftSaved = null;
     this.sent = false;
+    this.said = false; // the composer's text went with it
   }
 
   dialog() {
@@ -151,23 +153,27 @@ export class SpecReviewPanel {
     return this.dialog()?.review ?? null;
   }
 
-  shown() {
-    return this.open && Boolean(this.dialog());
+  // The review has the keyboard: a comment or a decision's own answer is being typed.
+  typing() {
+    return Boolean(this.dialog() && (this.field || this.form?.otherFocus));
   }
 
-  // Runs with the dialog on every state change (task or event context: fields are made here). True: it opened, or closed
-  // while on screen, so the keyboard has to move.
+  // Runs with the dialog on every state change (task or event context: fields are made here). True: a review came or
+  // went, so the keyboard may have to move.
   sync(dialog, cx) {
     const d = dialog?.review ? dialog : null;
-    const moved = d ? d.id !== this.id : this.open;
-    if ((d?.id ?? null) !== this.id) {
-      if (this.sent && this.draftKey) drafts.put(this.draftKey, null);
+    const moved = (d?.id ?? null) !== this.id;
+    if (moved) {
+      if (this.sent) {
+        if (this.draftKey) drafts.put(this.draftKey, null);
+        if (this.said) { this.v.quotes.clear(); this.v.composer.clear(); }
+      }
+      if (this.id) this.v.timeline.toBottom();
       this.reset();
       this.id = d?.id ?? null;
       this.v.flashText = null; // an error of the review before it
       if (d) {
-        this.open = true;
-        this.scroll.scroll_to_item(0);
+        this.before = this.v.composer.value;
         const decisions = d.questions.slice(1);
         if (decisions.length) this.form = new QuestionsForm(decisions, { onChange: () => { this.saveDraft(); this.v.debug?.mark(); }, focusComposer: () => {} });
         for (const f of this.form?.others.values() ?? []) f.set_auto_grow(1, 6);
@@ -175,6 +181,7 @@ export class SpecReviewPanel {
     }
     if (d?.review.status === "ready" && !this.mode) {
       this.mode = this.hasChanges(d.review) ? "changes" : "full";
+      this.v.timeline.reveal(this.rowId("head"), 0, 0);
       const id = d.id;
       cx?.spawn(async (cx) => {
         const key = `${d.review.gate}:${d.review.dir}`;
@@ -219,18 +226,9 @@ export class SpecReviewPanel {
 
   // ---- acts -------------------------------------------------------------------------
 
-  setOpen(open, cx) {
-    this.open = open;
-    if (open) this.focus.focus();
-    else this.v.composer.focus();
-    this.changed(cx);
-  }
-
   setMode(mode, cx) {
     this.mode = mode;
-    this.at = 0;
-    this.heights = [];
-    this.scroll.scroll_to_item(0);
+    this.v.timeline.reveal(this.rowId("head"), 0, 0);
     this.changed(cx);
   }
 
@@ -240,15 +238,13 @@ export class SpecReviewPanel {
     cx?.notify();
   }
 
+  // To row i of the text; past its end, to the decisions.
   go(i, cx) {
-    const n = reviewRows(this.review(), this.mode).length + Number(Boolean(this.form));
-    this.at = Math.max(0, Math.min(n - 1, i));
-    // The handle scrolls as little as it can, so a jump down asks for the last row that still fits under the target.
-    let to = this.at;
-    const top = this.heights.slice(0, this.at).reduce((a, b) => a + (b ?? 0), 0);
-    if (top > this.scroll.offset().y) for (let y = this.heights[to] ?? 0; to + 1 < n && (y += this.heights[to + 1] ?? Infinity) <= this.scroll.viewport_size().height;) to++;
-    this.scroll.scroll_to_item(to);
-    this.showInRail();
+    this.outlineOpen = false;
+    const row = this.texts()[i];
+    this.v.timeline.reveal(row ? this.rowId(i) : this.rowId("decisions"), 0, i ? -4 : 0);
+    // The timeline settles after a few frames, and the card says what is being read.
+    cx?.timer?.after(60, (cx) => this.changed(cx));
     this.changed(cx);
   }
 
@@ -287,18 +283,13 @@ export class SpecReviewPanel {
 
   finishEdit(save, cx) {
     if (save) this.keep(); else this.closeEditor();
-    this.focus.focus();
+    this.v.composer.focus();
     this.changed(cx);
   }
 
   remove(c, cx) {
     this.comments = this.comments.filter((x) => !same(x, c));
     this.changed(cx);
-  }
-
-  escape(cx) {
-    if (this.editing) return this.finishEdit(false, cx);
-    this.setOpen(false, cx);
   }
 
   busy() {
@@ -325,10 +316,25 @@ export class SpecReviewPanel {
     this.v.answer("review", { review: { action: "approve", revision: this.review().revision }, answers: this.form?.answers() ?? {} }, cx);
   }
 
+  // The composer has something about the change. A draft from before the review is not about it.
+  noted() {
+    const c = this.v.composer;
+    return Boolean(c.chips.length || (c.value.trim() && c.value !== this.before));
+  }
+
   requestChanges(cx) {
     if (this.busy()) return;
     this.keep();
-    if (!this.comments.length) return this.edit(WHOLE, cx);
+    if (this.noted()) return this.v.send(cx);
+    if (this.comments.length) return this.send("", [], cx);
+    this.v.composer.focus();
+    this.v.flash("Say what should change, here or on a section", cx);
+  }
+
+  // Sends the comments back, with the composer's text as one on the whole change.
+  send(text, files, cx) {
+    if (this.busy()) return;
+    this.keep();
     const answers = {};
     for (const q of this.form?.questions ?? []) {
       const picked = [...this.form.picked.get(q.id), this.form.otherText(q)].filter(Boolean);
@@ -343,17 +349,25 @@ export class SpecReviewPanel {
       const { file, heading, line } = now.get(`${x.file}\0${x.key}`) ?? x;
       return { file, heading, line, text: x.text };
     });
+    const whole = [text, ...files.map((f) => `@${JSON.stringify(f)}`)].filter(Boolean).join("\n");
+    if (whole) comments.push({ file: null, heading: "", line: null, text: whole });
     this.saveDraft();
     this.sent = true;
+    this.said = Boolean(whole);
     this.v.answer("review", { review: { action: "changes", comments }, answers }, cx);
+  }
+
+  // The host refused the answer: everything is still here to send again.
+  failed() {
+    this.sent = this.said = false;
   }
 
   // `chat.click:review:<what>`, for the tests: section targets by file and heading text.
   control(what, cx) {
-    if (what === "open" || what === "hide") return this.setOpen(what === "open", cx);
     if (what === "full" || what === "changes") return this.setMode(what, cx);
     if (what === "approve") return this.approve(cx);
     if (what === "send") return this.requestChanges(cx);
+    if (what === "outline") { this.outlineOpen = !this.outlineOpen; return this.changed(cx); }
     if (what === "decisions") return this.go(1e6, cx);
     if (what === "dismiss") return this.v.answer("cancel", null, cx);
     const pick = /^pick:(\d+):(\d+)$/.exec(what);
@@ -375,14 +389,52 @@ export class SpecReviewPanel {
 
   // ---- view -------------------------------------------------------------------------
 
-  // The card above the composer while the review is hidden: the way back, never a decision.
-  card(d, t, c) {
-    const n = this.comments.length;
-    return h_flex().id("review-card").gap(8).pl(14).pr(8).py(8).items_center().rounded(14).border_1().border_color(alpha(t.blocked, 0.6)).bg(glass(t))
-      .child(div().flex_1().min_w(0).truncate().text_size(uiSize(c, 13)).font_medium().child(d.title))
-      .when(n > 0, (e) => e.child(div().text_size(uiSize(c, 12)).text_color(t.muted).child(plural(n, "comment"))))
-      .child(this.button("review-dismiss", "Dismiss", t, c, { quiet: true, tip: "Close without a decision" }, (cx) => this.v.answer("cancel", null, cx)))
-      .child(this.button("review-open", "Open review", t, c, { primary: true }, (cx) => this.setOpen(true, cx)));
+  texts() {
+    const r = this.review();
+    return r?.status === "ready" ? reviewRows(r, this.mode) : [];
+  }
+
+  rowId(k) {
+    return `review:${this.id}:${this.mode}:${k}`;
+  }
+
+  // The review as rows of the timeline, `above` the conversation's before them.
+  rows(above, c) {
+    const d = this.dialog();
+    if (!d) return [];
+    if (this.above !== null && this.above !== above) this.v.timeline.prepended();
+    this.above = above;
+    const texts = this.texts();
+    const perLine = Math.max(20, (c.colW - 2 * this.pad(c)) / 7.2);
+    this.list = [
+      { part: "head", id: this.rowId("head") },
+      ...texts.map((row, i) => ({ part: "text", id: this.rowId(i), row, i, est: guess(row, perLine) })),
+      ...(this.loose(texts).length ? [{ part: "loose", id: this.rowId("loose") }] : []),
+      ...(this.form && texts.length ? [{ part: "decisions", id: this.rowId("decisions"), est: 200 }] : []),
+    ].map((x) => ({ ...x, kind: "review" }));
+    this.list[this.list.length - 1].last = true;
+    this.shownTexts = texts;
+    return this.list;
+  }
+
+  // The card's side padding: the change bar and the comment button are in it.
+  pad(c) {
+    return c.colW >= 640 ? 32 : 26;
+  }
+
+  // One row of the card: the rows touch, so each draws its part of the border.
+  rowView(x, t, c) {
+    const d = this.dialog();
+    if (!d) return div();
+    const first = x.part === "head";
+    const body = first ? this.head(d, t, c) : x.part === "text" ? this.text(x, t, c) : x.part === "loose" ? this.looseNotes(t, c) : this.decisions(t, c);
+    return div().when(first, (e) => e.pt(TOP)).child(div().w_full().px(this.pad(c)).bg(alpha(t.surface, 0.7)).border_color(alpha(t.border, 0.8)).border_l_1().border_r_1()
+      .when(first, (e) => e.border_t_1().rounded_t(16)).when(Boolean(x.last), (e) => e.border_b_1().rounded_b(16).pb(28))
+      .child(body));
+  }
+
+  text({ row, i }, t, c) {
+    return row.kind === "file" ? this.fileHead(row, i, t, c) : this.section(row, i, this.shownTexts, c.colW - 2 * this.pad(c), t, c);
   }
 
   button(id, label, t, c, { primary = false, quiet = false, off = null, tip = null, count = 0, small = false } = {}, fn) {
@@ -397,86 +449,40 @@ export class SpecReviewPanel {
         .bg(alpha(primary ? t.solid_foreground : t.foreground, 0.14)).text_size(uiSize(c, 11)).child(String(count))));
   }
 
-  view(t, c, height) {
-    const d = this.dialog();
+  head(d, t, c) {
     const r = d.review;
-    const paneW = this.v.width || READING;
-    const rows = r.status === "ready" ? reviewRows(r, this.mode) : [];
-    const rail = paneW >= RAIL_FROM && rows.length > 0;
-    const width = Math.max(240, Math.min(READING, paneW - (rail ? RAIL : 0) - 2 * MARGIN));
-    // MARGIN on both sides is part of each row: the change bar and the comment button are in it.
-    const column = (el) => h_flex().w_full().justify_center().child(div().relative().w(width + 2 * MARGIN).min_w(0).px(MARGIN).child(el));
-    const message = (title, text) => column(v_flex().pt(24).gap(6).child(div().text_size(uiSize(c, 15)).font_semibold().child(title))
-      .child(div().text_size(uiSize(c, 13.5)).text_color(t.muted).child(text)));
-    return v_flex().id("spec-review").absolute().top(0).bottom(0).left(0).right(0).bg(t.background).text_color(t.foreground)
-      .track_focus(this.focus)
-      .on_key_down((e, cx) => {
-        const m = e.modifiers;
-        if (this.editing || this.form?.otherFocus || m.control || m.platform || m.alt) return;
-        const step = { down: 1, up: -1, pagedown: 5, pageup: -5, home: -1e6, end: 1e6 }[e.key];
-        if (e.key === "escape") this.escape(cx);
-        else if (step) this.go(this.at + step, cx);
-        else return;
-        cx.stop_propagation();
-      })
-      .child(this.header(d, r, t, c))
-      .child(h_flex().flex_1().min_h(0).w_full().items_stretch()
-        .children(rail ? [this.rail(rows, t, c)] : [])
-        .child(v_flex().id("spec-review-scroll").flex_1().min_w(0).h_full().overflow_y_scroll().track_scroll(this.scroll).pb(56)
-          .on_scroll_wheel((_e, cx) => this.follow(rows.length, cx))
-          .when(r.status === "error", (e) => e.child(message("This change can't be shown", r.error)))
-          .children(rows.map((row, i) => this.measured(i, column(row.kind === "file" ? this.fileHead(row, i, t, c) : this.section(row, i, rows, width, t, c)))))
-          .children(this.form ? [this.measured(rows.length, column(this.decisions(t, c)))] : [])))
-      .child(this.footer(d, t, c, height, rail, column));
-  }
-
-  // The rows' heights place a jump's target at the top and tell which row is being read.
-  measured(i, el) {
-    return div().id(`review-row-${i}`).flex_none().w_full().on_size_change((size) => { this.heights[i] = size.height; }).child(el);
-  }
-
-  showInRail() {
-    const k = this.outline(reviewRows(this.review(), this.mode)).findIndex((x) => this.at >= x.i && this.at <= x.to);
-    if (k >= 0) this.railScroll.scroll_to_item(k);
-  }
-
-  follow(n, cx) {
-    if (this.following) return;
-    this.following = true;
-    cx.timer.after(60, (cx) => {
-      this.following = false;
-      if (!this.shown()) return;
-      let y = 0, i = 0;
-      const line = this.scroll.offset().y + 48;
-      while (i < n - 1 && y + (this.heights[i] ?? 0) <= line) y += this.heights[i++] ?? 0;
-      if (i === this.at) return;
-      this.at = i;
-      this.showInRail();
-      this.changed(cx);
-    });
-  }
-
-  header(d, r, t, c) {
     const ready = r.status === "ready";
     const since = r.base ? `${r.base.label}${r.base.at ? `, ${new Date(r.base.at).toLocaleString()}` : ""}` : null;
-    const tab = (mode, label, tip) => h_flex().id(`review-${mode}`).h(22).px(10).items_center().rounded(6).cursor_pointer().text_size(uiSize(c, 12)).font_medium().tooltip(tip)
+    const tab = (mode, label, tip) => h_flex().id(`review-${mode}`).h(24).px(10).items_center().rounded(6).cursor_pointer().text_size(uiSize(c, 12)).font_medium().tooltip(tip)
       .bg(alpha(t.foreground, this.mode === mode ? 0.1 : 0)).text_color(this.mode === mode ? t.foreground : t.muted)
       .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.setMode(mode, cx)).child(label);
-    const note = (id, text, color) => h_flex().id(id).gap(8).items_start().px(16).pb(10).text_size(uiSize(c, 12.5)).text_color(t.foreground)
-      .child(div().flex_none().pt(2).child(icon("triangle-alert", 13).text_color(color))).child(div().flex_1().min_w(0).child(text));
-    return v_flex().flex_none().border_b_1().border_color(alpha(t.border, 0.7))
-      .child(h_flex().h(44).pl(16).pr(10).gap(8).items_center()
-        .child(div().id("review-title").min_w(0).truncate().text_size(uiSize(c, 13.5)).font_semibold().child(r.change ?? d.title)
+    return v_flex().id("review-head").pt(16).gap(12).mx(-12)
+      .child(h_flex().gap(8).items_center().min_h(24)
+        .child(div().flex_none().px(8).py(1).rounded(6).bg(t.raised).text_size(uiSize(c, 11.5)).font_medium().child((GATE[r.gate] ?? ["Review"])[0]))
+        .child(div().id("review-title").flex_1().min_w(0).truncate().text_size(uiSize(c, 14)).font_medium().child(r.change ?? d.title)
           .when(ready, (e) => e.tooltip(`${r.branch ?? "detached HEAD"}\n${r.dir}`)))
-        .child(div().flex_none().text_size(uiSize(c, 12.5)).text_color(t.muted).child(GATE[r.gate] ?? "Review"))
-        .child(div().flex_1())
         .when(ready && Boolean(r.base) && !this.hasChanges(r), (e) => e.child(div().id("review-same").flex_none().text_size(uiSize(c, 12)).text_color(t.muted).tooltip(`Since ${since}`).child("No changes")))
         .when(ready && this.hasChanges(r), (e) => e.child(h_flex().flex_none().gap(2)
-          .child(tab("changes", "Changes", `Since ${since}`)).child(tab("full", "Full text", "Everything, with the changes marked"))))
-        .child(h_flex().id("review-hide").flex_none().size(26).items_center().justify_center().rounded(6).cursor_pointer().text_color(t.muted).tooltip("Back to chat (Esc)")
-          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.setOpen(false, cx)).child(icon("x", 14))))
-      .when(Boolean(r.edited?.length), (e) => e.child(note("review-edited", `${r.edited.join(", ")} changed while you were reading, so it isn't approved yet.`, t.ansi1)))
-      .children((r.warnings ?? []).map((w, i) => note(`review-warning-${i}`, w, t.ansi3)));
+          .child(tab("changes", "Changes", `Since ${since}`)).child(tab("full", "Full text", "Everything, with the changes marked")))))
+      .children((r.warnings ?? []).map((w, i) => this.note(`review-warning-${i}`, w, t.ansi3, t, c)))
+      .when(r.status === "error", (e) => e.child(this.note("review-error", r.error, t.ansi1, t, c)));
+  }
+
+  note(id, text, color, t, c) {
+    return h_flex().id(id).gap(8).items_start().text_size(uiSize(c, 12.5)).text_color(t.foreground)
+      .child(div().flex_none().pt(2).child(icon("alert", 13).text_color(color))).child(div().flex_1().min_w(0).child(text));
+  }
+
+  // The row being read, by the timeline's last layout.
+  reading() {
+    const { laid, top } = this.v.timeline;
+    let at = 0;
+    laid?.items.forEach((x, k) => {
+      if (x.kind !== "review" || laid.offs[k] > top + READ_AT) return;
+      if (x.part === "text") at = x.i;
+      else if (x.part === "decisions") at = this.shownTexts.length;
+    });
+    return at;
   }
 
   // The outline: files, then their requirements and main headings. An item covers the rows from `i` to `to`.
@@ -493,40 +499,49 @@ export class SpecReviewPanel {
     return items;
   }
 
-  rail(rows, t, c) {
+  contents(rows, at, t, c) {
     const marks = { new: t.diffAdd ?? t.ansi2, removed: t.diffDelete ?? t.ansi1, changed: t.ansi3 };
-    return v_flex().id("review-rail").flex_none().w(RAIL).h_full().overflow_y_scroll().track_scroll(this.railScroll).pl(8).pr(8).pt(16).pb(16).gap(1)
+    const file = at >= rows.length ? "Decisions" : fileTitle(rows[at].file.path);
+    const list = () => v_flex().id("review-outline").w(Math.min(320, c.colW - 24)).max_h(Math.max(160, Math.min(440, this.v.timeline.viewH - 180))).overflow_y_scroll()
+      .p(6).gap(1).rounded(12).border_1().border_color(t.border).bg(t.popover).shadow_lg()
       .children(this.outline(rows).map((x, k) => {
-        const active = this.at >= x.i && this.at <= x.to;
-        return h_flex().id(`review-rail-${x.i}`).flex_none().h(26).pl(x.file ? 8 : 18).pr(8).gap(6).items_center().rounded(6).cursor_pointer()
-          .when(x.file && k > 0, (e) => e.mt(14))
-          .bg(alpha(t.foreground, active ? 0.07 : 0)).text_size(uiSize(c, 12.5)).text_color(active ? t.foreground : x.file ? alpha(t.foreground, 0.85) : t.muted)
+        const active = at >= x.i && at <= x.to;
+        return h_flex().id(`review-outline-${x.i}`).flex_none().h(28).pl(x.file ? 8 : 20).pr(8).gap(6).items_center().rounded(6).cursor_pointer()
+          .when(x.file && k > 0, (e) => e.mt(6))
+          .bg(alpha(t.foreground, active ? 0.07 : 0)).text_size(uiSize(c, 12.5)).text_color(active || x.file ? t.foreground : t.muted)
           .when(x.file, (e) => e.font_medium())
-          .hover((s) => s.text_color(t.foreground).bg(alpha(t.foreground, 0.05))).on_click((_e, cx) => this.go(x.i, cx))
+          .hover((s) => s.text_color(t.foreground).bg(t.hover)).on_click((_e, cx) => this.go(x.i, cx))
           .child(div().flex_1().min_w(0).truncate().child(x.label))
           .when(Boolean(x.note), (e) => e.child(div().text_size(uiSize(c, 11.5)).text_color(t.muted).child(x.note)))
           .when(Boolean(marks[x.change]), (e) => e.child(div().flex_none().size(5).rounded_full().bg(marks[x.change])))
           .when(x.commented, (e) => e.child(icon("message", 11).text_color(t.accent)));
       }));
+    return Popover.new("review-contents").anchor("bottom_left").open(this.outlineOpen)
+      .on_open_change((on, cx) => { this.outlineOpen = on; this.changed(cx); })
+      .trigger(h_flex().id("review-contents-button").min_w(0).h(28).px(8).gap(5).items_center().rounded(7).cursor_pointer().text_size(uiSize(c, 12.5)).text_color(t.muted)
+        .bg(alpha(t.foreground, this.outlineOpen ? 0.08 : 0)).tooltip("Contents").hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .child(div().min_w(0).truncate().child(file)).child(icon("chevron-down", 12)))
+      .content(this.outlineOpen ? list() : div());
   }
 
-  // A row's margins: the change bar on the left, the comment button on the right while the pointer is over the row.
+  // A section in its margins: the change bar on the left, the comment button on the right while the pointer is over it.
   row(id, target, change, top, t, c, body) {
     const color = { new: t.diffAdd ?? t.ansi2, removed: t.diffDelete ?? t.ansi1, changed: t.ansi3 }[change];
     const has = this.comments.some((x) => same(x, target)) || (this.editing && same(this.editing, target));
     const on = this.hover === id && !has;
-    return div().id(`review-${id}`).relative().mx(-MARGIN).px(MARGIN).pt(top)
+    const pad = this.pad(c);
+    return div().id(`review-${id}`).relative().mx(-pad).px(pad).pt(top)
       .on_hover((over, cx) => { if (over || this.hover === id) { this.hover = over ? id : null; cx.notify(); } })
-      .when(Boolean(color), (e) => e.child(div().absolute().left(MARGIN - 14).top(top + 3).bottom(2).w(2).rounded_full().bg(color)))
+      .when(Boolean(color), (e) => e.child(div().absolute().left(pad - 14).top(top + 3).bottom(2).w(2).rounded_full().bg(color)))
       .child(body)
-      .when(!has, (e) => e.child(h_flex().id(`review-add-${id}`).absolute().right(0).top(Math.max(0, top - 1)).size(24).items_center().justify_center().rounded(6)
+      .when(!has, (e) => e.child(h_flex().id(`review-add-${id}`).absolute().right(2).top(Math.max(0, top - 1)).size(24).items_center().justify_center().rounded(6)
         .cursor_pointer().text_color(t.muted).opacity(on ? 1 : 0).tooltip("Comment").hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => this.edit(target, cx)).child(icon("message", 14))));
   }
 
   fileHead(row, i, t, c) {
     const target = this.target(row);
-    return this.row(`f${i}`, target, null, i ? 48 : 24, t, c, v_flex().gap(8)
+    return this.row(`f${i}`, target, null, i ? 44 : 20, t, c, v_flex().gap(8)
       .child(div().id(`review-file-${i}`).text_size(uiSize(c, 20)).line_height(`${uiSize(c, 26)}px`).font_semibold().tooltip(row.file.path).child(fileTitle(row.file.path)))
       .children(this.thread(target, `f${i}`, t, c)));
   }
@@ -596,14 +611,14 @@ export class SpecReviewPanel {
   // The other questions of the same call (decisions, consent), after the text they are about.
   decisions(t, c) {
     const f = this.form;
-    return v_flex().id("review-decisions").pt(48).gap(24)
+    return v_flex().id("review-decisions").pt(44).gap(24)
       .child(div().text_size(uiSize(c, 20)).line_height(`${uiSize(c, 26)}px`).font_semibold().child("Decisions"))
       .children(f.questions.map((q, qi) => v_flex().gap(4)
         .child(div().pb(4).text_size(uiSize(c, 14)).font_semibold().child(q.question))
         .children((q.options ?? []).map((o, i) => this.option(q, qi, o, i, t, c)))
         .when(f.others.has(q.id), (e) => e.child(div().pt(4).id(`review-other-${q.id}`).key_context("HerdrChatEditor")
-          .on_action("herdrchat_dialog_enter", (_e, cx) => { this.focus.focus(); this.changed(cx); })
-          .on_action("herdrchat_dialog_escape", (_e, cx) => { this.focus.focus(); this.changed(cx); })
+          .on_action("herdrchat_dialog_enter", (_e, cx) => { this.v.composer.focus(); this.changed(cx); })
+          .on_action("herdrchat_dialog_escape", (_e, cx) => { this.v.composer.focus(); this.changed(cx); })
           .child(Textarea.new(f.others.get(q.id)).w_full().px(12).py(7).rounded(8).border_1().border_color(f.otherFocus === q.id ? t.accent : t.input).bg(alpha(t.background, 0)).text_size(uiSize(c, 13.5)))))));
   }
 
@@ -646,28 +661,38 @@ export class SpecReviewPanel {
         .child(this.button("review-comment-save", "Comment", t, c, { primary: true, small: true, tip: `${PLATFORM.mac ? "⌘" : "Ctrl+"}Enter`, off: this.drafting() ? null : "Write a comment first" }, (cx) => this.finishEdit(true, cx))));
   }
 
-  footer(d, t, c, height, rail, column) {
-    const n = this.comments.length;
-    const shownKeys = reviewRows(this.review(), this.mode).map((row) => this.target(row));
-    // Comments with no row on screen: on the whole change, or on a section this mode or the new text doesn't have.
-    const loose = this.comments.filter((x) => !(this.editing && same(this.editing, x)) && !shownKeys.some((k) => same(k, x)));
-    const looseEditor = this.editing && !shownKeys.some((k) => same(k, this.editing));
-    const flash = this.review().edited?.length ? null : this.v.flashText?.text.replace(/^dialog_answer: /, "") ?? null;
+  // Comments with no section on screen: on the whole change, or on one that this mode or the new text doesn't have.
+  loose(texts) {
+    const on = new Set(texts.map((row) => { const x = this.target(row); return `${x.file}\0${x.key}`; }));
+    const out = [...this.comments.filter((x) => !(this.editing && same(this.editing, x))), ...(this.editing ? [this.editing] : [])];
+    return out.filter((x) => !on.has(`${x.file}\0${x.key}`));
+  }
+
+  looseNotes(t, c) {
+    return v_flex().id("review-loose").pt(32).gap(6).children(this.loose(this.shownTexts).map((x, i) => (x === this.editing ? this.editor(t, c)
+      : this.comment(x, `l${i}`, t, c, x.file ? `${fileTitle(x.file)}${x.heading ? ` · ${headingParts({ heading: x.heading.split(" > ").pop() }).name}` : ""}` : "Whole change"))));
+  }
+
+  // The card above the composer: where the reader is, and the decisions.
+  card(d, t, c) {
+    const r = d.review;
+    const texts = this.shownTexts ?? [];
+    const n = this.comments.length + Number(this.drafting() && !this.comments.some((x) => same(x, this.editing)));
+    const flash = r.edited?.length ? `${r.edited.join(", ")} changed while you were reading, so it isn't approved yet.` : null;
     const left = this.form ? this.form.questions.filter((q) => !this.form.answered(q)).length : 0;
-    const talking = n > 0 || this.drafting();
-    return h_flex().id("review-footer").flex_none().w_full().py(12).border_t_1().border_color(alpha(t.border, 0.7))
-      .children(rail ? [div().flex_none().w(RAIL)] : [])
-      .child(v_flex().flex_1().min_w(0).gap(10)
-        .when(loose.length > 0 || looseEditor, (e) => e.child(column(v_flex().id("review-loose").gap(6).max_h(Math.max(140, height * 0.3)).overflow_y_scroll()
-          .children(loose.map((x, i) => this.comment(x, `l${i}`, t, c, x.file ? `${fileTitle(x.file)}${x.heading ? ` · ${headingParts({ heading: x.heading.split(" > ").pop() }).name}` : ""}` : "Whole change")))
-          .children(looseEditor ? [this.editor(t, c)] : []))))
-        // The decisions are on the left: the app's toasts cover the window's bottom right corner.
-        .child(column(h_flex().gap(8).items_center()
-          .child(this.button("review-approve", d.questions[0]?.options?.[0]?.label ?? "Approve", t, c, { primary: !talking, off: this.blocked() }, (cx) => this.approve(cx)))
-          .child(this.button("review-changes", "Request changes", t, c, { primary: talking, count: n, off: this.busy() ? "Wait for the chat" : null }, (cx) => this.requestChanges(cx)))
-          .child(div().flex_1())
-          .when(Boolean(flash), (e) => e.child(div().id("review-flash").min_w(0).truncate().text_size(uiSize(c, 12.5)).text_color(t.blocked).tooltip(flash).child(flash)))
-          .when(!flash && left > 0, (e) => e.child(this.button("review-left", `${plural(left, "decision")} left`, t, c, { quiet: true }, (cx) => this.go(1e6, cx)))))));
+    const talking = n > 0 || this.noted();
+    const narrow = c.colW < 560;
+    return v_flex().id("review-card").gap(8).pl(14).pr(8).py(8).rounded(14).border_1().border_color(alpha(t.blocked, 0.7)).bg(alertGlass(t, t.blocked)).shadow_md()
+      .when(Boolean(flash), (e) => e.child(div().pt(2).child(this.note("review-edited", flash, t.ansi1, t, c))))
+      .child(h_flex().gap(6).items_center()
+        .when(!narrow || !texts.length, (e) => e.child(div().flex_none().text_size(uiSize(c, 13)).font_semibold().child((GATE[r.gate] ?? [])[1] ?? "Review")))
+        .children(texts.length ? [this.contents(texts, this.reading(), t, c)] : [])
+        .child(div().flex_1())
+        .when(left > 0 && !narrow, (e) => e.child(this.button("review-left", `${plural(left, "decision")} left`, t, c, { quiet: true }, (cx) => this.go(1e6, cx))))
+        .child(this.button("review-changes", "Request changes", t, c, { primary: talking, count: n, off: this.busy() ? "Wait for the chat" : null }, (cx) => this.requestChanges(cx)))
+        .child(this.button("review-approve", d.questions[0]?.options?.[0]?.label ?? "Approve", t, c, { primary: !talking, off: this.blocked() }, (cx) => this.approve(cx)))
+        .child(h_flex().id("review-dismiss").flex_none().size(28).items_center().justify_center().rounded(7).cursor_pointer().text_color(t.dim).tooltip("Close without a decision")
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.v.answer("cancel", null, cx)).child(icon("x", 13))));
   }
 
   dump() {
@@ -675,11 +700,11 @@ export class SpecReviewPanel {
     if (!d) return null;
     const r = d.review;
     return {
-      open: this.open, status: r.status, error: r.error ?? null, gate: r.gate ?? null, change: r.change ?? null, dir: r.dir ?? null, branch: r.branch ?? null, mode: this.mode,
-      base: r.base ?? null, warnings: r.warnings ?? [], edited: r.edited ?? [], focused: this.focus.is_focused(),
+      status: r.status, error: r.error ?? null, gate: r.gate ?? null, change: r.change ?? null, dir: r.dir ?? null, branch: r.branch ?? null, mode: this.mode,
+      base: r.base ?? null, warnings: r.warnings ?? [], edited: r.edited ?? [], reading: this.reading(), outline: this.outlineOpen,
       rows: r.status === "ready" ? reviewRows(r, this.mode).map((x) => (x.section ? `${x.file.path} · ${x.section.heading} · ${x.section.change}` : `${x.file.path} · ${x.file.change}`)) : [],
       comments: this.comments, editing: this.editing ? { ...this.editing, text: this.field.value() } : null, blocked: this.blocked(),
-      decisions: this.form?.debugState() ?? null, scroll: this.scroll.offset?.() ?? null,
+      decisions: this.form?.debugState() ?? null,
     };
   }
 }
