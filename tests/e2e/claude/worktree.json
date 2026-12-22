@@ -1,0 +1,10 @@
+{
+  "turns": [{
+    "match": "enter topic",
+    "steps": [
+      { "tool": "EnterWorktree", "input": { "name": "topic" }, "ask": false,
+        "result": { "content": "Switched to worktree", "tool_use_result": { "worktreePath": "@WORKTREE@", "worktreeBranch": "topic" } } },
+      { "text": "Working in topic." }
+    ]
+  }]
+}

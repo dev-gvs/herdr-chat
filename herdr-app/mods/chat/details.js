@@ -70,7 +70,7 @@ export function rememberSideChat(chat, side, text, session, fork = false) {
 // What the card shows, as data: the dump has it too.
 export function detailsModel(v) {
   const s = v.store.state;
-  const cwd = (s.cwd || v.cwd || "").replace(/\/+$/, "");
+  const cwd = (s.activeCwd || s.cwd || v.cwd || "").replace(/\/+$/, "");
   const agents = v.store.items.filter((it) => it.detail?.type === "agent" && !it.parent)
     .map((it) => ({ id: it.id, title: it.title || it.name || "Subagent", status: it.status ?? null }));
   const bg = presentBackground(s.background);

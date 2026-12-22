@@ -3164,7 +3164,7 @@ export default class HerdrChat extends View {
     if (what.startsWith("show:")) { toggleSection(what.slice(5)); this.debug.mark(); return cx.notify(); }
     if (what === "folder") {
       close();
-      return openWithSystem(s.cwd || this.cwd).catch((e) => this.flash(message(e), cx));
+      return openWithSystem(s.activeCwd || s.cwd || this.cwd).catch((e) => this.flash(message(e), cx));
     }
     if (what === "session") {
       if (!s.sessionFile) return;
@@ -4406,6 +4406,10 @@ export default class HerdrChat extends View {
     // The host's hidden pane took the focus (agent.focus, the agents list, cmd-]): a
     // focus change re-renders, so give it back now, not on the next tick.
     const fp = focused()?.pane;
+    if (fp && fp === this.place?.pane) {
+      const cwd = this.store.state.activeCwd || this.store.state.cwd || this.cwd;
+      if (cwd) setShared("chat.folder", { pane: fp, cwd });
+    }
     if (fp && fp === this.hide?.pane && !this.handoff) cx.spawn(async (cx) => { await cx.sleep(1); if (this.redirectFocus(cx)) { this.redirectsFromRender = (this.redirectsFromRender ?? 0) + 1; this.debug.mark(); cx.notify(); } });
     let el;
     try {

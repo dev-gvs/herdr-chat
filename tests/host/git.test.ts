@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { startClaude } from "../fake-claude/host.ts";
 import { startHost, idle, sleep } from "./harness.ts";
 import type { ChatClient } from "../../host/client.ts";
 
@@ -95,5 +96,45 @@ test("not a repo, then one; a linked worktree from a subfolder", async () => {
     w.artifact("git-worktree");
   } finally {
     await w.stop();
+  }
+});
+
+test("Claude follows the worktree through resume, branch changes and exit", async () => {
+  const dir = tmp(), cwd = repo(join(dir, "project")), wt = join(dir, "linked checkout");
+  git(cwd, "worktree", "add", "-qb", "topic", wt);
+  const scenario = { turns: [
+    { match: "enter", steps: [
+      { tool: "EnterWorktree", input: {}, ask: false, result: { content: "Entered", tool_use_result: { worktreePath: wt } } },
+      { text: "Entered." },
+    ] },
+    { match: "failed", steps: [
+      { tool: "ExitWorktree", input: {}, ask: false, result: { content: "Failed", is_error: true, tool_use_result: { originalCwd: cwd } } },
+      { text: "Stayed." },
+    ] },
+    { match: "leave", steps: [
+      { tool: "ExitWorktree", input: { action: "keep" }, ask: false, result: { content: "Exited", tool_use_result: { originalCwd: cwd, worktreePath: wt } } },
+      { text: "Back." },
+    ] },
+  ] };
+  const h = await startClaude({ name: "claude-worktree", cwd, dir, scenario });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await turn(c, "enter");
+    await c.waitFor(branchIs("topic"), 3000);
+    assert.equal(c.state.activeCwd, wt);
+    assert.equal(c.state.cwd, cwd);
+    await turn(c, "failed");
+    assert.equal(c.state.activeCwd, wt);
+    await c.req("handoff");
+    await c.req("resume");
+    await c.waitFor(x => idle(x) && branchIs("topic")(x), 5000, "resumed in topic");
+    git(wt, "checkout", "-qb", "renamed");
+    await c.waitFor(branchIs("renamed"), 3000);
+    await turn(c, "leave");
+    await c.waitFor(branchIs("main"), 3000);
+    assert.equal(c.state.activeCwd, cwd);
+  } finally {
+    await h.stop();
   }
 });

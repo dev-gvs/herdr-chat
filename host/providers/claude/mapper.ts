@@ -1,6 +1,7 @@
 // Claude Code stream-json records → normalized events. No I/O: the adapter
 // feeds it records (and tells it what it sent) and forwards what comes out.
 // Control requests and responses are the adapter's.
+import { isAbsolute } from "node:path";
 import { toolArt } from "../../tool-art.ts";
 import type { NormalizedEvent, EventOf, AssistantBlock, ImageBlock, StopReason, Usage } from "../types.ts";
 import { ClaudePlans } from "./plans.ts";
@@ -75,8 +76,10 @@ export function toolEnded(b: Rec, name: string, tur: unknown, declined: boolean,
   // A subagent's result is wrapped in a harness note; the report itself is in `content`.
   else if ((name === "Agent" || name === "Task") && Array.isArray(t?.content)) output = textOf(t!.content) || output;
   const images = imagesOf(b.content);
+  const cwd = name === "EnterWorktree" ? t?.worktreePath : name === "ExitWorktree" ? t?.originalCwd : null;
+  const changed = !parent && !declined && !b.is_error && typeof cwd === "string" && isAbsolute(cwd);
   return {
-    type: "tool_ended", ...toolArt(t ?? b), callId: String(b.tool_use_id), name, isError: b.is_error === true, ...(declined ? { declined: true } : {}),
+    type: "tool_ended", ...(changed ? { activeCwd: cwd } : {}), ...toolArt(t ?? b), callId: String(b.tool_use_id), name, isError: b.is_error === true, ...(declined ? { declined: true } : {}),
     output, ...(images.length ? { images } : {}), ...(t ? { result: t } : {}), ...(parent ? { parent } : {}),
   };
 }

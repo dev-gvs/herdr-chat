@@ -219,7 +219,7 @@ export type NormalizedEvent = Common &
      * by a rule. `lostBytes`: the result was too large to receive.
      */
     | {
-        type: "tool_ended"; art?: import("../tool-art.ts").ToolArt; callId: string; name: string; args?: unknown; isError: boolean; declined?: boolean; shell?: true;
+        type: "tool_ended"; activeCwd?: string; art?: import("../tool-art.ts").ToolArt; callId: string; name: string; args?: unknown; isError: boolean; declined?: boolean; shell?: true;
         output: string; images?: ImageBlock[]; result?: unknown; durationMs?: number; lostBytes?: number;
       }
     /** The agent's plan: it replaces the chat's plan. No steps: the plan is gone. */

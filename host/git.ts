@@ -40,6 +40,13 @@ export class GitWatch {
     this.log = log;
   }
 
+  follow(cwd: string): void {
+    if (this.cwd === cwd) return;
+    this.watch(null);
+    this.cwd = cwd;
+    this.refresh();
+  }
+
   /** Looks again now. Calls while one runs coalesce into one more. */
   refresh(): void {
     if (this.busy) {
@@ -57,13 +64,17 @@ export class GitWatch {
   }
 
   private async read(): Promise<void> {
-    const gitDir = await git(this.cwd, ["rev-parse", "--absolute-git-dir"]);
+    const cwd = this.cwd;
+    const gitDir = await git(cwd, ["rev-parse", "--absolute-git-dir"]);
+    if (cwd !== this.cwd) return;
     if (gitDir !== this.gitDir) this.watch(gitDir);
     if (!gitDir) return this.onChange(null);
     // A branch, born or not; else detached: the commit.
-    const branch = await git(this.cwd, ["symbolic-ref", "--short", "-q", "HEAD"]);
+    const branch = await git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"]);
+    if (cwd !== this.cwd) return;
     if (branch) return this.onChange({ name: branch, detached: false });
-    const head = await git(this.cwd, ["rev-parse", "--short", "HEAD"]);
+    const head = await git(cwd, ["rev-parse", "--short", "HEAD"]);
+    if (cwd !== this.cwd) return;
     this.onChange(head ? { name: head, detached: true } : null);
   }
 

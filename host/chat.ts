@@ -100,6 +100,7 @@ export type ChatState = {
   phase: Phase;
   error: string | null;
   cwd: string;
+  activeCwd: string;
   sessionFile: string | null;
   sessionName: string | null;
   agentVersion: string | null;
@@ -322,7 +323,7 @@ export class Chat {
     this.files = new FileIndex(opts.cwd);
     this.catalog = new SessionCatalog(opts.adapter.sessions, opts.cwd, () => this.state.sessionFile);
     this.state = {
-      calendar: calendarFormat(), phase: "starting", error: null, cwd: opts.cwd, sessionFile: opts.session, sessionName: null, agentVersion: null,
+      calendar: calendarFormat(), phase: "starting", error: null, cwd: opts.cwd, activeCwd: opts.cwd, sessionFile: opts.session, sessionName: null, agentVersion: null,
       model: null, thinking: null, plan: null, usage: null, queue: { steering: [], followUp: [] }, dialog: null, dialogsPending: 0,
       statuses: [], widgets: [], title: null, editorText: null, commands: [],
       provider: this.adapter.id, providerName: this.adapter.name, capabilities: structuredClone(this.adapter.capabilities), permissionMode: null,
@@ -537,6 +538,7 @@ export class Chat {
    */
   start(sessionFile: string | null = this.state.sessionFile, opts: { agentGuard?: boolean } = {}): void {
     const gen = ++this.generation;
+    if (sessionFile !== this.state.sessionFile || !sessionFile) this.followFolder(this.opts.cwd);
     this.git.refresh();
     this.stopping = false;
     this.runActive = false;
@@ -778,7 +780,22 @@ export class Chat {
     return selectionOf(this.state) ?? { model: "", name: this.agent, thinking: null, agent: this.adapter.id, agentName: this.agent };
   }
 
+  private followFolder(activeCwd: string): void {
+    if (activeCwd === this.state.activeCwd) return;
+    this.set({ activeCwd, git: null });
+    this.git.follow(activeCwd);
+  }
+
+  private restoreFolder(events: NormalizedEvent[]): void {
+    for (let i = events.length - 1; i >= 0; i--) {
+      const event = events[i];
+      if (event?.type === "tool_ended" && event.activeCwd) return this.followFolder(event.activeCwd);
+    }
+    this.followFolder(this.opts.cwd);
+  }
+
   private loadHistory(events: NormalizedEvent[]): void {
+    this.restoreFolder(events);
     const t = this.newTimeline();
     t.load(this.historyWithSkills(events));
     this.withSegments(t);
@@ -1011,6 +1028,7 @@ export class Chat {
         this.limitKeeper.limitReached(ev.resetAt);
         return;
     }
+    if (ev.type === "tool_ended" && ev.activeCwd) this.followFolder(ev.activeCwd);
     if (this.timeline.apply(ev)) {
       if (ev.type === "assistant_end" && ev.stopReason === "error") this.lastRunError = ev.error ?? "error";
       // Any tool may have written an image an answer shows (an edit, a script's plot).
@@ -1927,6 +1945,7 @@ export class Chat {
     try {
       events = await this.requireAgent().history();
     } catch {}
+    this.restoreFolder(events);
     if (!shown) {
       const t = this.newTimeline();
       t.load(this.historyWithSkills(events));

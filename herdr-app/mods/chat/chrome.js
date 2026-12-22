@@ -396,7 +396,7 @@ export function recentSessions(v, rows, t) {
 
 // Under the composer of a new chat: the folder, as T3 Code's context strip shows the project's.
 export function folderChip(v, t) {
-  const cwd = (v.store.state.cwd || v.cwd || "").replace(v.homeDir, "~");
+  const cwd = (v.store.state.activeCwd || v.store.state.cwd || v.cwd || "").replace(v.homeDir, "~");
   if (!cwd) return null;
   return h_flex().flex_1().min_w(0).gap(4).items_center().text_size(11).text_color(t.dim).tooltip(cwd)
     .child(icon("folder", 11)).child(div().min_w(0).truncate().child(cwd));

@@ -145,6 +145,7 @@ type ChatState = {
   phase: "starting" | "idle" | "working" | "compacting" | "handoff" | "exited" | "error";
   error: string | null;          // last fatal or startup error, plain text
   cwd: string;
+  activeCwd?: string; // (fork) current checkout for Git and side panels. Session lookup uses cwd.
   sessionFile: string | null;
   sessionName: string | null;
   agentVersion: string | null;
