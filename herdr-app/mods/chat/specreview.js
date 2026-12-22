@@ -456,7 +456,7 @@ export class SpecReviewPanel {
     const tab = (mode, label, tip) => h_flex().id(`review-${mode}`).h(24).px(10).items_center().rounded(6).cursor_pointer().text_size(uiSize(c, 12)).font_medium().tooltip(tip)
       .bg(alpha(t.foreground, this.mode === mode ? 0.1 : 0)).text_color(this.mode === mode ? t.foreground : t.muted)
       .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.setMode(mode, cx)).child(label);
-    return v_flex().id("review-head").pt(16).gap(12).mx(-12)
+    return v_flex().id("review-head").pt(16).gap(12)
       .child(h_flex().gap(8).items_center().min_h(24)
         .child(div().flex_none().px(8).py(1).rounded(6).bg(t.raised).text_size(uiSize(c, 11.5)).font_medium().child((GATE[r.gate] ?? ["Review"])[0]))
         .child(div().id("review-title").flex_1().min_w(0).truncate().text_size(uiSize(c, 14)).font_medium().child(r.change ?? d.title)

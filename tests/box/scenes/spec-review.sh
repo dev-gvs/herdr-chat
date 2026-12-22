@@ -132,7 +132,7 @@ JSON
     app do chat.click:review:send >/dev/null
     want 'd["phase"]' idle
     app dbg "d['lastAnswer']" > /home/box/out/changes-answer
-    want 'd["composer"]' ""
+    want 'd["composer"]["text"]' ""
     sed -i 's/и «Доступно в 48 клиниках»/и «Доступно в 48 клиниках Москвы»/; s/and «Доступно в 48 клиниках»/and «Доступно в 48 клиниках Москвы»/' "$DIR/specs/shop/cart/spec.md"
     app type "the spec gate again"; app key Return
     want 'd["review"]["status"]' ready

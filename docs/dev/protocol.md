@@ -1257,14 +1257,19 @@ Either decision saves the shown text as the snapshot of this gate and folder in 
 
 ### The mod
 
-The review covers the pane when the question arrives: an outline (panes from 900 px), the text in a 720 px
-column, and the two decisions in the footer. A section's comment button shows while the pointer is over it.
-`Changes` shows only the changed sections, `Full text` everything with the changes marked in the margin.
+The change is a card at the end of the conversation, in the chat's own column, and the timeline scrolls to its start
+when the question arrives. Its rows are ordinary timeline rows, so only those on screen are built. A section's
+comment button shows while the pointer is over it. `Changes` shows only the changed sections, `Full text`
+everything with the changes marked in the margin. The card is gone once the question is answered.
 
-Only a click approves, no key does, and Approve is off while a comment is unsent or a decision is open. Esc hides
-the review and leaves a card above the composer. Unsent comments, the open editor's text and the picked decisions
-are saved in `<stateDir>/drafts/` by gate and change folder until a decision is sent, so they come back after a
-reload, a restart of the host or of Herdr, or when the agent asks the same gate again.
+A card above the composer has the contents menu, named after the file being read, and the two decisions. What the
+composer sends meanwhile is a comment on the whole change: Enter requests changes with it and the section comments.
+Request changes does the same, but leaves a draft from before the review alone.
+
+Only a click approves, no key does, and Approve is off while a section comment is unsent or a decision is open. Esc
+does nothing; the ✕ closes the review without a decision. Unsent comments, the open editor's text and the picked
+decisions are saved in `<stateDir>/drafts/` by gate and change folder until a decision is sent, so they come back
+after a reload, a restart of the host or of Herdr, or when the agent asks the same gate again.
 
 ## Secret requests and Bitwarden broker (fork, additive)
 
