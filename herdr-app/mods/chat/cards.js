@@ -624,7 +624,7 @@ export function toolTitle(it, d, c) {
   }
 }
 
-function proseBox(c) {
+export function proseBox(c) {
   const style = c.appearance?.prose;
   return font(div(), style, 14).line_height(String((style?.size ?? 14) * 1.625) + "px");
 }

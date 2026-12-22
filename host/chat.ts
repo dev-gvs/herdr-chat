@@ -3,7 +3,7 @@
 // only through host/providers/types.ts.
 import { editableSkill } from "./skill.ts";
 import { mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { desktopIcons } from "./desktop-icons.ts";
 import { commandLines, execFileResolved, unwrapEnv } from "./process.ts";
 import { programName } from "./providers/tui.ts";
@@ -42,6 +42,7 @@ import { savePlanToWorkspace, downloadPlan } from "./proposedplan.ts";
 import { Checkpoints, type CheckpointsState, type FileChange, type Snap } from "./checkpoints.ts";
 import { SecretBroker, type SecretEntryAnswer, type VaultId } from "./secrets.ts";
 import { setSecretBrokerEnv } from "./providers/env.ts";
+import { SpecReviews, changeRequest, reviewMarker, type ReviewComment, type ReviewMarker, type SpecReview } from "./specreview.ts";
 import type {
   ProviderAdapter, AdapterHost, NormalizedEvent, EventOf, Capabilities, Ask, AskAnswer, ModelInfo, PermissionChoice, Question, AgentModel, ForkPoint,
   BackgroundTask,
@@ -72,8 +73,10 @@ export type PermissionDialog = {
   tool?: { name: string; title: string; detail?: ToolDetail; args?: string };
   choices: PermissionChoice[]; timeoutAt?: number;
 };
-export type QuestionsDialog = { id: string; method: "questions"; title: string; questions: Question[]; timeoutAt?: number };
+export type QuestionsDialog = { id: string; method: "questions"; title: string; questions: Question[]; review?: SpecReview; timeoutAt?: number };
 export type Dialog = ExtensionDialog | PermissionDialog | QuestionsDialog;
+
+const REVIEW_TITLE = { spec: "Spec review", plan: "Plan review", amend: "Spec amendment review" };
 
 const diffLinesOf = (diff: string, path: string) => {
   const r = diffLines(diff, path);
@@ -305,6 +308,8 @@ export class Chat {
   /** The folder's snapshot before each run (checkpoints.ts), for rewinds. */
   checkpoints: Checkpoints;
   secrets: SecretBroker;
+  private specReviews: SpecReviews;
+  private reviewMarkers = new Map<string, ReviewMarker>(); // dialog id -> what it reviews
   private initialModel: string | null;
   private initialThinking: string | null;
 
@@ -364,6 +369,7 @@ export class Chat {
       },
     });
     this.secrets.start();
+    this.specReviews = new SpecReviews({ stateDir: opts.stateDir ?? null, log: opts.log });
     setSecretBrokerEnv(this.secrets.sockPath, this.secrets.token);
   }
 
@@ -1297,9 +1303,20 @@ export class Chat {
         };
         break;
       }
-      case "questions":
+      case "questions": {
+        const marker = reviewMarker(ask.source);
         d = { id, method: "questions", title, questions: ask.questions };
+        if (marker) {
+          this.reviewMarkers.set(id, marker);
+          if ("error" in marker) d.review = { status: "error", error: marker.error };
+          else {
+            const change = basename(marker.dir);
+            d.title = `${REVIEW_TITLE[marker.gate]}: ${change}`;
+            d.review = { status: "loading", gate: marker.gate, change };
+          }
+        }
         break;
+      }
       default: {
         const x: ExtensionDialog = { id, method: ask.kind, title };
         if (typeof ask.message === "string") x.message = stripAnsi(ask.message);
@@ -1318,6 +1335,48 @@ export class Chat {
     if (this.runActive) this.dialogRun.set(id, this.runSeq);
     this.clearCommandHint();
     this.syncDialogs();
+    if (d.method === "questions" && d.review?.status === "loading") void this.loadReview(id);
+  }
+
+  private async loadReview(id: string): Promise<void> {
+    const marker = this.reviewMarkers.get(id);
+    if (!marker) return;
+    const review = await this.specReviews.load(id, marker, this.state.activeCwd);
+    const i = this.dialogs.findIndex((d) => d.id === id);
+    if (i < 0) return this.specReviews.close(id);
+    this.dialogs[i] = { ...(this.dialogs[i] as QuestionsDialog), review };
+    if (i === 0) this.set({ dialog: this.dialogs[0]! });
+  }
+
+  /** The gate is the first question; a client decides it here, never through its options. */
+  private reviewAnswer(d: QuestionsDialog, raw: unknown, answers: Record<string, string | string[]>): Record<string, string | string[]> {
+    const a = (raw && typeof raw === "object" ? raw : {}) as Rec;
+    const [gate, ...others] = d.questions;
+    if (!gate) throw new Error("The review has no gate question");
+    const review = d.review!;
+    if (a.action === "approve") {
+      if (review.status !== "ready" || a.revision !== review.revision) throw new Error("Approve the text the review shows now");
+      const stale = this.specReviews.stale(d.id);
+      if (stale.length) {
+        void this.loadReview(d.id);
+        throw new Error(`Not approved: ${stale.join(", ")} changed during the review`);
+      }
+      if (others.some((q) => !answers[q.id]?.length)) throw new Error("Answer the decision questions before approving");
+      this.specReviews.reviewed(d.id);
+      return { ...answers, [gate.id]: gate.options[0]?.label ?? "Approve" };
+    }
+    if (a.action === "changes") {
+      const comments: ReviewComment[] = (Array.isArray(a.comments) ? a.comments : []).filter((c: any) => typeof c?.text === "string" && c.text.trim())
+        .map((c: any) => ({
+          file: typeof c.file === "string" ? c.file : null, text: c.text,
+          ...(typeof c.heading === "string" && c.heading ? { heading: c.heading } : {}), ...(Number.isInteger(c.line) ? { line: c.line } : {}),
+        }));
+      if (!comments.length) throw new Error("Add a comment that says what to change");
+      this.specReviews.reviewed(d.id);
+      const open = Object.fromEntries(others.filter((q) => !answers[q.id]?.length).map((q) => [q.id, "Not decided yet: changes requested"]));
+      return { ...open, ...answers, [gate.id]: changeRequest(review.status === "ready" ? review : null, comments, this.specReviews.stale(d.id)) };
+    }
+    throw new Error("This question opens a review: approve or request changes there (an older chat view needs a reload)");
   }
 
   private syncDialogs(): void {
@@ -1333,6 +1392,8 @@ export class Chat {
     if (t) clearTimeout(t);
     this.dialogTimers.delete(id);
     this.dialogRun.delete(id);
+    this.reviewMarkers.delete(id);
+    this.specReviews.close(id);
     if (i < 0) return false;
     this.dialogs.splice(i, 1);
     this.syncDialogs();
@@ -1831,7 +1892,7 @@ export class Chat {
     return { handoff: true };
   }
 
-  dialogAnswer(args: { dialog?: string; value?: unknown; confirmed?: unknown; cancelled?: unknown; choice?: unknown; message?: unknown; answers?: unknown }): Record<string, never> {
+  dialogAnswer(args: { dialog?: string; value?: unknown; confirmed?: unknown; cancelled?: unknown; choice?: unknown; message?: unknown; answers?: unknown; review?: unknown }): Record<string, never> {
     const id = String(args.dialog ?? "");
     const d = this.dialogs.find((x) => x.id === id);
     if (!d) throw new Error("That dialog is no longer open");
@@ -1845,14 +1906,14 @@ export class Chat {
       if (typeof args.choice !== "string" || !d.choices.some((c) => c.id === args.choice)) throw new Error("permission needs `choice`: one of the choice ids");
       resp = { choice: args.choice, ...(typeof args.message === "string" && args.message ? { message: args.message } : {}) };
     } else if (d.method === "questions") {
-      const a = args.answers;
+      const a = args.answers ?? (d.review ? {} : undefined);
       if (!a || typeof a !== "object" || Array.isArray(a)) throw new Error("questions needs `answers: {questionId: string | string[]}`");
       const answers: Record<string, string | string[]> = {};
       for (const [k, v] of Object.entries(a as Rec)) {
         if (typeof v === "string" || (Array.isArray(v) && v.every((x) => typeof x === "string"))) answers[k] = v;
         else throw new Error(`Answer for ${k} must be a string or a list of strings`);
       }
-      resp = { answers };
+      resp = { answers: d.review ? this.reviewAnswer(d, args.review, answers) : answers };
     } else {
       if (typeof args.value !== "string") throw new Error(`${d.method} needs a string \`value\``);
       if (d.method === "select" && d.options && !d.options.includes(args.value)) throw new Error("Not one of the options");

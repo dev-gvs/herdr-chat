@@ -39,6 +39,9 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
 - **The agent's own screens** - `/login`, `/settings` and the commands that
   only exist in the agent's terminal UI open in a dialog over the chat.
   `/tui` continues the session there.
+- **OpenSpec review** - when a skill asks you to approve a change, the chat opens
+  its proposal and specs (or design and tasks). Comment on sections, send the
+  comments together, and see only what changed the next time.
 - **`/fork`** - a new session up to any earlier message, with that message
   back in the composer.
 - **Continue as chat** - right-click a running Pi, Claude Code, Codex or
@@ -111,6 +114,7 @@ window to "add the mod at github.com/ChmaraX/herdr-chat".
 | Enter / ⌥Enter | composer | Send; while the agent works, steer / queue a follow-up |
 | Esc, ⌃C | chat | Stop the run (Esc also closes a menu or dialog) |
 | 1–9, ↑↓, Space, Enter | an approval or question card | Answer it, with nothing typed |
+| ↑↓, Home, End, Esc | an OpenSpec review | Move by section, hide it; only a click approves |
 | ⇧⌘M / ⇧⌘T / ⇧⌘A | chat | Model, effort, permission-mode picker |
 | ⇧Tab | composer | Next permission mode (next thinking level for Pi) |
 | ⌥⌘T | chat | `/tui` |

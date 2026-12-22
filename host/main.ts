@@ -81,6 +81,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   const terminalId = process.env.HC_TERMINAL_ID ?? null;
   const logDir = join(stateDir, "logs");
   mkdirSync(logDir, { recursive: true, mode: 0o700 });
+  mkdirSync(join(stateDir, "drafts"), { recursive: true, mode: 0o700 }); // the mod writes there and can't set a mode
   const logFile = join(logDir, `${chatId}.log`);
   const log = (msg: string) => {
     try {

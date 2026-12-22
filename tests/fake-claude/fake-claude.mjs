@@ -471,7 +471,7 @@ async function subagentSteps(s, id, agentId, agentFile) {
 }
 
 async function runQuestion(step, ctx) {
-  const input = { questions: step.question.questions };
+  const input = { questions: step.question.questions, ...(step.question.metadata ? { metadata: step.question.metadata } : {}) };
   const id = await toolUseBlock("AskUserQuestion", input);
   closeMessage("tool_use");
   state("requires_action");

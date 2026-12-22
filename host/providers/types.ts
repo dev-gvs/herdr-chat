@@ -132,7 +132,8 @@ export type Ask =
       choices: PermissionChoice[];
       timeoutAt?: number;
     }
-  | { id: string; kind: "questions"; title: string; questions: Question[]; timeoutAt?: number };
+  /** `source`: the asker's own marker on the call (Claude's `metadata.source`), which the core may know. */
+  | { id: string; kind: "questions"; title: string; questions: Question[]; source?: string; timeoutAt?: number };
 
 /** The core validates an answer against its ask before passing it on. */
 export type AskAnswer =

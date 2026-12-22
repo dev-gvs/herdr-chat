@@ -89,6 +89,8 @@ import { PlanCards } from "./plancard.js";
 import { McpCards } from "./mcpcard.js";
 import { secretNameError } from "./pastedsecrets.js";
 import { SecretCards } from "./secretcard.js";
+import { SpecReviewPanel } from "./specreview.js";
+import { DraftStore } from "./draftstore.js";
 function startsTurnWork(anchor, work) {
   return anchor && !work.shell && !work.parent && (work.kind === "thinking" || work.kind === "tool") &&
     !(work.ts < anchor.ts);
@@ -109,6 +111,8 @@ let VIEWS = 0;
 
 // Draft excerpts must not persist in Herdr's shared settings.
 const inbox = () => globalThis[Symbol.for("herdr-chat.inbox")] ??= new Map();
+
+const composerDrafts = new DraftStore("composer"); // by chat
 
 export default class HerdrChat extends View {
   init(_props, cx) {
@@ -183,6 +187,7 @@ export default class HerdrChat extends View {
     this.planCards = new PlanCards(this);
     this.mcpCards = new McpCards(this);
     this.secretCards = new SecretCards(this);
+    this.specReview = new SpecReviewPanel(this, cx);
     this.picker = null;
     this.catalogs = new Map(); // agent → its model catalog (catalog.js), for the picker while the agent is still open
     this.catalogScopes = new Map(); // agent → envCommand catalog scope (null when unscoped)
@@ -249,7 +254,7 @@ export default class HerdrChat extends View {
     this.draftId = p.chat;
     this.composer = new Composer(cx, {
       placeholder: "Ask anything. @ files, $ skills, : expand, / commands",
-      onBlur: cx => { saveDraft(this.draftId, this.composer.ta); this.finishTyping(cx); },
+      onBlur: cx => { saveDraft(this.draftId, this.composer.ta); this.keepDraft(); this.finishTyping(cx); },
       onChange: (cx) => {
         this.cancelHeldSend(cx);
         saveDraft(this.draftId, this.composer.ta);
@@ -267,6 +272,8 @@ export default class HerdrChat extends View {
       skills: () => this.commandList().filter((c) => c.source === "skill" || c.name === "model").map((c) => ({ command: c.name, name: c.name.replace(/^skill:/, "") })),
     });
     restoreDraft(this.draftId, this.composer, this.firstDraft);
+    this.keeping = Boolean(this.firstDraft); // the saved draft was read, so it can be written over
+    if (!this.firstDraft) cx.spawn((cx) => this.restoreKeptDraft(this.composer.value, cx));
     this.childApprovals = new ChildApprovals({ onChange: (cx) => { this.debug.mark(); cx.notify(); }, log: (m) => this.log(m) });
     this.conn = new Connection({
       chat: this.chat,
@@ -496,6 +503,10 @@ export default class HerdrChat extends View {
   }
 
   modalOpen() {
+    return this.coveringModal() || Boolean(this.specReview?.shown());
+  }
+
+  coveringModal() {
     return Boolean(this.mcpCards?.active || this.planCards?.save || this.rewindAsk || this.bgWork?.open);
   }
 
@@ -503,7 +514,8 @@ export default class HerdrChat extends View {
     const me = this.myPane();
     if (me && focused()?.tab !== me.tab) return; // never take the keyboard from another tab
     if (this.planCards?.save) this.planCards.save.field.focus();
-    else if (this.modalOpen()) this.modalFocus.focus();
+    else if (this.coveringModal()) this.modalFocus.focus();
+    else if (this.specReview.shown()) { if (this.specReview.field) this.specReview.field.focus(); else this.specReview.focus.focus(); }
     else if (this.chipPopover.field) this.chipPopover.field.focus();
     else if (this.picker) this.picker.focus();
     else if (this.dialog.form && !this.dialog.form.collapsed) {
@@ -530,6 +542,7 @@ export default class HerdrChat extends View {
   }
 
   tick(cx) {
+    this.keepDraft();
     const signIn = this.mcpCards?.active;
     if (signIn) {
       const current = this.store.get(signIn.id);
@@ -637,6 +650,7 @@ export default class HerdrChat extends View {
     }
     if (this.conn.status === "connected" && this.store.loaded) this.syncTheme(cx);
     this.wantRecent(cx);
+    this.syncPills();
     if (this.firstDraft && this.conn.status === "connected" && this.store.loaded) {
       localStorage.setItem(`herdr-chat.drafted.${this.chat}`, "1");
       if (!this.composer.value.trim()) {
@@ -1224,9 +1238,10 @@ export default class HerdrChat extends View {
     }
     const shown = this.visibleDialog();
     const changed = this.dialog.sync(shown);
-    if (changed && shown?.method === "questions" && !this.picker && !this.find.open) this.focusInput();
+    const review = this.specReview?.sync(shown, cx);
+    if ((review || (changed && shown?.method === "questions")) && !this.picker && !this.find.open) this.focusInput();
     this.composer.dialogKeys = shown?.method === "select" || shown?.method === "confirm";
-    this.composer.askCard = shown?.method === "permission" || shown?.method === "questions" ? shown.method : null;
+    this.composer.askCard = shown?.method === "permission" || (shown?.method === "questions" && !shown.review) ? shown.method : null;
   }
 
   afterState(cx) {
@@ -2098,6 +2113,67 @@ export default class HerdrChat extends View {
     });
   }
 
+  // The composer is for the queued message `id` now; its own draft waits in `editingQueued`.
+  beginRevision(id, lane) {
+    this.editingQueued = {
+      id, lane, wire: this.quotes.wrap(this.composer.value, this.composer), content: this.composer.ta.content(), chips: this.composer.chips,
+      contexts: new Map(this.quotes.contexts), cited: new Map(this.quotes.cited), reply: this.quotes.reply,
+    };
+    this.composer.clear();
+    this.quotes.clear();
+  }
+
+  // Saves the composer when it changed. A typed `/secret` never reaches the disk, nor do pasted secrets, which
+  // aren't in the text.
+  keepDraft() {
+    if (!this.keeping) return;
+    const c = this.composer, editing = this.editingQueued;
+    if (c.history && c.value === c.history.text) return; // a sent prompt recalled with ↑: the draft it covers stays saved
+    const now = [c.value, this.quotes.reply, editing, ...this.quotes.cited.values(), ...c.chips.flatMap((x) => [x, x.path, x.pending, x.error])];
+    if (now.length === this.kept?.length && now.every((x, i) => x === this.kept[i])) return;
+    this.kept = now;
+    const files = (chips) => chips.map((x) => ({ path: x.path, size: x.size ?? null, bytes: x.bytes ?? null, ...(x.pending || x.error ? { uncopied: true } : {}) }));
+    const typed = { text: /^\s*\/secret\b/.test(c.value) ? "" : this.quotes.wrap(c.value, c), files: files(c.chips) };
+    const draft = editing?.id ? { text: editing.wire, files: files(editing.chips), revision: { id: editing.id, lane: editing.lane, ...typed } }
+      : { ...typed, ...(editing ? { lane: editing.lane } : {}) };
+    composerDrafts.put(this.draftId, draft.text.trim() || draft.files.length || draft.revision ? draft : null);
+  }
+
+  // `shown`: what this window still had of the draft, with its undo history (composer-nav.js).
+  async restoreKeptDraft(shown, cx) {
+    const draft = await composerDrafts.get(this.draftId);
+    this.keeping = true;
+    if (!draft || this.editingQueued) return;
+    const typed = this.composer.value !== shown ? this.composer.value : "";
+    const fill = ({ text, files }) => {
+      if (/<(?:herdr_context|assistant_citations)\b/.test(text)) this.quotes.restore(this.composer, text);
+      else if (text) this.composer.set(text);
+      for (const f of files ?? []) {
+        const chip = this.composer.addChip(f.path, f);
+        if (f.uncopied) chip.error = "Not attached yet";
+      }
+    };
+    fill(draft);
+    if (draft.revision) {
+      this.beginRevision(draft.revision.id, draft.revision.lane);
+      fill(draft.revision);
+    } else if (draft.lane) this.editingQueued = { lane: draft.lane };
+    if (typed) this.quotes.append(this.composer, typed);
+    else restoreDraft(this.draftId, this.composer, null);
+    this.pillsLate = this.composer.value;
+    this.syncPills();
+    this.debug.mark();
+    cx.notify();
+  }
+
+  // The skills can come after the draft: then its commands turn into pills, unless it was edited or has quotes.
+  syncPills() {
+    if (!this.pillsLate || !this.store.state.commands?.length) return;
+    const text = this.pillsLate, c = this.composer;
+    this.pillsLate = null;
+    if (c.value === text && !this.quotes.cited.size && !this.quotes.contexts.size && !c.skillPills().length && c.skillSpans(text).length) c.set(text);
+  }
+
   queueShortcut(op, cx) {
     if (this.editingQueued || this.visibleDialog()) return;
     const q = this.store.state.queue;
@@ -2117,11 +2193,7 @@ export default class HerdrChat extends View {
     if (op === "edit" && this.editingQueued?.id) return this.flash("Finish editing first", cx);
     if (op === "edit" && q?.heldIds?.includes(id)) {
       return this.fire("queue_revise", { message: id, action: "begin" }, cx, (d, cx) => {
-        this.editingQueued = {
-          id, lane, wire: this.quotes.wrap(this.composer.value, this.composer), content: this.composer.ta.content(), chips: this.composer.chips,
-          contexts: new Map(this.quotes.contexts), cited: new Map(this.quotes.cited), reply: this.quotes.reply,
-        };
-        this.composer.clear();
+        this.beginRevision(id, lane);
         this.quotes.restore(this.composer, d.text);
         for (const path of d.images) this.composer.addChip(path);
         this.composer.focus();
@@ -2718,6 +2790,7 @@ export default class HerdrChat extends View {
     else if (a === "herdrchat_escape") {
       if (m) this.composer.menu = null;
       else if (this.editingQueued?.id) this.finishRevision(cx, "cancel");
+      else if (dlg?.review) this.specReview.setOpen(true, cx);
       else if (this.visibleDialog()) this.answer("cancel", null, cx);
       else if (this.store.working()) this.abort(cx);
       else if (this.peekMode) return this.closePeek();
@@ -2760,6 +2833,7 @@ export default class HerdrChat extends View {
     else if (kind === "confirm") args = { dialog: d.id, confirmed: Boolean(value) };
     else if (kind === "submit") args = { dialog: d.id, value: this.dialog.value() };
     else if (kind === "choice") { if (!value) return; args = { dialog: d.id, ...value }; }
+    else if (kind === "review") args = { dialog: d.id, ...value };
     else if (kind === "answers") { if (!value) return; args = { dialog: d.id, answers: value }; }
     else args = { dialog: d.id, value };
     this.lastAnswer = { ...args, at: Date.now() };
@@ -2769,7 +2843,7 @@ export default class HerdrChat extends View {
       if (this.dialog.id === d.id) { this.dialog.responding = false; this.focusInput(); }
     });
     cx.notify();
-    this.composer.focus();
+    if (!d.review) this.composer.focus();
   }
 
   toggle(id, cx) {
@@ -3392,6 +3466,7 @@ export default class HerdrChat extends View {
   control(name, cx) {
     const what = name;
     const d = this.store.state.dialog;
+    if (what.startsWith("review:") && d?.review) return this.specReview.control(what.slice(7), cx);
     switch (what) {
       case "chip:model": return this.openModelPicker(cx);
       case "chip:thinking": return this.openEffort(cx);
@@ -3878,6 +3953,7 @@ export default class HerdrChat extends View {
   close() {
     if (this.viewer || this.termbar) return;
     saveDraft(this.draftId, this.composer.ta);
+    this.keepDraft();
     clearWraps(this.uid);
     owners.delete(this.uid);
     this.pendingShine = null;
@@ -4019,6 +4095,7 @@ export default class HerdrChat extends View {
       heldRequest: this.heldRequest,
       dialog: this.visibleDialog() ? { id: s.dialog.id, method: s.dialog.method, title: s.dialog.title, value: this.dialog.field ? this.dialog.value() : null, warnings: s.dialog.choices?.filter(x => x.warning).map(x => x.id), commandShown: this.dialog.commandShown ?? null,
         ...this.dialog.form?.debugState() } : null,
+      review: this.specReview.dump(),
       childApprovals: this.childApprovals.debugState(),
       statuses: s.statuses.map((x) => ({ key: x.key, text: x.spans.map((y) => y.text).join("") })),
       widgets: s.widgets.map((w) => w.key), commands: s.commands.length, commandNames: s.commands.map((c) => c.name),
@@ -4418,7 +4495,11 @@ export default class HerdrChat extends View {
         const t = theme();
         el = h_flex().size_full().bg(t.background).child(div().flex_1().min_w(0).h_full().child(el)).child(detailsCard(this, t));
       }
-      if (this.modalOpen()) {
+      if (this.specReview.shown()) {
+        const t = diffTheme(theme(), this.appearance, settings()?.dark !== false);
+        el = div().relative().size_full().child(el).child(blocking(this.specReview.view(t, this.ctx(t), this.heightPt / uiScale())));
+      }
+      if (this.coveringModal()) {
         const t = theme(), c = this.ctx(t), height = this.heightPt / uiScale();
         const signIn = this.mcpCards?.active;
         const content = signIn ? div().w(Math.min(440, this.width - 32)).max_h(height - 32).overflow_y_scroll().id("signin-dialog")
@@ -4499,7 +4580,7 @@ export default class HerdrChat extends View {
       this.promptTooLong = promptLengthMessage(text, this.quotes.wrap(text, this.composer));
     }
     this.timeline.reducedMotion = this.appearance?.motion === false;
-    const question = working && this.visibleDialog()?.method === "questions" && !this.dialog?.form?.collapsed;
+    const question = working && this.visibleDialog()?.method === "questions" && !this.visibleDialog().review && !this.dialog?.form?.collapsed;
     if (this.dialog?.form) this.composer.askCard = this.dialog.form.collapsed ? null : "questions";
     const abort = cx => this.abort(cx);
     const shell = shellCommandOf(this.composer.value, s) !== null;
@@ -4567,7 +4648,8 @@ export default class HerdrChat extends View {
       })
       .children([this.childApprovals.view(t, c, { hideAttention: Boolean(this.visibleDialog()) })].filter(Boolean))
       .when(this.picker?.kind === "mention" && Boolean(menu), e => e.child(menu))
-      .when(Boolean(this.visibleDialog()), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), { offline: this.conn.status !== "connected",
+      .when(Boolean(this.visibleDialog()?.review), (e) => e.child(this.specReview.card(s.dialog, t, c)))
+      .when(Boolean(this.visibleDialog()) && !this.visibleDialog().review, (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), { offline: this.conn.status !== "connected",
         ...c, room: this.dialogRoom(), questionFocus: this.questionFocus,
         pickAnswerFiles: (form, q, cx) => cx.spawn(async cx => {
           try {

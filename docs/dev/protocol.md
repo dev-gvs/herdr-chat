@@ -1213,6 +1213,59 @@ source transcript and selection again before switching to the compacted
 session. The original transcript remains on disk. A prompt during preparation
 cancels the copy. Manual `/compact` still runs in the active session.
 
+## OpenSpec review (fork, additive)
+
+A gate question of a skill can open the OpenSpec change it is about (`host/specreview.ts`,
+`mods/chat/specreview.js`). The skill marks its `AskUserQuestion` call with `metadata.source`:
+
+```
+openspec-review:<gate>:<absolute path of openspec/changes/<name>>
+```
+
+| Gate | Files | Compared with |
+|---|---|---|
+| `spec` | `proposal.md`, `specs/**/spec.md` (no specs with `skip_specs: true` in `.openspec.yaml`) | the last reviewed snapshot |
+| `plan` | `design.md`, `tasks.md` | the last reviewed snapshot |
+| `amend` | as `spec` | the approved Git revision |
+
+- The call's first question is the gate and its first option approves. The other questions are decisions, answered
+  in the same review. An adapter passes the marker as `source` of its questions ask; only Claude's does.
+- A call without the marker is an ordinary question. A malformed marker is a review with an error, which can't
+  be approved. A client that doesn't know the marker shows the ordinary question, so the skill needs no fallback.
+- The approved revision is the last commit of the change folder whose subject has `Add change proposal` or
+  `Amend change spec`. After a squash merge there is none: then it is the last commit that touched the files, with
+  a warning.
+
+### ChatState
+
+`QuestionsDialog.review?: SpecReview` (types in `host/specreview.ts`), `status` `loading`, `error` or `ready`. A
+ready review has the files cut into sections by heading, each with its `change` (`same`, `changed`, `new`,
+`removed`) and `diff`, the `base` it was compared with, `warnings`, and `revision`, a hash of the text shown.
+
+### Ops
+
+`dialog_answer` for such a dialog needs `review`; without it the host refuses the answer (`cancelled` still works).
+
+- `{action: "approve", revision}` plus `answers` for the decisions. The host reads the files again first. If
+  they changed, or `revision` isn't the shown one, or a decision has no answer, it refuses. After an edit it
+  also sends the new text, with the edited files in `review.edited`.
+- `{action: "changes", comments: {file, heading?, line?, text}[]}`. The gate's answer becomes one text that starts
+  with `Request changes. Not approved.` and lists the comments with file, line and heading path.
+
+Either decision saves the shown text as the snapshot of this gate and folder in `<stateDir>/spec-reviews/`
+(`0600`). The host never writes to the reviewed repository.
+
+### The mod
+
+The review covers the pane when the question arrives: an outline (panes from 900 px), the text in a 720 px
+column, and the two decisions in the footer. A section's comment button shows while the pointer is over it.
+`Changes` shows only the changed sections, `Full text` everything with the changes marked in the margin.
+
+Only a click approves, no key does, and Approve is off while a comment is unsent or a decision is open. Esc hides
+the review and leaves a card above the composer. Unsent comments, the open editor's text and the picked decisions
+are saved in `<stateDir>/drafts/` by gate and change folder until a decision is sent, so they come back after a
+reload, a restart of the host or of Herdr, or when the agent asks the same gate again.
+
 ## Secret requests and Bitwarden broker (fork, additive)
 
 - The host listens on a per-chat `0600` Unix socket advertised to spawned agents via `HERDR_CHAT_SECRET_SOCK` and `HERDR_CHAT_SECRET_TOKEN` (`host/secrets.ts`, `host/providers/env.ts`).

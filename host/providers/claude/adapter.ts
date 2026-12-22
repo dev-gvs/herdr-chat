@@ -697,7 +697,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         multiSelect: q.multiSelect === true, allowOther: true,
       }));
       this.asks.set(id, { requestId: id, kind: "questions", request: r });
-      this.emit({ type: "ask", ask: { id, kind: "questions", title: questions.length > 1 ? "Claude Code has some questions" : "Claude Code has a question", questions } });
+      this.emit({ type: "ask", ask: { id, kind: "questions", title: questions.length > 1 ? "Claude Code has some questions" : "Claude Code has a question", questions, ...(typeof input.metadata?.source === "string" ? { source: input.metadata.source } : {}) } });
       return;
     }
     if (name === "ExitPlanMode") {

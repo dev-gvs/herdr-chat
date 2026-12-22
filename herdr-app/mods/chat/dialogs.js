@@ -40,7 +40,7 @@ export class DialogCard {
     // pick it): the field asks that choice's question and names it.
     const deny = dialog?.method === "permission" ? dialog.choices?.find((x) => x.kind === "deny") : null;
     if (deny) this.field = InputState.new({ placeholder: deny.reasonPrompt || "Optional feedback if you decline…" });
-    if (dialog?.method === "questions") {
+    if (dialog?.method === "questions" && !dialog.review) {
       this.form = new QuestionsForm(dialog.questions ?? [], { onChange: this.onChange, focusComposer: this.focusComposer, scroll: this.scroll });
     }
     if (dialog?.method === "input") this.field = InputState.new({ placeholder: dialog.placeholder ?? "", value: dialog.prefill ?? "" });

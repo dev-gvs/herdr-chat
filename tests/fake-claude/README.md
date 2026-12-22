@@ -67,7 +67,7 @@ Text can use these placeholders: `{prompt}`, `{steers}` (the steers folded in so
 - `{ "bgTask": { "id", "tool": "Bash"|"Monitor", "command", "description", "lines", "everyMs", "type", "forever" } }`: a call that leaves a shell running in the background (`run_in_background`). It emits `background_tasks_changed` and `task_started`, then appends a line to the task's output every `everyMs`; it ends (`task_notification`, a new set) after the last line, unless `"forever"`. `get_task_output` reads it and `stop_task` ends it (`task_updated` killed, `task_notification` stopped). A background subagent (`"background": true | "outlives"`) is in the set too.
 
 **Asks**
-- `{ "question": { "questions": [...] } }`: `AskUserQuestion` through `can_use_tool`.
+- `{ "question": { "questions": [...], "metadata": { "source" } } }`: `AskUserQuestion` through `can_use_tool`. The real CLI (2.1.354) passes `metadata` on as is.
 - `{ "plan": "markdown" }`: `ExitPlanMode` through `can_use_tool`. `updatedPermissions` `setMode` changes the mode.
 
 **Errors and notices**
