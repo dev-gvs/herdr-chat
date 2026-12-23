@@ -2243,7 +2243,7 @@ export default class HerdrChat extends View {
     const picker = new ModelPicker(this.pickerSource(), { hint: keyHint("model"), focus });
     if (focus === "effort" && !picker.enterEffort()) picker.area = "list";
     this.openPicker(picker, cx);
-    // Its field is drawn in a popup on the trigger, which exists only from the next frame: focus it then too.
+    // The popup is mounted on the next frame, so focus the field again once it exists.
     cx.spawn(async (cx) => {
       await cx.sleep(120);
       if (this.picker === picker) picker.focus();
@@ -4564,7 +4564,10 @@ export default class HerdrChat extends View {
     const below = widgets.filter((w) => w.placement === "belowEditor");
     // The open menu or picker: an overlay above the composer (a Popup anchored to it,
     // painted over the timeline), never in the flow.
-    const menu = this.picker instanceof ModelPicker ? null : this.picker ? this.picker.view(t, (a, cx) => this.action(a, cx), { onOutside: (cx) => this.outside(cx) })
+    const menu = this.picker ? this.picker.view(t, (a, cx) => this.action(a, cx), {
+      onOutside: (cx) => this.outside(cx),
+      ...(this.picker instanceof ModelPicker ? { appearance: this.appearance, width: this.colW(), height: Math.max(96, this.heightPt / uiScale() - 34) } : {}),
+    })
       : menuView(this.composer.menu, t, { onPick: (i, cx) => this.pickMenu(i, cx), onWheel: (dy, cx) => this.wheel(dy, cx),
         onOutside: (cx) => this.outside(cx), keys: (name) => this.slashKey(name) });
     const working = this.store.working();

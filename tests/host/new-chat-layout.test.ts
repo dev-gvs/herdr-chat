@@ -21,7 +21,7 @@ function findNode(root: any, pred: (n: any) => boolean): any {
   return null;
 }
 
-test("model picker popup anchors bottom_right and shows optimistic picked model/effort while starting", () => {
+test("model trigger shows optimistic picked model/effort while starting", () => {
   const picker = { kind: "model", view: () => ({ _kind: "picker" }) };
   const pending = { agent: "agy", provider: "antigravity", id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "medium", "high", "xhigh"], thinking: "high" };
   const view = {
@@ -39,10 +39,7 @@ test("model picker popup anchors bottom_right and shows optimistic picked model/
     outside() {},
   };
   const el = footerControls(view, THEME, { width: 700 });
-  const popup = findNode(el, (n) => n._kind === "Popup" && n._id === "model-picker-anchor");
-  assert.ok(popup, "model picker popup rendered");
-  assert.equal(popup._anchor, "bottom_right", "popup right edge pinned to right-aligned trigger");
-  const texts = collectTexts(popup._trigger);
+  const texts = collectTexts(el);
   assert.ok(texts.includes("Gemini 4 Neon"), `trigger shows picked model name, got: ${texts.join(", ")}`);
   assert.ok(texts.includes("High"), `trigger shows optimistic effort level, got: ${texts.join(", ")}`);
 });

@@ -15,6 +15,9 @@ case ${1:?} in
     sleep 0.6
     app key o
     sleep 2
+    app do chat.click:chip:model
+    sleep 0.8
+    app shot /home/box/out/picker.png
     ;;
   check)
     . /home/box/live/env
@@ -22,7 +25,10 @@ case ${1:?} in
       [ -f "$file" ] && basename "$file" .json > /home/box/live/chat
     done
     for _ in {1..30}; do
-      if [ "$(app dbg 'd["provider"] + "/" + d["connection"]["status"]')" = opencode/connected ]; then exit 0; fi
+      if [ "$(app dbg 'd["provider"] + "/" + d["connection"]["status"]')" = opencode/connected ]; then
+        [ "$(app dbg 'd["picker"]["width"] == d["colW"]')" = true ] || { echo "FAIL picker width differs from composer"; exit 1; }
+        exit 0
+      fi
       sleep 0.2
     done
     echo "FAIL OpenCode chat did not connect"

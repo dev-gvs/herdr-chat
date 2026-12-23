@@ -27,7 +27,8 @@ export const PROVIDERS = Object.keys(PROVIDER_NAMES);
 export const DEFAULT_PROVIDER = "pi";
 export function providerIcon(provider, size = 14) {
   if (!PROVIDERS.includes(provider)) return icon("terminal", size).flex_none();
-  const path = `mods/${MOD}/icons/providers/${provider}.svg`;
+  const mark = provider === "opencode" ? `opencode-${settings()?.dark === false ? "light" : "dark"}` : provider;
+  const path = `mods/${MOD}/icons/providers/${mark}.svg`;
   return (FULL_COLOR.has(provider) ? image(path) : svg(path)).size(size).flex_none();
 }
 export function modelIcon(name, fallbackProvider, size = 16) {

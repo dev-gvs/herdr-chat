@@ -26,7 +26,7 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { appHome, closeOverlay, exec, focused, hc, knownAgents, nextCommand, notify, openOverlay, panes, props, readTextFile, run, setShared, shared, spaces, terminals, theme } from "herdr";
+import { appHome, closeOverlay, exec, focused, hc, knownAgents, nextCommand, notify, openOverlay, panes, props, readTextFile, run, setShared, settings, shared, spaces, terminals, theme } from "herdr";
 import * as fs from "fs/promises";
 import { randomBytes, randomUUID } from "crypto";
 import os from "os";
@@ -441,7 +441,8 @@ export default class NewChat extends View {
     if (this.update) return this.update.render(this.handle);
     const t = theme();
     const mark = (c) => {
-      const path = c.isTerminal ? `mods/chat/icons/${c.icon}.svg` : `mods/chat/icons/providers/${c.icon}.svg`;
+      const mark = c.icon === "opencode" ? `opencode-${settings()?.dark === false ? "light" : "dark"}` : c.icon;
+      const path = c.isTerminal ? `mods/chat/icons/${c.icon}.svg` : `mods/chat/icons/providers/${mark}.svg`;
       return (c.tint ? svg(path).text_color(t.foreground) : image(path)).size(18).flex_none();
     };
     const badge = (text) => div().px(5).rounded(4).border_1().border_color(t.border).bg(t.raised).text_size(11).text_color(t.dim).child(text);

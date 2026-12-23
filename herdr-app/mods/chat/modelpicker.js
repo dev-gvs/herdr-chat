@@ -12,7 +12,7 @@ import { glassBorder, glass, alpha, icon, modelIcon, providerIcon, uiScale } fro
 import { rank } from "./composer.js";
 import { PLATFORM } from "./platform.js";
 
-const LIST_W = 360; // max-w-90
+const MIN_LIST_W = 360;
 const RAIL_W = 44; // w-11
 const EFFORT_W = 192; // w-48
 const HEIGHT = 346; // h-86.5, fixed so a tab with more models never resizes the popup
@@ -23,7 +23,7 @@ const ROW_GAP = 2; // ModelListSeparator, h-0.5
 const LIST_PAD = 10; // ComboboxListVirtualized py-1 + LegendList py-1.5
 const NOTICE_H = 33;
 // Narrower than the docked pair (list and effort side by side): T3's max-sm layout, the effort column under the list.
-const STACK_BELOW = LIST_W + EFFORT_W + 2;
+const STACK_BELOW = MIN_LIST_W + EFFORT_W + 2;
 const JUMPS = 9;
 
 export const MODEL_PICKER_CONTEXT = "HerdrChatModelPicker";
@@ -573,8 +573,10 @@ export class ModelPicker {
   // o: {width: the room it may take, onOutside(cx), onWheel}
   view(t, actions, o = {}) {
     this.appearance = o.appearance;
-    const stacked = (o.width ?? STACK_BELOW) < STACK_BELOW;
-    const width = stacked ? Math.max(120, o.width ?? LIST_W) : STACK_BELOW;
+    const width = Math.max(120, o.width ?? STACK_BELOW);
+    this.width = width;
+    const stacked = width < STACK_BELOW;
+    const innerWidth = width - 2;
     const room = Math.max(48, (o.height || 800) - 84);
     const compact = room < 210;
     const panel = Math.max(162, room);
@@ -621,11 +623,11 @@ export class ModelPicker {
         .when(start > 0, (e) => e.child(listFade(t, "top")))
         .when(end < rows.length, (e) => e.child(listFade(t, "bottom"))))
       .when(Boolean(note), (e) => e.child(div().flex_none().border_t_1().border_color(rule).px(12).py(8).text_size(uiSize(this, 12)).line_height(1.375).text_color(t.muted).child(note)));
-    const picker = h_flex().w(stacked ? width : LIST_W).h(listH).flex_none().overflow_hidden()
+    const picker = h_flex().w(stacked ? innerWidth : innerWidth - EFFORT_W).h(listH).flex_none().overflow_hidden()
       .when(!this.searching() && this.entries().length > 0, (e) => e.child(this.railView(t)))
       .child(content);
     const effort = this.effortView(t, rule, muted40, stacked, effortH);
-    const body = compact ? v_flex().id("short-model-scroll").h(room).overflow_y_scroll().child(stacked ? v_flex().flex_none().child(picker).child(effort) : h_flex().flex_none().child(picker).child(effort)) : stacked ? v_flex().w(width).child(picker).child(effort) : h_flex().h(listH).child(picker).child(effort);
+    const body = compact ? v_flex().id("short-model-scroll").h(room).overflow_y_scroll().child(stacked ? v_flex().flex_none().child(picker).child(effort) : h_flex().flex_none().child(picker).child(effort)) : stacked ? v_flex().w(innerWidth).child(picker).child(effort) : h_flex().h(listH).child(picker).child(effort);
     const footer = this.footerView(t, rule, muted40);
     let card = v_flex().id("model-picker").relative().w(width).rounded(8).border_1().border_color(glassBorder(t)).bg(glass(t, t.popover, true)).shadow_lg().overflow_hidden()
       .on_scroll_wheel((_e, cx) => cx.stop_propagation())
@@ -657,8 +659,8 @@ export class ModelPicker {
     const starOnHover = this.tab === "favorites" && !this.searching();
     const starShown = hi && r.type === "model" ? true : r.fav && !starOnHover;
     const jump = jumps.get(r.key);
-    if (r.m?.unavailableReason) row = row.tooltip(r.m.unavailableReason).opacity(0.64).cursor_default();
-    else if (r.m?.description) row = row.tooltip(r.m.description);
+    row = row.tooltip([r.name, r.sub, r.m?.unavailableReason ?? r.m?.description].filter(Boolean).join("\n"));
+    if (r.m?.unavailableReason) row = row.opacity(0.64).cursor_default();
     return row.h(ROW_H)
       .child(r.m?.icon ? modelIcon(r.m.icon, r.agent, 16) : providerIcon(r.agent, 16))
       .child(h_flex().flex_1().min_w(0).gap(8).items_center()
@@ -791,7 +793,7 @@ export class ModelPicker {
     const top = rows.slice(0, 12);
     const rail = this.railItems();
     return {
-      kind: this.kind, sel: this.sel, top: this.top ?? 0, count: rows.length, hint: this.hint, query: this.query,
+      kind: this.kind, width: this.width, sel: this.sel, top: this.top ?? 0, count: rows.length, hint: this.hint, query: this.query,
       items: top.map((r) => (r.m ? `${r.m.provider}/${r.m.id}` : r.key)), agents: top.map((r) => r.agent ?? null), labels: top.map((r) => r.name ?? r.key),
       types: top.map((r) => r.type), favorites: this.favorites,
       scope: rail.findIndex((x) => x.id === this.tab), scopeLabels: rail.map((x) => x.name), disabled: rail.filter((x) => x.disabled).map((x) => x.id),

@@ -6,7 +6,7 @@
 
 import { uiSize } from "./appearance.js";
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex, Popover, Popup } from "gpui-base";
+import { v_flex, h_flex, Popover } from "gpui-base";
 import { MOD, alpha, uiScale, icon, modelIcon, providerIcon, spans, spansText, unwrapHc, thumbnail, fileChip } from "./util.js";
 import { parseSent, partText } from "./quote.js";
 import { planProgress, planSteps, quotedBody } from "./cards.js";
@@ -96,10 +96,7 @@ export function footerControls(v, t, { width }) {
   if (open) trigger = trigger.bg(t.hover);
   drawn.push("model");
   if (showEffort) drawn.push("thinking");
-  // The trigger sits right-aligned next to the send button, so pinning the popup's right edge keeps it
-  // horizontally still as the trigger's label or effort chip changes width.
-  left.push(open ? Popup.new("model-picker-anchor", trigger).flex_none().anchor("bottom_right")
-    .content(div().pb(4).child(v.picker.view(t, (a, cx) => v.action(a, cx), { appearance: v.appearance, width: Math.max(120, v.colW() - 58 * scale), height: Math.max(96, v.heightPt / uiScale() - 34), onOutside: (cx) => v.outside(cx) }))) : trigger);
+  left.push(trigger);
   const u = s.usage;
   const usage = [];
   if (u && (u.percent != null || u.contextTokens != null)) {
