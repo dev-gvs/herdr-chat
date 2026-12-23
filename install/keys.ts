@@ -5,7 +5,7 @@
 //   "global": {"open": "cmd-i", "pi": null, "claude": null, "codex": null, "continue": null}
 //
 // - open: the launcher (mod.open:new-chat, which works in every layout);
-//   pi/claude/codex: a chat with that agent at once (new-chat.<agent>, which
+//   pi/claude/codex/agy/opencode: a chat with that agent at once (new-chat.<agent>, which
 //   the new-chat copy in the layout's floating list takes: install/layout.ts);
 //   continue: the focused agent TUI continues as a chat (new-chat.continue, the
 //   right-click menu's Continue as chat).
@@ -28,10 +28,10 @@ import { keyLabel } from "../herdr-app/mods/chat/chord.js";
 import { replaceFile } from "./file.ts";
 
 type Json = any;
-export const NAMES = ["open", "pi", "claude", "codex", "agy", "continue"] as const;
+export const NAMES = ["open", "pi", "claude", "codex", "agy", "opencode", "continue"] as const;
 export type Name = (typeof NAMES)[number];
-export const ACTION: Record<Name, string> = { open: "mod.open:new-chat", pi: "new-chat.pi", claude: "new-chat.claude", codex: "new-chat.codex", agy: "new-chat.agy", continue: "new-chat.continue" };
-export const TITLE: Record<Name, string> = { open: "New chat", pi: "Pi chat", claude: "Claude Code chat", codex: "Codex chat", agy: "Antigravity chat", continue: "Continue as chat" };
+export const ACTION: Record<Name, string> = { open: "mod.open:new-chat", pi: "new-chat.pi", claude: "new-chat.claude", codex: "new-chat.codex", agy: "new-chat.agy", opencode: "new-chat.opencode", continue: "new-chat.continue" };
+export const TITLE: Record<Name, string> = { open: "New chat", pi: "Pi chat", claude: "Claude Code chat", codex: "Codex chat", agy: "Antigravity chat", opencode: "OpenCode chat", continue: "Continue as chat" };
 
 export type Own = { [chord: string]: { action: string; was: string | null } };
 export type Record2 = { version: 2; global: Own };

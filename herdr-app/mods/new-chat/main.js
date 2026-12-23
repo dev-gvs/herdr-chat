@@ -1,11 +1,11 @@
 // new-chat: the "New chat with…" launcher, and the commands that open chats.
 //
 // As an overlay (`mod.open:new-chat`, the "open" key: cmd-i): the agents that are
-// installed (Pi, Claude Code, Codex, Antigravity: knownAgents; until it answers, its last
+// installed (Pi, Claude Code, Codex, Antigravity, OpenCode: knownAgents; until it answers, its last
 // answer, else every one), then Terminal. A new tab with the chat (mod chat, props {chat,
 // cwd, provider}), or a shell, for the focused terminal's folder (else the space's). Keys:
-// p / c / x / a / t pick (the launcher has no text field, so letters are always picks),
-// 1–5 the rows as numbered on screen, ↑↓ move, Enter opens the selected one (the last
+// p / c / x / a / o / t pick (the launcher has no text field, so letters are always picks),
+// 1–6 the rows as numbered on screen, ↑↓ move, Enter opens the selected one (the last
 // choice, kept in <appHome>/data/herdr-chat/launcher.json), Esc closes. The dialog
 // fits its rows. Its commands: `new-chat.pick:<id>` (a row on screen), `new-chat.enter`.
 //
@@ -13,7 +13,7 @@
 // install/layout.ts): always on screen at no size, so it takes the commands a
 // key or another mod runs while no launcher is open:
 // - `new-chat.open`: the launcher (as mod.open:new-chat; again: closes it);
-// - `new-chat.pi`, `new-chat.claude`, `new-chat.codex`, `new-chat.agy`: that agent's chat, in a new tab
+// - `new-chat.pi`, `new-chat.claude`, `new-chat.codex`, `new-chat.agy`, `new-chat.opencode`: that agent's chat, in a new tab
 //   (not in another machine's space or terminal: it says so); `new-chat.terminal`: a shell tab;
 // - `new-chat.continue:<terminal>`: chat-menu's Continue as chat (an agent's
 //   TUI handed over to a chat on its session, see continueAsChat);
@@ -52,6 +52,7 @@ const CHOICES = [
   { id: "claude", label: "Claude Code", icon: "claude", letter: "c" },
   { id: "codex", label: "Codex", icon: "codex", letter: "x" },
   { id: "agy", label: "Antigravity", icon: "agy", letter: "a" },
+  { id: "opencode", label: "OpenCode", icon: "opencode", letter: "o" },
   { id: "terminal", label: "Terminal", icon: "terminal", tint: true, letter: "t", isTerminal: true },
 ];
 const PREFS = () => `${appHome()}/data/herdr-chat/launcher.json`;
@@ -109,7 +110,7 @@ const NAMES = Object.fromEntries(CHOICES.map((c) => [c.id, c.label]));
 // Herdr's names for the agents (its status reports Claude Code as claude-code, Antigravity as antigravity) → ours:
 // every agent of CHOICES, for the launcher's installed check (knownAgents() keys) and for Continue as chat (a TUI's
 // agent). Kept the same as chat-menu's copy.
-const HERDR_AGENTS = { pi: "pi", claude: "claude", "claude-code": "claude", codex: "codex", agy: "agy", antigravity: "agy" };
+const HERDR_AGENTS = { pi: "pi", claude: "claude", "claude-code": "claude", codex: "codex", agy: "agy", antigravity: "agy", opencode: "opencode" };
 
 /** The agent a terminal runs, as Herdr reports it (an id of CHOICES), else null. */
 export function agentOf(t) {

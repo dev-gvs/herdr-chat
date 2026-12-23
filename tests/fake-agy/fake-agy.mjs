@@ -74,7 +74,7 @@ function configOptions() {
       category: "model",
       type: "select",
       currentValue: currentModel,
-      options: [
+      options: process.env.FAKE_ACP_MODELS ? JSON.parse(process.env.FAKE_ACP_MODELS) : [
         { value: "gemini-4-neon", name: "Gemini 4 Neon" },
         { value: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
         { value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },

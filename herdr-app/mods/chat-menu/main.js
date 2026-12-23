@@ -30,7 +30,7 @@ const WIN = ["windows", "win32"].includes(os.platform());
 const word = (s) => (typeof s === "string" ? s : s?.state ?? null);
 // Herdr's names for the agents (its status reports Claude Code as claude-code, Antigravity as antigravity) → ours.
 // A copy of new-chat's.
-const HERDR_AGENTS = { pi: "pi", claude: "claude", "claude-code": "claude", codex: "codex", agy: "agy", antigravity: "agy" };
+const HERDR_AGENTS = { pi: "pi", claude: "claude", "claude-code": "claude", codex: "codex", agy: "agy", antigravity: "agy", opencode: "opencode" };
 const agentOf = (t) => [t?.program?.key, t?.app, t?.status?.app, t?.report?.app, t?.agent].map((a) => HERDR_AGENTS[a]).find(Boolean) ?? null;
 
 /** Why a terminal can't continue as a chat (null: it can; `note`: shown disabled with it). A copy of new-chat's. */

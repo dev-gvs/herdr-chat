@@ -1,7 +1,7 @@
 // The sub-agents note in each agent's own instruction file: Pi's AGENTS.md,
 // Claude Code's CLAUDE.md, Codex's AGENTS.md. It tells an agent that runs in
-// Herdr to start its Pi, Claude Code, Codex or Antigravity sub-agents with the hc
-// templates install.sh writes (pi-chat, claude-chat, codex-chat, agy-chat), so the
+// Herdr to start its Pi, Claude Code, Codex, Antigravity or OpenCode sub-agents with the hc
+// templates install.sh writes (pi-chat, claude-chat, codex-chat, agy-chat, opencode-chat), so the
 // person can open them as chats. (Antigravity gets no note of its own: where agy
 // reads instructions from isn't settled, so only the other agents learn of agy-chat.)
 //
@@ -24,9 +24,9 @@ export const END = "<!-- herdr-chat:subagents end -->";
 export const BLOCK = [
   BEGIN,
   "## Sub-agents in Herdr",
-  'To start a Pi, Claude Code, Codex or Antigravity sub-agent, run `hc run --bg --name <name> pi-chat "<task>"` (or `claude-chat`, `codex-chat`, `agy-chat`), so the person can open it as a chat.',
+  'To start a Pi, Claude Code, Codex, Antigravity or OpenCode sub-agent, run `hc run --bg --name <name> pi-chat "<task>"` (or `claude-chat`, `codex-chat`, `agy-chat`, `opencode-chat`), so the person can open it as a chat.',
   "To pick its model and effort, run the template's command (`hc templates` lists it) with `--model <provider/id> --thinking <level>`, then send the task: `hc run --bg --name <name> -- <command> --model antigravity/gemini-4-neon --thinking high`, then `hc send <name> \"<task>\"`.",
-  "Use `hc run --bg --name <name> -- pi` (or `-- claude`, `-- codex`, `-- agy`) only when you need its terminal UI.",
+  "Use `hc run --bg --name <name> -- pi` (or `-- claude`, `-- codex`, `-- agy`, `-- opencode`) only when you need its terminal UI.",
   "Everything else is the same: `hc send`, `hc wait`, `hc read` and `hc kill` by name.",
   END,
 ].join("\n") + "\n";

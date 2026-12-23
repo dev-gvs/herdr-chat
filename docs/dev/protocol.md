@@ -320,7 +320,7 @@ type ToolDetail =
 | `abort` | | `{restored: string[]}` | `clear_queue` then `abort`. `restored` is the queued text, for the composer: the steers, then the follow-ups |
 | `dialog_answer` | `dialog`, one of `value` / `confirmed` / `cancelled: true` | `{}` | |
 | `ack_editor_text` | | `{}` | clears `state.editorText` |
-| `models` | | `{models: {provider,id,name,reasoning,enabled,description?,isNew?,unavailableReason?,contextWindow?,efforts?,effortDescriptions?,defaultEffort?}[]}` | `enabled` = in the user's `enabledModels`. Only `unavailableReason` blocks selection. Context is in tokens and effort descriptions are keyed by effort ID. |
+| `models` | | `{models: {provider,id,name,reasoning,enabled,subProviderLabel?,description?,isNew?,unavailableReason?,contextWindow?,efforts?,effortDescriptions?,defaultEffort?}[]}` | `enabled` = in the user's `enabledModels`. Only `unavailableReason` blocks selection. `subProviderLabel` is the backend name in the picker, null to omit it, absent for automatic labels. Context is in tokens and effort descriptions are keyed by effort ID. |
 | `set_model` | `provider`, `modelId` (or `model: "provider/id"`) | `{}` | not `id`: that is the request's own id |
 | `set_thinking` | `level` | `{}` | |
 | `compact` | `instructions?` | `{}` | |

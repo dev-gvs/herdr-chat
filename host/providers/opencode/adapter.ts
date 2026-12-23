@@ -603,10 +603,14 @@ export class OpenCodeAdapter implements ProviderAdapter {
       .filter((o) => typeof o?.value === "string")
       .map((o) => {
         const { provider, id } = splitModelValue(o.value);
+        const raw = str(o.name);
+        const separator = raw?.indexOf(" / ") ?? -1;
+        const label = (separator > 0 && raw?.slice(0, separator).trim()) || provider;
         return {
           provider,
           id,
-          name: cleanModelName(str(o.name), id),
+          name: cleanModelName(raw, id),
+          subProviderLabel: label.toLowerCase() === "opencode" ? null : label,
           reasoning: true,
           enabled: true,
         };
@@ -633,7 +637,7 @@ export class OpenCodeAdapter implements ProviderAdapter {
   async setModel(provider: string, id: string): Promise<void> {
     const proc = this.require();
     const sessionId = this.requireSession();
-    const value = provider && !id.includes("/") ? `${provider}/${id}` : id;
+    const value = provider ? `${provider}/${id}` : id;
     const opt = this.configOpt("model");
     const configId = str(opt?.id) ?? "model";
     const res = await proc.request("session/set_config_option", { sessionId, configId, value }, 15_000);

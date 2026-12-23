@@ -308,7 +308,7 @@ export type Disposition = "started" | "handled" | "queued" | (string & {});
 export type AgentCommand = { displayName?: string; scope?: string; fullDescription?: string; name: string; description: string; source: "extension" | "prompt" | "skill" };
 export type AgentModel = {
   provider: string; id: string; name: string; reasoning: boolean; enabled: boolean;
-  description?: string; isNew?: boolean; unavailableReason?: string; contextWindow?: number;
+  subProviderLabel?: string | null; description?: string; isNew?: boolean; unavailableReason?: string; contextWindow?: number;
   tiers?: { id: string; label: string; description: string }[];
   icon?: string; efforts?: string[]; defaultEffort?: string; effortDescriptions?: Record<string, string>;
 };

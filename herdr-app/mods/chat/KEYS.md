@@ -47,7 +47,7 @@ Konsole's Ctrl+Alt+T).
 | `toggleRead` | ⌘⌥U | Toggle an idle chat between read and unread. |
 | `previousEffort` | Ctrl+Shift+, | Step back through the model’s thinking levels. |
 | `cycleEffort` | Ctrl+Shift+. | Switches to the next thinking level the model allows, wrapping around, and says it in the hint line ("Thinking: high"). It works only in the composer, and not while a menu is open. |
-| `mode` | ⇧⌘A (`cmd-shift-a`) | Opens the permission-mode picker (Claude Code, Codex, Antigravity). |
+| `mode` | ⇧⌘A (`cmd-shift-a`) | Opens the permission-mode picker (Claude Code, Codex, Antigravity, OpenCode). |
 | `cycleMode` | ⇧⇥ (`shift-tab`) | Switches to the next permission mode. For an agent with no permission modes (Pi), it switches to the next thinking level. It works only in the composer, and not while a menu is open. |
 | `stop` | ⌃C (`ctrl-c`) | Stops the agent's run. Esc stops it too. |
 | `tui` | ⌥⌘T (`cmd-alt-t`) | Continues the chat in the agent's own terminal UI (`/tui`). |
@@ -135,7 +135,7 @@ part of the same file, then run `./install.sh` again (it puts them in Herdr's
 { "global": { "open": "cmd-i", "pi": "cmd-j p", "claude": null, "codex": null } }
 ```
 
-`open` is the launcher (`mod.open:new-chat`), `pi`/`claude`/`codex` open that
+`open` is the launcher (`mod.open:new-chat`), `pi`/`claude`/`codex`/`agy`/`opencode` open that
 agent's chat at once (`new-chat.pi`…). Left out: the default (⌘I for `open`,
 ⌘J A when ⌘I is taken; on Linux and Windows Ctrl+Alt+Shift+P; the others unbound). A chord you choose replaces what
 had it, and uninstall puts that back. In the launcher, P, C and X pick.

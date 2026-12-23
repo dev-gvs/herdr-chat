@@ -186,7 +186,8 @@ export class ModelPicker {
       const multi = a.id !== "local" && new Set(list.map((m) => m.provider)).size > 1;
       for (const m of list) {
         const key = modelKey(a.id, m);
-        out.push({ type: "model", key, agent: a.id, agentName: a.name, m, name: m.name || m.id, sub: multi ? providerLabel(m.provider) : null, legacy: m.enabled === false, fav: fav.has(key) });
+        const sub = m.subProviderLabel === undefined ? (multi ? providerLabel(m.provider) : null) : m.subProviderLabel;
+        out.push({ type: "model", key, agent: a.id, agentName: a.name, m, name: m.name || m.id, sub, legacy: m.enabled === false, fav: fav.has(key) });
       }
     }
     return out;
